@@ -3,6 +3,15 @@
 - 初始化微澜仓库：按主仓证道（zhengdao）的纪律建立 `AGENTS.md`、`docs/工作纪律.md`、`docs/开工纪律.md`、`docs/制度总账.md`、`docs/在飞.md`、`docs/设计稿索引.md` 与 `tools/preflight.py`、`tools/hooks/pre-commit`。
 - 设计基线：微澜设计稿 v1.70（SillyTavern 生态对齐与简化边界）。
 
+## 2026-12-21 · M2 人物与关系（M2-CHARACTER）
+
+- `world-character`（零第三方依赖，仅依赖 `world-core`，`#![forbid(unsafe_code)]`）：`RoleType` / `EntityCard`（八个详细分区 + 未知字段无损往返）/ `AnchorProfile` 七维 + 15 个 L1 标签（空=未设定，非空 2–4 去重）+ `kinks`（weight 0..5、role giver/receiver/switch 缺省 switch、同名拒绝）/ `Preferences`（硬边界原样保留）/ `Persona` + `world_overrides` + `private_fields` 云端过滤 + 不可变 `PersonaSnapshot`（哈希自校）；不设 `orientation` 字段，旧 `intimate`/`intimacy_preferences`/`orientation` 原文归一留痕不丢；`age` 为缺失或 <18 携带亲密分区内容返回 `INTIMATE_REQUIRES_ADULT`。
+- 基础喜欢值：`MatchConfig` 集中权重与枚举表；身体吸引 0–60（want 每个 +15 最多 4 个，exclude 归零）、性癖吻合 0–25（同向取 min×5）、内在初印象 0–15；`physical_total` 与 `inner_score` 双线独立，`base_liking` 0–100，六档位、四型反应、行为倾向结构化输出；`match_pair` 双向可不对称，缺失字段返回中性结果。
+- `RelationshipTrack` 状态机：`0..6` / `X` / `4′`（JSON `"4p"`）；`3→4` 需非空触发牌（六类常量 + 自定义）且冷却为 0；4 不可逆；`4→5/X`、`5→6/X`、`X→4′` 三条件（内在分 ≥60、已发生、没好好结束）且冷却为 0；`4′→5`；失败不改状态；`RelationshipQuality` 与格位互不自动同步。
+- `world-store` 扩展：`content.db` v2 `personas` 表与 `create/update/load/list/delete_persona`（重复 id → Conflict）；`save_<id>.db` v2 `persona_snapshots` 表与 `bind_persona_snapshot` / `load_persona_snapshot`（不可变、哈希三方复核、跨重开、随存档快照/回滚保持）；`remove_card` 不删 Persona 库；沿用 T-30 事务/错误/脱敏口径。
+- 规格与夹具：`spec/schema/anchor.v1.json` 最小补丁（可选 `l1_tags` 15 枚举 + 非空 2–4、`kinks[].role/notes`，不新增 Schema 文件）；新增 `spec/fixtures/character/` 三个夹具；`.gitattributes` 增 `*.png binary`、`*.bin binary` 修复 Windows autocrlf 破坏 M1 二进制夹具。
+- 新增 [`docs/M2交付.md`](docs/M2交付.md)；同步 `docs/设计稿索引.md`、`docs/在飞.md`（M2 已销）、`README.md`；制度总账沿用 T-29/T-30；设计稿 v1.70 原文未改。
+
 ## 2026-12-21 · M1 持久层 + 导入（M1-PERSIST-IMPORT）
 
 - 按用户拍板新增 [`docs/ADR-0003-系统SQLite薄FFI.md`](docs/ADR-0003-系统SQLite薄FFI.md)：持久层走 **B 路线**——不引任何第三方 crate，`world-store` 手写 C ABI 动态加载系统 SQLite（Windows `LoadLibraryW("winsqlite3.dll")`、Linux `dlopen("libsqlite3.so.0")`、Android 预留 `libsqlite.so` 待验证、`WEILAN_SQLITE_LIB` 覆盖）；仅 `world-store` 用 `#![deny(unsafe_op_in_unsafe_fn)]` 且 unsafe 集中在 `sqlite_loader.rs` / `sqlite_ffi.rs`，其余 crate 保持 `#![forbid(unsafe_code)]`；T-29 增加系统 SQLite 平台库豁免口径，新增 T-30。

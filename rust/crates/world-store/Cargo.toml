@@ -9,3 +9,4 @@ publish.workspace = true
 world-core = { path = "../world-core" }
 world-card = { path = "../world-card" }
 world-lore = { path = "../world-lore" }
+world-character = { path = "../world-character" }

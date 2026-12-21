@@ -97,7 +97,7 @@ pub struct SaveStore {
     pub(crate) root: PathBuf,
     pub(crate) save_id: String,
     path: PathBuf,
-    conn: Option<Connection>,
+    pub(crate) conn: Option<Connection>,
 }
 
 impl std::fmt::Debug for SaveStore {

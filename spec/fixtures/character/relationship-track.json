@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "description": "关系轨迹样例：正常推进、3→4、4→5/X、X→4′、4′→5",
+  "scenarios": [
+    {
+      "name": "linear_progress_0_to_6_then_x",
+      "initial": {
+        "schema_version": 1,
+        "from_id": "persona-full",
+        "to_id": "npc-shenyan",
+        "stage": 0,
+        "trigger_card": "",
+        "return_conditions": {
+          "inner_score": 0,
+          "has_been_intimate": false,
+          "ended_badly": false
+        },
+        "cooldown": 0,
+        "event_history": []
+      },
+      "steps": [
+        { "target": 1, "trigger": null, "at_message_id": "m1", "advance_turns": 0 },
+        { "target": 2, "trigger": null, "at_message_id": "m2", "advance_turns": 0 },
+        { "target": 3, "trigger": null, "at_message_id": "m3", "advance_turns": 0 },
+        { "target": 4, "trigger": "喝醉", "at_message_id": "m4", "advance_turns": 0 },
+        { "target": 5, "trigger": "尴尬期", "at_message_id": "m6", "advance_turns": 2 },
+        { "target": 6, "trigger": "事实伴侣", "at_message_id": "m7", "advance_turns": 0 },
+        { "target": "X", "trigger": "崩掉", "at_message_id": "m8", "advance_turns": 0 }
+      ],
+      "expected": {
+        "stage": "X",
+        "event_count": 7,
+        "cooldown": 0,
+        "trigger_card": "喝醉"
+      }
+    },
+    {
+      "name": "stage_4_to_5_then_x",
+      "initial": {
+        "schema_version": 1,
+        "from_id": "persona-full",
+        "to_id": "npc-shenyan",
+        "stage": 4,
+        "trigger_card": "营地共守长夜",
+        "return_conditions": {
+          "inner_score": 64,
+          "has_been_intimate": true,
+          "ended_badly": false
+        },
+        "cooldown": 2,
+        "event_history": []
+      },
+      "steps": [
+        { "target": 5, "trigger": "尴尬期", "at_message_id": "m5", "advance_turns": 2 },
+        { "target": "X", "trigger": "崩掉", "at_message_id": "m6", "advance_turns": 0 }
+      ],
+      "expected": {
+        "stage": "X",
+        "event_count": 2,
+        "cooldown": 0,
+        "trigger_card": "营地共守长夜"
+      }
+    },
+    {
+      "name": "x_to_4p_then_5",
+      "initial": {
+        "schema_version": 1,
+        "from_id": "persona-full",
+        "to_id": "npc-shenyan",
+        "stage": "X",
+        "trigger_card": "营地共守长夜",
+        "return_conditions": {
+          "inner_score": 72,
+          "has_been_intimate": true,
+          "ended_badly": true
+        },
+        "cooldown": 0,
+        "event_history": []
+      },
+      "steps": [
+        { "target": "4p", "trigger": "复联", "at_message_id": "m9", "advance_turns": 0 },
+        { "target": "4p", "trigger": null, "at_message_id": null, "advance_turns": 2 },
+        { "target": 5, "trigger": "复联后重新开始", "at_message_id": "m10", "advance_turns": 0 }
+      ],
+      "expected": {
+        "stage": 5,
+        "event_count": 2,
+        "cooldown": 0,
+        "trigger_card": "营地共守长夜"
+      }
+    }
+  ]
+}
