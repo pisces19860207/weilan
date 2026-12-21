@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "rule_id": "rule-display-001",
+  "name": "折叠多余停顿",
+  "enabled": true,
+  "scope": "global",
+  "target": "ai_response",
+  "pattern": "。{3,}",
+  "replacement": "……",
+  "run_on_edit": false
+}

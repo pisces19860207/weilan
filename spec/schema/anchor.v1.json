@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/anchor.v1.json",
+  "title": "AnchorProfile",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "face": {
+      "$ref": "#/$defs/dimension"
+    },
+    "body": {
+      "$ref": "#/$defs/dimension"
+    },
+    "posture": {
+      "$ref": "#/$defs/dimension"
+    },
+    "genitals": {
+      "$ref": "#/$defs/dimension"
+    },
+    "tension": {
+      "$ref": "#/$defs/dimension"
+    },
+    "ability": {
+      "$ref": "#/$defs/dimension"
+    },
+    "kinks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "weight": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          }
+        },
+        "required": [
+          "name",
+          "weight"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "free_text": {
+      "type": "string",
+      "maxLength": 4000
+    }
+  },
+  "required": [],
+  "additionalProperties": false,
+  "$defs": {
+    "dimension": {
+      "type": "object",
+      "properties": {
+        "tags": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

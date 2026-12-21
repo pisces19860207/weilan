@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "lore_id": "lore-compat-st",
+  "scope": "world",
+  "entries": [
+    {
+      "id": "entry-compat-tide",
+      "keys": [
+        "潮汐"
+      ],
+      "aliases": [
+        "涨潮"
+      ],
+      "content": "每逢月相转换，滩涂会在两个时辰内涨潮，低地不可久留。",
+      "priority": 50,
+      "recursion": {
+        "enabled": true,
+        "max_hops": 2
+      },
+      "timed": {
+        "sticky": 3,
+        "cooldown": 4,
+        "delay": 1
+      },
+      "inclusion_group": "tide-warning",
+      "probability": 0.65,
+      "position": "after_char",
+      "depth": 4,
+      "namespace": "st-compat::tide"
+    }
+  ]
+}

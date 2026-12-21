@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "theme_id": "theme-paper-night",
+  "name": "纸页·夜灯",
+  "tokens": {
+    "colors": {
+      "bg": "#171b22",
+      "fg": "#e8e1d1",
+      "accent": "#c08a4e"
+    },
+    "radius": {
+      "card": 12
+    }
+  },
+  "assets": [
+    "assets/theme/paper.png",
+    "assets/theme/title.woff2"
+  ]
+}

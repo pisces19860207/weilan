@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "face": {
+    "tags": [
+      "安静",
+      "眉眼偏淡"
+    ]
+  },
+  "body": {
+    "tags": [
+      "清瘦",
+      "耐力好"
+    ]
+  },
+  "posture": {
+    "tags": [
+      "放松时肩背略沉"
+    ]
+  },
+  "genitals": {
+    "tags": []
+  },
+  "tension": {
+    "tags": [
+      "被注视时先移开眼"
+    ]
+  },
+  "ability": {
+    "tags": [
+      "擅长野外辨向"
+    ]
+  },
+  "kinks": [
+    {
+      "name": "被信任地托付",
+      "weight": 4
+    },
+    {
+      "name": "低声耳语",
+      "weight": 2
+    }
+  ],
+  "free_text": "不锚性取向；关系推进以事件与同意为准。"
+}

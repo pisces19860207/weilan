@@ -1,0 +1,110 @@
+{
+  "manifest_version": 1,
+  "schema_fixtures": [
+    {
+      "fixture": "spec/fixtures/entity-card.v1.json",
+      "schema": "entity-card.v1.json",
+      "role": "persona"
+    },
+    {
+      "fixture": "spec/fixtures/anchor.v1.json",
+      "schema": "anchor.v1.json",
+      "role": "anchor"
+    },
+    {
+      "fixture": "spec/fixtures/relationship-track.v1.json",
+      "schema": "relationship-track.v1.json",
+      "role": "relationship"
+    },
+    {
+      "fixture": "spec/fixtures/world-card.v1.json",
+      "schema": "world-card.v1.json",
+      "role": "world_card"
+    },
+    {
+      "fixture": "spec/fixtures/lore-worldbook-global.v1.json",
+      "schema": "lore-entry.v1.json",
+      "role": "worldbook"
+    },
+    {
+      "fixture": "spec/fixtures/lore-worldbook-character.v1.json",
+      "schema": "lore-entry.v1.json",
+      "role": "worldbook"
+    },
+    {
+      "fixture": "spec/fixtures/lore-entry.compat.v1.json",
+      "schema": "lore-entry.v1.json",
+      "role": "compat_worldbook"
+    },
+    {
+      "fixture": "spec/fixtures/system-event.v1.json",
+      "schema": "system-event.v1.json",
+      "role": "system_event"
+    },
+    {
+      "fixture": "spec/fixtures/theme.v1.json",
+      "schema": "theme.v1.json",
+      "role": "theme"
+    },
+    {
+      "fixture": "spec/fixtures/patch.v1.json",
+      "schema": "patch.v1.json",
+      "role": "patch"
+    },
+    {
+      "fixture": "spec/fixtures/turn.v1.json",
+      "schema": "turn.v1.json",
+      "role": "turn"
+    },
+    {
+      "fixture": "spec/fixtures/chat-message.v1.json",
+      "schema": "chat-message.v1.json",
+      "role": "chat_message"
+    },
+    {
+      "fixture": "spec/fixtures/branch.v1.json",
+      "schema": "branch.v1.json",
+      "role": "branch"
+    },
+    {
+      "fixture": "spec/fixtures/format-rule.v1.json",
+      "schema": "format-rule.v1.json",
+      "role": "display_regex"
+    },
+    {
+      "fixture": "spec/fixtures/knowledge-doc.v1.json",
+      "schema": "knowledge-doc.v1.json",
+      "role": "knowledge_doc"
+    },
+    {
+      "fixture": "spec/fixtures/memory-summary.v1.json",
+      "schema": "memory-summary.v1.json",
+      "role": "memory_summary"
+    },
+    {
+      "fixture": "spec/fixtures/connection-profile.v1.json",
+      "schema": "connection-profile.v1.json",
+      "role": "connection_profile"
+    },
+    {
+      "fixture": "spec/fixtures/prompt-profile.v1.json",
+      "schema": "prompt-profile.v1.json",
+      "role": "prompt_profile"
+    }
+  ],
+  "import_fixtures": [
+    {
+      "fixture": "spec/fixtures/import/st-card-v2.json",
+      "import_kind": "st_card_v2",
+      "target_schema": "entity-card.v1.json"
+    },
+    {
+      "fixture": "spec/fixtures/import/sample.dot",
+      "import_kind": "dot"
+    },
+    {
+      "fixture": "spec/fixtures/lore-entry.compat.v1.json",
+      "import_kind": "compat_lorebook"
+    }
+  ]
+}

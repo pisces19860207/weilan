@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/world-card.v1.json",
+  "title": "WorldCard",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "type": {
+      "enum": [
+        "world"
+      ]
+    },
+    "world_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "enum": [
+        "modern",
+        "fictional",
+        "custom"
+      ]
+    },
+    "ruleset": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "properties": {
+            "module_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "module_id"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "initial_state": {
+      "type": "object"
+    },
+    "tick_config": {
+      "type": "object",
+      "properties": {
+        "tick_unit": {
+          "type": "string"
+        },
+        "background_every_n_ticks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "focus_radius": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": true
+    },
+    "system_entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "system_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "rules": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "system_id"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "world_id",
+    "name",
+    "mode",
+    "ruleset",
+    "initial_state"
+  ],
+  "additionalProperties": true
+}

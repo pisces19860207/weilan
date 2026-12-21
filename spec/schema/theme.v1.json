@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/theme.v1.json",
+  "title": "ThemePack",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "theme_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string"
+    },
+    "tokens": {
+      "type": "object"
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\s]+\\.(png|jpg|jpeg|webp|svg|ttf|otf|woff|woff2)$"
+      }
+    },
+    "extends": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "theme_id",
+    "schema_version",
+    "tokens"
+  ],
+  "additionalProperties": true
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "doc_id": "doc-worldtree-001",
+  "scope": "global",
+  "title": "世界树纪要",
+  "content": "世界树高约一千五百米，是大陆共尊的自然奇观。",
+  "content_hash": "553d6c9588786d6e81a9da481700b038748580ed7c120a92c84da04a2e1757d1",
+  "tags": [
+    "地理",
+    "圣地"
+  ],
+  "source": "lore-worldbook-global.v1.json"
+}

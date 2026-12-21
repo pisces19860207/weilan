@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/turn.v1.json",
+  "title": "TurnDraft",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "draft_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "base_rev": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "player_input": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "ready",
+        "committed",
+        "discarded"
+      ]
+    },
+    "variants": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reply_variant"
+      }
+    }
+  },
+  "required": [
+    "draft_id",
+    "session_id",
+    "epoch",
+    "base_rev",
+    "player_input"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "world_effect": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": [
+            "add",
+            "replace",
+            "remove"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[^\\s]+$"
+        },
+        "value": {}
+      },
+      "required": [
+        "path",
+        "value"
+      ],
+      "additionalProperties": true
+    },
+    "reply_variant": {
+      "type": "object",
+      "properties": {
+        "variant_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text_raw": {
+          "type": "string"
+        },
+        "text_display": {
+          "type": "string"
+        },
+        "world_effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/world_effect"
+          }
+        },
+        "parse_status": {
+          "enum": [
+            "ok",
+            "failed",
+            "partial"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "variant_id",
+        "text_raw",
+        "world_effects",
+        "parse_status"
+      ],
+      "additionalProperties": true
+    }
+  }
+}

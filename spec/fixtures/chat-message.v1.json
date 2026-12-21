@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "message_id": "msg-0001",
+  "session_id": "session-0001",
+  "role": "assistant",
+  "text": "火堆旁只剩细小的噼啪声。",
+  "raw_text": "火堆旁只剩细小的噼啪声。",
+  "included_in_context": true,
+  "turn_id": "draft-0001",
+  "variant_id": "variant-0001",
+  "created_at": "2026-12-21T08:01:00Z"
+}

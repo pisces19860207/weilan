@@ -1,0 +1,7 @@
+digraph weilan_fixture {
+  rankdir=LR;
+  player [label="玩家"];
+  npc [label="沈砚", role="character"];
+  player -> npc [label="信任"];
+  npc -> player [label="警惕"];
+}

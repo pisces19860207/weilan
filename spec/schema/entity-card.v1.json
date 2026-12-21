@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/entity-card.v1.json",
+  "title": "EntityCard",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "role_type": {
+      "enum": [
+        "player",
+        "character",
+        "npc"
+      ]
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "age": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "name",
+        "age"
+      ],
+      "additionalProperties": true
+    },
+    "appearance": {
+      "type": "object"
+    },
+    "physiology": {
+      "type": "object"
+    },
+    "capabilities": {
+      "type": "object"
+    },
+    "psychology": {
+      "type": "object"
+    },
+    "social": {
+      "type": "object"
+    },
+    "possessions": {
+      "type": "object"
+    },
+    "knowledge": {
+      "type": "object"
+    },
+    "dynamic_state": {
+      "type": "object"
+    },
+    "anchor": {
+      "type": "object"
+    },
+    "intimate": {
+      "type": "object"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "role_type",
+    "identity"
+  ],
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "identity"
+        ],
+        "properties": {
+          "identity": {
+            "required": [
+              "age"
+            ],
+            "properties": {
+              "age": {
+                "type": "integer",
+                "maximum": 17
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "intimate"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "lore_id": "lore-global-worldtree",
+  "scope": "global",
+  "entries": [
+    {
+      "id": "entry-worldtree",
+      "keys": [
+        "世界树",
+        "巨树"
+      ],
+      "aliases": [
+        "圣树"
+      ],
+      "content": "大陆中央有一棵对现实人类也是巨物的世界树，列国共尊为圣地。",
+      "priority": 80,
+      "namespace": "canglan::worldtree"
+    }
+  ]
+}

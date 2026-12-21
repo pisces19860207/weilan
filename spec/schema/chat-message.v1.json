@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/chat-message.v1.json",
+  "title": "ChatMessage",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "message_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "role": {
+      "enum": [
+        "system",
+        "user",
+        "assistant",
+        "narrator"
+      ]
+    },
+    "text": {
+      "type": "string"
+    },
+    "raw_text": {
+      "type": "string"
+    },
+    "included_in_context": {
+      "type": "boolean"
+    },
+    "turn_id": {
+      "type": "string"
+    },
+    "variant_id": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "message_id",
+    "session_id",
+    "role",
+    "text"
+  ],
+  "additionalProperties": true
+}

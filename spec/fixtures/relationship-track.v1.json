@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "from_id": "persona-linxia",
+  "to_id": "npc-shenyan",
+  "stage": 4,
+  "trigger_card": "营地共守长夜",
+  "cooldown": 2,
+  "event_history": [
+    {
+      "at_message_id": "msg-0007",
+      "from_stage": 3,
+      "to_stage": 4,
+      "trigger": "营地共守长夜"
+    }
+  ]
+}

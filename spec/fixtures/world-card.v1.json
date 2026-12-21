@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "type": "world",
+  "world_id": "canglan-001",
+  "name": "苍蓝大陆·落难滩",
+  "mode": "fictional",
+  "ruleset": {
+    "module_id": "canglan",
+    "params": {
+      "scale": "1:48"
+    }
+  },
+  "initial_state": {
+    "time": "初春·清晨",
+    "location": "南岸滩涂",
+    "weather": "薄雾转晴"
+  },
+  "tick_config": {
+    "tick_unit": "1 world minute",
+    "background_every_n_ticks": 10,
+    "focus_radius": 2
+  },
+  "system_entities": [
+    {
+      "system_id": "sys-survival",
+      "name": "求生结算",
+      "rules": {
+        "mode": "daily_check"
+      }
+    }
+  ]
+}
