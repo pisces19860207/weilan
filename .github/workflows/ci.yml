@@ -147,6 +147,25 @@ jobs:
         if: steps.detect.outputs.exists == 'true'
         uses: android-actions/setup-android@v4
 
+      - name: 安装 Rust 工具链（Android 原生库）
+        if: steps.detect.outputs.exists == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: 安装 Android NDK
+        if: steps.detect.outputs.exists == 'true'
+        shell: bash
+        run: |
+          # 与 app/build.gradle.kts 的 ndkVersionValue 保持一致（NDK r27 不默认 16KB 对齐）
+          NDK_VERSION=$(sed -nE 's/^val ndkVersionValue = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          test -n "$NDK_VERSION"
+          test -n "$SDK_ROOT"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "ndk;${NDK_VERSION}"
+          test -d "$SDK_ROOT/ndk/${NDK_VERSION}"
+
       - name: Gradle 缓存
         if: steps.detect.outputs.exists == 'true'
         uses: actions/cache@v6
@@ -158,11 +177,17 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Android 单测与 Lint
+      - name: Android 单测、Lint 与 Debug 构建
         if: steps.detect.outputs.exists == 'true'
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon testDebugUnitTest lint
+          ./gradlew --no-daemon testDebugUnitTest lint assembleDebug
+
+      - name: .so 16KB 页对齐门禁（APK 内 lib/<abi>/*.so）
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          python3 tools/check_16k_alignment.py --selftest
+          python3 tools/check_16k_alignment.py --artifact 'app/build/outputs/apk/debug/*.apk'
 
       - name: Android 未建立时说明
         if: steps.detect.outputs.exists != 'true'

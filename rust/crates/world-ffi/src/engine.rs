@@ -1,0 +1,1748 @@
+//! 微澜（Weilan / ZG Kernel）第一方代码
+//! 手写 FFI 引擎：所有写入经 Rust 内核与 world-store 事务；JNI 层只做参数转发。
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use crate::{ErrorDetail, FfiError, FfiSystemEvent};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use world_card::{decode_base64, encode_base64};
+use world_character::{Persona, PersonaSnapshot};
+use world_core::json::parse_str;
+use world_core::{ConnectionProfile, Json, PromptProfile, WorldState, now_iso8601};
+use world_narrate::transport::CancelFlag;
+use world_narrate::{CardStatic, MockLlmBackend, TurnContext};
+use world_rules::{PerceptionFilter, build_player_view};
+use world_store::{SaveStore, Store};
+use world_theme::{ThemePack, ThemeRegistry};
+
+#[derive(Debug, Clone, Default)]
+struct SessionMeta {
+    session_id: String,
+    world_id: String,
+    save_id: String,
+    epoch: u64,
+    title: String,
+    card_id: String,
+    card_kind: String,
+    persona_id: String,
+    lorebooks: Vec<String>,
+    sim_enabled: bool,
+    system_enabled: bool,
+    map_enabled: bool,
+    profile_id: Option<String>,
+    prompt_profile_id: Option<String>,
+    theme_id: Option<String>,
+    parent_session_id: Option<String>,
+    parent_world_id: Option<String>,
+    checkpoint_message_id: Option<String>,
+    acked_events: Vec<String>,
+    subscribers: Vec<String>,
+    created_at: String,
+}
+
+impl SessionMeta {
+    fn to_json(&self) -> Json {
+        let mut o = BTreeMap::new();
+        o.insert("session_id".into(), Json::from(self.session_id.clone()));
+        o.insert("world_id".into(), Json::from(self.world_id.clone()));
+        o.insert("save_id".into(), Json::from(self.save_id.clone()));
+        o.insert("epoch".into(), Json::from(self.epoch));
+        o.insert("title".into(), Json::from(self.title.clone()));
+        o.insert("card_id".into(), Json::from(self.card_id.clone()));
+        o.insert("card_kind".into(), Json::from(self.card_kind.clone()));
+        o.insert("persona_id".into(), Json::from(self.persona_id.clone()));
+        o.insert(
+            "lorebooks".into(),
+            Json::Array(self.lorebooks.iter().cloned().map(Json::from).collect()),
+        );
+        o.insert("sim_enabled".into(), Json::from(self.sim_enabled));
+        o.insert("system_enabled".into(), Json::from(self.system_enabled));
+        o.insert("map_enabled".into(), Json::from(self.map_enabled));
+        if let Some(v) = &self.profile_id {
+            o.insert("profile_id".into(), Json::from(v.clone()));
+        }
+        if let Some(v) = &self.prompt_profile_id {
+            o.insert("prompt_profile_id".into(), Json::from(v.clone()));
+        }
+        if let Some(v) = &self.theme_id {
+            o.insert("theme_id".into(), Json::from(v.clone()));
+        }
+        if let Some(v) = &self.parent_session_id {
+            o.insert("parent_session_id".into(), Json::from(v.clone()));
+        }
+        if let Some(v) = &self.parent_world_id {
+            o.insert("parent_world_id".into(), Json::from(v.clone()));
+        }
+        if let Some(v) = &self.checkpoint_message_id {
+            o.insert("checkpoint_message_id".into(), Json::from(v.clone()));
+        }
+        o.insert(
+            "acked_events".into(),
+            Json::Array(self.acked_events.iter().cloned().map(Json::from).collect()),
+        );
+        o.insert(
+            "subscribers".into(),
+            Json::Array(self.subscribers.iter().cloned().map(Json::from).collect()),
+        );
+        o.insert("created_at".into(), Json::from(self.created_at.clone()));
+        Json::Object(o)
+    }
+
+    fn from_json(v: &Json) -> Option<Self> {
+        let o = v.as_object()?;
+        let s = |k: &str| o.get(k).and_then(Json::as_str).unwrap_or("").to_string();
+        let list = |k: &str| {
+            o.get(k)
+                .and_then(Json::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Json::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Some(Self {
+            session_id: s("session_id"),
+            world_id: s("world_id"),
+            save_id: s("save_id"),
+            epoch: o.get("epoch").and_then(Json::as_u64).unwrap_or(1),
+            title: s("title"),
+            card_id: s("card_id"),
+            card_kind: s("card_kind"),
+            persona_id: s("persona_id"),
+            lorebooks: list("lorebooks"),
+            sim_enabled: o
+                .get("sim_enabled")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            system_enabled: o
+                .get("system_enabled")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            map_enabled: o
+                .get("map_enabled")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            profile_id: o
+                .get("profile_id")
+                .and_then(Json::as_str)
+                .map(str::to_string),
+            prompt_profile_id: o
+                .get("prompt_profile_id")
+                .and_then(Json::as_str)
+                .map(str::to_string),
+            theme_id: o.get("theme_id").and_then(Json::as_str).map(str::to_string),
+            parent_session_id: o
+                .get("parent_session_id")
+                .and_then(Json::as_str)
+                .map(str::to_string),
+            parent_world_id: o
+                .get("parent_world_id")
+                .and_then(Json::as_str)
+                .map(str::to_string),
+            checkpoint_message_id: o
+                .get("checkpoint_message_id")
+                .and_then(Json::as_str)
+                .map(str::to_string),
+            acked_events: list("acked_events"),
+            subscribers: list("subscribers"),
+            created_at: s("created_at"),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+struct BranchRecord {
+    branch_id: String,
+    session_id: String,
+    world_id: String,
+    parent_session_id: String,
+    parent_world_id: String,
+    message_id: String,
+    kind: String,
+    created_at: String,
+}
+
+impl BranchRecord {
+    fn to_json(&self) -> Json {
+        Json::object(vec![
+            ("branch_id", Json::from(self.branch_id.clone())),
+            ("session_id", Json::from(self.session_id.clone())),
+            ("world_id", Json::from(self.world_id.clone())),
+            (
+                "parent_session_id",
+                Json::from(self.parent_session_id.clone()),
+            ),
+            ("parent_world_id", Json::from(self.parent_world_id.clone())),
+            ("message_id", Json::from(self.message_id.clone())),
+            ("kind", Json::from(self.kind.clone())),
+            ("created_at", Json::from(self.created_at.clone())),
+        ])
+    }
+
+    fn from_json(v: &Json) -> Option<Self> {
+        let o = v.as_object()?;
+        let s = |k: &str| o.get(k).and_then(Json::as_str).unwrap_or("").to_string();
+        Some(Self {
+            branch_id: s("branch_id"),
+            session_id: s("session_id"),
+            world_id: s("world_id"),
+            parent_session_id: s("parent_session_id"),
+            parent_world_id: s("parent_world_id"),
+            message_id: s("message_id"),
+            kind: s("kind"),
+            created_at: s("created_at"),
+        })
+    }
+}
+
+pub struct Engine {
+    root: PathBuf,
+    sessions: BTreeMap<String, SessionMeta>,
+    branches: Vec<BranchRecord>,
+    current: Option<String>,
+    active_theme: Option<String>,
+}
+
+fn verr(code: &str, message: impl Into<String>) -> FfiError {
+    FfiError::Validation(ErrorDetail {
+        code: code.to_string(),
+        message: message.into(),
+        path: None,
+    })
+}
+fn opt_str<'a>(req: &'a Json, key: &str) -> Option<&'a str> {
+    req.get(key).and_then(Json::as_str)
+}
+fn req_str<'a>(req: &'a Json, key: &str) -> Result<&'a str, FfiError> {
+    opt_str(req, key)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| verr("MISSING_FIELD", format!("缺少字段：{key}")))
+}
+fn safe_id(id: &str) -> Result<(), FfiError> {
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(verr("INVALID_ID", "标识只允许字母数字、- 与 _（≤64）"));
+    }
+    Ok(())
+}
+fn store_err(err: world_store::StoreError) -> FfiError {
+    let text = err.to_string();
+    if text.contains("不存在") || text.contains("找不到") {
+        FfiError::NotFound("对象不存在".into())
+    } else if text.contains("冲突") || text.contains("已存在") || text.contains("已提交") {
+        FfiError::Conflict("状态冲突".into())
+    } else if text.contains("校验") || text.contains("非法") || text.contains("禁止") {
+        verr("STORE_VALIDATION", "输入校验失败")
+    } else {
+        FfiError::Io("本地存储读写失败".into())
+    }
+}
+fn card_err(err: world_card::CardError) -> FfiError {
+    match err {
+        world_card::CardError::UnsupportedFormat { kind, reason } => {
+            FfiError::UnsupportedFormat { kind, reason }
+        }
+        world_card::CardError::Conflict(_) => FfiError::Conflict("导入冲突".into()),
+        world_card::CardError::Io(_) => FfiError::Io("导入读写失败".into()),
+        world_card::CardError::Validation(_) => verr("IMPORT_VALIDATION", "导入校验失败"),
+    }
+}
+fn narrate_err(err: world_narrate::NarrateError) -> FfiError {
+    let text = err.to_string();
+    if text.contains("不存在") {
+        FfiError::NotFound("对象不存在".into())
+    } else if text.contains("冲突") || text.contains("已提交") {
+        FfiError::Conflict("状态已变化".into())
+    } else if text.contains("忙碌") {
+        FfiError::Busy
+    } else {
+        verr("NARRATE", "回合校验失败")
+    }
+}
+fn patch_err(err: world_patch::PatchError) -> FfiError {
+    let text = err.to_string();
+    if text.contains("不存在") {
+        FfiError::NotFound("对象不存在".into())
+    } else if text.contains("冲突") || text.contains("已提交") || text.contains("rev") {
+        FfiError::Conflict("状态已变化，请刷新后重试".into())
+    } else {
+        verr("PATCH", "提交校验失败")
+    }
+}
+
+impl Engine {
+    pub fn open(root: impl AsRef<Path>) -> Result<Self, FfiError> {
+        let root = root.as_ref().to_path_buf();
+        fs::create_dir_all(&root).map_err(|_| FfiError::Io("无法创建数据目录".into()))?;
+        let mut engine = Self {
+            root,
+            sessions: BTreeMap::new(),
+            branches: Vec::new(),
+            current: None,
+            active_theme: None,
+        };
+        engine.reload_index();
+        Ok(engine)
+    }
+
+    fn index_path(&self) -> PathBuf {
+        self.root.join("sessions.json")
+    }
+    fn themes_path(&self) -> PathBuf {
+        self.root.join("themes.json")
+    }
+    fn reload_index(&mut self) {
+        self.sessions.clear();
+        self.branches.clear();
+        self.current = None;
+        self.active_theme = None;
+        if let Ok(text) = fs::read_to_string(self.index_path()) {
+            if let Ok(v) = parse_str(&text) {
+                if let Some(sessions) = v.get("sessions").and_then(Json::as_array) {
+                    for item in sessions {
+                        if let Some(m) = SessionMeta::from_json(item) {
+                            self.sessions.insert(m.session_id.clone(), m);
+                        }
+                    }
+                }
+                if let Some(branches) = v.get("branches").and_then(Json::as_array) {
+                    for item in branches {
+                        if let Some(r) = BranchRecord::from_json(item) {
+                            self.branches.push(r);
+                        }
+                    }
+                }
+                self.current = v.get("current").and_then(Json::as_str).map(str::to_string);
+                self.active_theme = v
+                    .get("active_theme")
+                    .and_then(Json::as_str)
+                    .map(str::to_string);
+            }
+        }
+    }
+    fn save_index(&self) -> Result<(), FfiError> {
+        let mut o = BTreeMap::new();
+        o.insert(
+            "sessions".into(),
+            Json::Array(self.sessions.values().map(SessionMeta::to_json).collect()),
+        );
+        o.insert(
+            "branches".into(),
+            Json::Array(self.branches.iter().map(BranchRecord::to_json).collect()),
+        );
+        if let Some(c) = &self.current {
+            o.insert("current".into(), Json::from(c.clone()));
+        }
+        if let Some(t) = &self.active_theme {
+            o.insert("active_theme".into(), Json::from(t.clone()));
+        }
+        fs::write(self.index_path(), Json::Object(o).to_json_string())
+            .map_err(|_| FfiError::Io("写入会话索引失败".into()))
+    }
+    fn store(&self) -> Result<Store, FfiError> {
+        Store::open(&self.root).map_err(store_err)
+    }
+    fn session(&self, req: &Json) -> Result<SessionMeta, FfiError> {
+        let id = opt_str(req, "session_id")
+            .or(self.current.as_deref())
+            .ok_or_else(|| FfiError::NotFound("未打开任何会话".into()))?;
+        self.sessions
+            .get(id)
+            .cloned()
+            .ok_or_else(|| FfiError::NotFound("会话不存在".into()))
+    }
+    fn check_epoch(&self, s: &SessionMeta, req: &Json) -> Result<(), FfiError> {
+        if let Some(ep) = req.get("epoch").and_then(Json::as_u64) {
+            if ep != s.epoch {
+                return Err(FfiError::EpochMismatch {
+                    expected: s.epoch,
+                    actual: ep,
+                });
+            }
+        }
+        Ok(())
+    }
+    fn save_of(&self, s: &SessionMeta) -> Result<SaveStore, FfiError> {
+        SaveStore::open(&self.root, &s.save_id).map_err(store_err)
+    }
+    fn session_json(&self, s: &SessionMeta) -> Json {
+        Json::object(vec![
+            ("session", s.to_json()),
+            (
+                "branches",
+                Json::Array(
+                    self.branches
+                        .iter()
+                        .filter(|b| {
+                            b.session_id == s.session_id || b.parent_session_id == s.session_id
+                        })
+                        .map(BranchRecord::to_json)
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+    fn load_themes(&self) -> ThemeRegistry {
+        let mut reg = ThemeRegistry::new();
+        if let Ok(text) = fs::read_to_string(self.themes_path()) {
+            if let Ok(v) = parse_str(&text) {
+                if let Some(arr) = v.as_array() {
+                    for item in arr {
+                        if let Ok(p) = ThemePack::from_json(item) {
+                            let _ = reg.insert(p);
+                        }
+                    }
+                }
+            }
+        }
+        reg
+    }
+    fn save_themes(&self, reg: &ThemeRegistry) -> Result<(), FfiError> {
+        fs::write(self.themes_path(), reg.to_json().to_json_string())
+            .map_err(|_| FfiError::Io("写入主题库失败".into()))
+    }
+    fn prompt_profile(&self, store: &Store, id: Option<&str>) -> Result<PromptProfile, FfiError> {
+        if let Some(pid) = id {
+            if let Some(p) = store.content().get_prompt_profile(pid).map_err(store_err)? {
+                return Ok(p);
+            }
+        }
+        if let Some(p) = store
+            .content()
+            .get_prompt_profile("default")
+            .map_err(store_err)?
+        {
+            return Ok(p);
+        }
+        Ok(PromptProfile::new("default"))
+    }
+    fn connection_profile(
+        &self,
+        store: &Store,
+        id: Option<&str>,
+    ) -> Result<ConnectionProfile, FfiError> {
+        if let Some(pid) = id {
+            if let Some(p) = store
+                .content()
+                .get_connection_profile(pid)
+                .map_err(store_err)?
+            {
+                return Ok(p);
+            }
+        }
+        let raw = parse_str(
+            r#"{"profile_id":"unconfigured","name":"未配置","api_base":"http://127.0.0.1:9/v1","model":"local","context_window":8192}"#,
+        )
+        .map_err(|_| FfiError::Io("默认连接档案不可用".into()))?;
+        ConnectionProfile::from_json(&raw).map_err(|_| FfiError::Io("默认连接档案不可用".into()))
+    }
+    fn card_static(&self, s: &SessionMeta, save: &SaveStore) -> Result<CardStatic, FfiError> {
+        let mut name = if s.title.is_empty() {
+            "角色".to_string()
+        } else {
+            s.title.clone()
+        };
+        if let Ok(Some(state)) = save.load_state() {
+            if let Some(card) = state.state.variables.get("card").and_then(Json::as_object) {
+                if let Some(n) = card.get("name").and_then(Json::as_str) {
+                    if !n.is_empty() {
+                        name = n.to_string();
+                    }
+                }
+            }
+        }
+        CardStatic::from_json(&Json::object(vec![
+            (
+                "card_id",
+                Json::from(if s.card_id.is_empty() {
+                    "card-local".to_string()
+                } else {
+                    s.card_id.clone()
+                }),
+            ),
+            ("name", Json::from(name)),
+            ("description", Json::from("")),
+        ]))
+        .map_err(narrate_err)
+    }
+
+    pub fn call(&mut self, method: &str, req: &Json) -> Result<Json, FfiError> {
+        match method {
+            "get_profile" => Ok(Json::object(vec![
+                ("kernel_name", Json::from("微澜内核（ZG Kernel）")),
+                ("contract_version", Json::from(crate::FFI_CONTRACT_VERSION)),
+                ("storage", Json::from("world-store-sqlite")),
+            ])),
+            "create_world" => self.create_world(req),
+            "open_world" | "load_world" => self.open_world(req),
+            "switch_world" => self.switch_world(req),
+            "save_world" => {
+                self.save_index()?;
+                Ok(Json::object(vec![("saved", Json::from(true))]))
+            }
+            "list_sessions" => Ok(Json::object(vec![
+                (
+                    "sessions",
+                    Json::Array(self.sessions.values().map(SessionMeta::to_json).collect()),
+                ),
+                (
+                    "current",
+                    self.current.clone().map(Json::from).unwrap_or(Json::Null),
+                ),
+            ])),
+            "delete_session" => {
+                let s = self.session(req)?;
+                self.sessions.remove(&s.session_id);
+                if self.current.as_deref() == Some(s.session_id.as_str()) {
+                    self.current = None;
+                }
+                self.save_index()?;
+                Ok(Json::object(vec![
+                    ("session_id", Json::from(s.session_id)),
+                    ("deleted", Json::from(true)),
+                ]))
+            }
+            "checkpoint_from_message" => self.checkpoint(req),
+            "branch_from_message" => self.branch(req),
+            "rollback" => self.rollback(req),
+            "begin_turn" => self.begin_turn(req),
+            "generate_variant" | "continue_message" => self.generate_variant(req),
+            "list_variants" => self.list_variants(req),
+            "commit_turn" => self.commit_turn(req),
+            "discard_draft" => self.discard_draft(req),
+            "cancel_generation" => self.cancel_generation(req),
+            "impersonate_user" => self.impersonate(req),
+            "edit_message" => self.edit_message(req),
+            "set_message_inclusion" => self.set_message_inclusion(req),
+            "delete_message" => self.delete_message(req),
+            "list_messages" => self.list_messages(req),
+            "get_state_slice" | "get_world_view" => self.get_state_slice(req),
+            "catch_up" | "sim_tick" => self.catch_up(req),
+            "get_relationship" => self.get_relationship(req),
+            "attach_lorebook" => self.attach_lorebook(req),
+            "detach_lorebook" => self.detach_lorebook(req),
+            "list_personas" => self.list_personas(),
+            "upsert_persona" => self.upsert_persona(req),
+            "bind_persona" => self.bind_persona(req),
+            "recast_persona" => self.recast_persona(req),
+            "get_entity_profile" => self.get_entity_profile(req),
+            "list_system_events" => self.list_system_events(req),
+            "ack_event" => self.ack_event(req),
+            "click_system_action" => self.click_system_action(req),
+            "subscribe_events" => self.subscribe(req, true),
+            "unsubscribe_events" => self.subscribe(req, false),
+            "list_connection_profiles" => self.list_connection_profiles(),
+            "upsert_connection_profile" => self.upsert_connection_profile(req),
+            "delete_connection_profile" => self.delete_connection_profile(req),
+            "set_session_profile" => self.set_session_profile(req),
+            "get_prompt_profile" => self.get_prompt_profile(req),
+            "set_prompt_profile" => self.set_prompt_profile(req),
+            "import_package" => self.import_package(req, true),
+            "inspect_package" => self.import_package(req, false),
+            "remove_card" => self.remove_card(req),
+            "list_cards" => self.list_cards(),
+            "list_themes" => self.list_themes(),
+            "import_theme" => self.import_theme(req),
+            "apply_theme" => self.apply_theme(req),
+            "remove_theme" => self.remove_theme(req),
+            "export_chat" => self.export_chat(req),
+            "export_backup" => self.export_backup(),
+            "import_backup" => self.import_backup(req),
+            _ => Err(FfiError::UnsupportedFormat {
+                kind: "method".into(),
+                reason: format!("未知 FFI 方法：{method}"),
+            }),
+        }
+    }
+
+    fn create_world(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let world_id = req_str(req, "world_id")?.to_string();
+        safe_id(&world_id)?;
+        let session_id = opt_str(req, "session_id").unwrap_or(&world_id).to_string();
+        safe_id(&session_id)?;
+        if self
+            .sessions
+            .values()
+            .any(|s| s.world_id == world_id || s.session_id == session_id)
+        {
+            return Err(FfiError::Conflict("world_id 或 session_id 已存在".into()));
+        }
+        let save_id = format!("s_{world_id}");
+        let seed = opt_str(req, "seed").unwrap_or("weilan-seed").to_string();
+        let title = opt_str(req, "title").unwrap_or("新会话").to_string();
+        let card_id = opt_str(req, "card_id").unwrap_or("").to_string();
+        let card_kind = opt_str(req, "card_kind").unwrap_or("character").to_string();
+        let persona_id = opt_str(req, "persona_id").unwrap_or("").to_string();
+        let sim_enabled = req
+            .get("sim_enabled")
+            .and_then(Json::as_bool)
+            .unwrap_or(card_kind == "world");
+        let system_enabled = req
+            .get("system_enabled")
+            .and_then(Json::as_bool)
+            .unwrap_or(card_kind == "world");
+        let map_enabled = req
+            .get("map_enabled")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
+        let mut variables = BTreeMap::new();
+        variables.insert(
+            "world".to_string(),
+            Json::object(vec![
+                (
+                    "location",
+                    Json::from(opt_str(req, "location").unwrap_or("起点").to_string()),
+                ),
+                ("time", Json::from(now_iso8601())),
+                ("weather", Json::from("晴")),
+            ]),
+        );
+        variables.insert(
+            "session".to_string(),
+            Json::object(vec![
+                ("session_id", Json::from(session_id.clone())),
+                ("title", Json::from(title.clone())),
+                ("card_kind", Json::from(card_kind.clone())),
+            ]),
+        );
+        let state = WorldState {
+            world_id: world_id.clone(),
+            seed: seed.clone(),
+            rev: 0,
+            tick: 0,
+            clock_minutes: 0,
+            variables,
+            entities: BTreeMap::new(),
+            relationships: BTreeMap::new(),
+            events: Vec::new(),
+            counters: BTreeMap::new(),
+        };
+        let state_hash = state.content_hash();
+        let mut save = SaveStore::open(&self.root, &save_id).map_err(store_err)?;
+        save.save_state(&state).map_err(store_err)?;
+        save.set_meta_value("world_id", &world_id)
+            .map_err(store_err)?;
+        save.set_meta_value("card_id", &card_id)
+            .map_err(store_err)?;
+        save.set_meta_value("seed", &seed).map_err(store_err)?;
+        save.set_meta_value("created_at", &now_iso8601())
+            .map_err(store_err)?;
+        let _ = save.init_or_get_epoch(1).map_err(store_err)?;
+        let meta = SessionMeta {
+            session_id: session_id.clone(),
+            world_id: world_id.clone(),
+            save_id: save_id.clone(),
+            epoch: 1,
+            title,
+            card_id,
+            card_kind,
+            persona_id,
+            lorebooks: Vec::new(),
+            sim_enabled,
+            system_enabled,
+            map_enabled,
+            profile_id: opt_str(req, "profile_id").map(str::to_string),
+            prompt_profile_id: opt_str(req, "prompt_profile_id").map(str::to_string),
+            theme_id: None,
+            parent_session_id: opt_str(req, "parent_session_id").map(str::to_string),
+            parent_world_id: None,
+            checkpoint_message_id: None,
+            acked_events: Vec::new(),
+            subscribers: Vec::new(),
+            created_at: now_iso8601(),
+        };
+        self.sessions.insert(session_id.clone(), meta.clone());
+        self.current = Some(session_id);
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("session_id", Json::from(meta.session_id)),
+            ("world_id", Json::from(meta.world_id)),
+            ("save_id", Json::from(meta.save_id)),
+            ("epoch", Json::from(meta.epoch)),
+            ("revision", Json::from(0u64)),
+            ("state_hash", Json::from(state_hash)),
+        ]))
+    }
+
+    fn open_world(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let id = opt_str(req, "session_id")
+            .or(opt_str(req, "world_id"))
+            .ok_or_else(|| verr("MISSING_FIELD", "缺少 session_id"))?;
+        self.reload_index();
+        let meta = self
+            .sessions
+            .get(id)
+            .or_else(|| self.sessions.values().find(|s| s.world_id == id))
+            .cloned()
+            .ok_or_else(|| FfiError::NotFound("会话不存在".into()))?;
+        self.current = Some(meta.session_id.clone());
+        self.save_index()?;
+        let mut out = self.session_json(&meta);
+        if let Ok(Some(rec)) = self.save_of(&meta)?.load_state() {
+            if let Some(o) = out.as_object().cloned() {
+                let mut o = o;
+                o.insert("rev".into(), Json::from(rec.rev));
+                o.insert("state_hash".into(), Json::from(rec.content_hash));
+                o.insert("world".into(), rec.state.to_json());
+                out = Json::Object(o);
+            }
+        }
+        Ok(out)
+    }
+
+    fn switch_world(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let id = req_str(req, "session_id")?;
+        let next = self
+            .sessions
+            .get(id)
+            .cloned()
+            .ok_or_else(|| FfiError::NotFound("会话不存在".into()))?;
+        let prev_epoch = self
+            .current
+            .as_ref()
+            .and_then(|c| self.sessions.get(c))
+            .map(|s| s.epoch)
+            .unwrap_or(0);
+        self.current = Some(id.to_string());
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("session_id", Json::from(next.session_id)),
+            ("world_id", Json::from(next.world_id)),
+            ("epoch", Json::from(next.epoch)),
+            ("previous_epoch", Json::from(prev_epoch)),
+            ("cancelled_inflight", Json::from(true)),
+        ]))
+    }
+
+    fn checkpoint(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let message_id = req_str(req, "message_id")?.to_string();
+        let mut save = self.save_of(&s)?;
+        let hash = world_core::sha256_hex(
+            format!("{}:{}:{}", s.session_id, message_id, now_iso8601()).as_bytes(),
+        );
+        let snapshot_id = format!("cp_{}", &hash[..12]);
+        let info = save
+            .snapshot(&snapshot_id, &now_iso8601())
+            .map_err(store_err)?;
+        let branch_id = format!("{}_cp_{}", s.session_id, snapshot_id);
+        self.branches.push(BranchRecord {
+            branch_id: branch_id.clone(),
+            session_id: s.session_id.clone(),
+            world_id: s.world_id.clone(),
+            parent_session_id: s.session_id.clone(),
+            parent_world_id: s.world_id.clone(),
+            message_id: message_id.clone(),
+            kind: "checkpoint".into(),
+            created_at: now_iso8601(),
+        });
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("branch_id", Json::from(branch_id)),
+            ("session_id", Json::from(s.session_id)),
+            ("world_id", Json::from(s.world_id)),
+            ("message_id", Json::from(message_id)),
+            ("snapshot_id", Json::from(info.snapshot_id)),
+            ("epoch", Json::from(s.epoch)),
+        ]))
+    }
+
+    fn branch(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let message_id = req_str(req, "message_id")?.to_string();
+        let n = self.branches.len() + 1;
+        let new_session = format!("{}-b{}", s.session_id, n);
+        let new_world = format!("{}-b{}", s.world_id, n);
+        safe_id(&new_world)?;
+        let new_save_id = format!("s_{new_world}");
+        let mut parent_save = self.save_of(&s)?;
+        let mut child = parent_save
+            .branch_copy_to(&new_save_id)
+            .map_err(store_err)?;
+        if let Some(rec) = parent_save.load_state().map_err(store_err)? {
+            let mut st = rec.state;
+            st.world_id = new_world.clone();
+            st.rev = st.rev.saturating_add(1);
+            child.save_state(&st).map_err(store_err)?;
+        }
+        child
+            .set_meta_value("world_id", &new_world)
+            .map_err(store_err)?;
+        let new_epoch = s.epoch.saturating_add(1);
+        child.init_or_get_epoch(new_epoch).map_err(store_err)?;
+        let mut child_meta = s.clone();
+        child_meta.session_id = new_session.clone();
+        child_meta.world_id = new_world.clone();
+        child_meta.save_id = new_save_id.clone();
+        child_meta.epoch = new_epoch;
+        child_meta.title = format!("{}（分支）", s.title);
+        child_meta.parent_session_id = Some(s.session_id.clone());
+        child_meta.parent_world_id = Some(s.world_id.clone());
+        child_meta.checkpoint_message_id = Some(message_id.clone());
+        child_meta.acked_events.clear();
+        child_meta.subscribers.clear();
+        child_meta.created_at = now_iso8601();
+        // 仅在子副本中截断指定消息之后的聊天；父存档保持不变。
+        if child.get_message(&message_id).map_err(store_err)?.is_some() {
+            let msgs = child.list_messages(&s.session_id).map_err(store_err)?;
+            let mut after = false;
+            for m in msgs {
+                if m.message_id == message_id {
+                    after = true;
+                    continue;
+                }
+                if after {
+                    let _ = child.delete_message(&m.message_id);
+                }
+            }
+        }
+        let branch_id = format!("{new_session}_from_{message_id}");
+        self.branches.push(BranchRecord {
+            branch_id: branch_id.clone(),
+            session_id: new_session.clone(),
+            world_id: new_world.clone(),
+            parent_session_id: s.session_id.clone(),
+            parent_world_id: s.world_id.clone(),
+            message_id: message_id.clone(),
+            kind: "branch".into(),
+            created_at: now_iso8601(),
+        });
+        self.sessions.insert(new_session.clone(), child_meta);
+        self.current = Some(new_session.clone());
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("session_id", Json::from(new_session)),
+            ("world_id", Json::from(new_world)),
+            ("parent_session_id", Json::from(s.session_id)),
+            ("parent_world_id", Json::from(s.world_id)),
+            ("epoch", Json::from(new_epoch)),
+            ("branch_id", Json::from(branch_id)),
+            ("message_id", Json::from(message_id)),
+            ("save_id", Json::from(new_save_id)),
+        ]))
+    }
+
+    fn rollback(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let snapshot_id = req_str(req, "snapshot_id")?;
+        let mut save = self.save_of(&s)?;
+        let outcome = save.rollback_to_snapshot(snapshot_id).map_err(store_err)?;
+        Ok(Json::object(vec![
+            ("snapshot_id", Json::from(outcome.snapshot_id)),
+            ("world_id", Json::from(outcome.world_id)),
+            ("rev", Json::from(outcome.rev)),
+            ("content_hash", Json::from(outcome.content_hash)),
+        ]))
+    }
+
+    fn begin_turn(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let input = req_str(req, "player_input")?.to_string();
+        let continues = opt_str(req, "continues_message_id");
+        let chat_session = opt_str(req, "chat_session").unwrap_or(&s.session_id);
+        let mut save = self.save_of(&s)?;
+        let draft = world_narrate::begin_turn(&mut save, chat_session, s.epoch, &input, continues)
+            .map_err(narrate_err)?;
+        Ok(draft.to_json())
+    }
+
+    fn list_variants(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let draft_id = req_str(req, "draft_id")?;
+        let save = self.save_of(&s)?;
+        let variants: Vec<Json> = save
+            .list_variants(draft_id)
+            .map_err(store_err)?
+            .iter()
+            .map(|v| v.to_json())
+            .collect();
+        Ok(Json::object(vec![
+            ("draft_id", Json::from(draft_id.to_string())),
+            ("variants", Json::Array(variants)),
+        ]))
+    }
+
+    fn generate_variant(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let draft_id = req_str(req, "draft_id")?.to_string();
+        let raw = req_str(req, "raw_response")?.to_string();
+        let chat_session = opt_str(req, "chat_session")
+            .unwrap_or(&s.session_id)
+            .to_string();
+        let mut save = self.save_of(&s)?;
+        let draft = save
+            .load_draft(&draft_id)
+            .map_err(store_err)?
+            .ok_or_else(|| FfiError::NotFound("草稿不存在".into()))?;
+        if draft.session_id != chat_session {
+            return Err(FfiError::Conflict("草稿不属于当前会话".into()));
+        }
+        let card = self.card_static(&s, &save)?;
+        let store = self.store()?;
+        let prompt = self.prompt_profile(&store, s.prompt_profile_id.as_deref())?;
+        let conn = self.connection_profile(&store, s.profile_id.as_deref())?;
+        let ctx = TurnContext::new(draft.session_id.clone(), s.epoch, card, prompt, conn)
+            .with_user_name(opt_str(req, "user_name").unwrap_or("玩家"));
+        let backend = MockLlmBackend::new(vec![Ok(raw)]);
+        let cancel = CancelFlag::new();
+        let variant = if let Some(parent) = opt_str(req, "continue_variant_id") {
+            world_narrate::generate_continue_variant(
+                &mut save, &backend, &ctx, &draft_id, parent, &cancel,
+            )
+            .map_err(narrate_err)?
+        } else {
+            world_narrate::generate_variant(&mut save, &backend, &ctx, &draft_id, &cancel)
+                .map_err(narrate_err)?
+        };
+        Ok(variant.to_json())
+    }
+
+    fn commit_turn(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let draft_id = req_str(req, "draft_id")?;
+        let variant_id = req_str(req, "variant_id")?;
+        let mut save = self.save_of(&s)?;
+        let res = world_patch::commit_turn(&mut save, draft_id, variant_id).map_err(patch_err)?;
+        Ok(Json::object(vec![
+            ("world_id", Json::from(s.world_id)),
+            ("session_id", Json::from(s.session_id)),
+            ("epoch", Json::from(s.epoch)),
+            ("rev", Json::from(res.new_rev)),
+            ("draft_id", Json::from(res.draft_id)),
+            ("variant_id", Json::from(res.variant_id)),
+            ("turn_id", Json::from(res.turn_id)),
+            ("event_id", Json::from(res.event_id)),
+            (
+                "message_ids",
+                Json::Array(res.message_ids.into_iter().map(Json::from).collect()),
+            ),
+            ("parse_status", Json::from(res.parse_status.as_str())),
+            ("effects_applied", Json::from(res.effects_applied as u64)),
+        ]))
+    }
+
+    fn discard_draft(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let draft_id = req_str(req, "draft_id")?;
+        let mut save = self.save_of(&s)?;
+        let d = world_narrate::discard_draft(&mut save, draft_id).map_err(narrate_err)?;
+        Ok(d.to_json())
+    }
+
+    fn cancel_generation(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let mut save = self.save_of(&s)?;
+        if let Some(draft_id) = opt_str(req, "draft_id") {
+            if save.load_draft(draft_id).map_err(store_err)?.is_some() {
+                let _ = world_narrate::discard_draft(&mut save, draft_id);
+            }
+        }
+        Ok(Json::object(vec![
+            ("cancelled", Json::from(true)),
+            ("world_id", Json::from(s.world_id)),
+            ("epoch", Json::from(s.epoch)),
+        ]))
+    }
+
+    fn impersonate(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let raw = req_str(req, "raw_response")?.to_string();
+        let mut save = self.save_of(&s)?;
+        let card = self.card_static(&s, &save)?;
+        let store = self.store()?;
+        let prompt = self.prompt_profile(&store, s.prompt_profile_id.as_deref())?;
+        let conn = self.connection_profile(&store, s.profile_id.as_deref())?;
+        let ctx = TurnContext::new(s.session_id.clone(), s.epoch, card, prompt, conn);
+        let backend = MockLlmBackend::new(vec![Ok(raw)]);
+        let cancel = CancelFlag::new();
+        let suggestion =
+            world_narrate::impersonate(&mut save, &backend, &ctx, &cancel).map_err(narrate_err)?;
+        Ok(Json::object(vec![
+            ("suggestion", Json::from(suggestion)),
+            ("writes_state", Json::from(false)),
+        ]))
+    }
+
+    fn edit_message(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let mut save = self.save_of(&s)?;
+        if let Some(did) = opt_str(req, "draft_id") {
+            let d = world_narrate::edit_player_input(&mut save, did, req_str(req, "text")?)
+                .map_err(narrate_err)?;
+            Ok(d.to_json())
+        } else {
+            let m = world_narrate::edit_message_text(
+                &mut save,
+                req_str(req, "message_id")?,
+                req_str(req, "text")?,
+            )
+            .map_err(narrate_err)?;
+            Ok(m.to_json())
+        }
+    }
+
+    fn set_message_inclusion(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let mut save = self.save_of(&s)?;
+        let included = req.get("included").and_then(Json::as_bool).unwrap_or(true);
+        let m =
+            world_narrate::set_message_included(&mut save, req_str(req, "message_id")?, included)
+                .map_err(narrate_err)?;
+        Ok(m.to_json())
+    }
+
+    fn delete_message(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let mut save = self.save_of(&s)?;
+        world_narrate::delete_message(&mut save, req_str(req, "message_id")?)
+            .map_err(narrate_err)?;
+        Ok(Json::object(vec![("deleted", Json::from(true))]))
+    }
+
+    fn list_messages(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let save = self.save_of(&s)?;
+        let session_id = opt_str(req, "chat_session").unwrap_or(&s.session_id);
+        let msgs: Vec<Json> = save
+            .list_messages(session_id)
+            .map_err(store_err)?
+            .iter()
+            .map(|m| m.to_json())
+            .collect();
+        Ok(Json::object(vec![("messages", Json::Array(msgs))]))
+    }
+
+    fn get_state_slice(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let save = self.save_of(&s)?;
+        let rec = save
+            .load_state()
+            .map_err(store_err)?
+            .ok_or_else(|| FfiError::NotFound("世界状态不存在".into()))?;
+        let events = save.load_system_events().map_err(store_err)?;
+        let view = build_player_view(&rec.state, &events, &PerceptionFilter::default());
+        Ok(view.to_json())
+    }
+
+    fn catch_up(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let minutes = req
+            .get("elapsed_minutes")
+            .and_then(Json::as_u64)
+            .unwrap_or(1)
+            .min(1440);
+        let mut save = self.save_of(&s)?;
+        let rec = save
+            .load_state()
+            .map_err(store_err)?
+            .ok_or_else(|| FfiError::NotFound("世界状态不存在".into()))?;
+        let mut world = rec.state;
+        let mut sim = world_sim::load_sim_state(&save)
+            .map_err(|e| verr(e.code(), e.message()))?
+            .unwrap_or_else(|| {
+                world_sim::SimState::new(world.world_id.clone(), &world_sim::SimConfig::default())
+            });
+        let cfg = world_sim::SimConfig::default();
+        let input = world_sim::SimTickInput::default();
+        let outcomes = world_sim::catch_up(&mut world, &mut sim, &cfg, minutes, &input)
+            .map_err(|e| verr(e.code(), e.message()))?;
+        if let Some(last) = outcomes.last() {
+            world_sim::commit_sim_outcome(&mut save, &world, &sim, last)
+                .map_err(|e| verr(e.code(), e.message()))?;
+        }
+        let core_count = sim.core_neurons.len();
+        let readouts: Vec<Json> = sim
+            .core_readouts
+            .iter()
+            .map(|(k, r)| {
+                Json::object(vec![
+                    ("entity_id", Json::from(k.clone())),
+                    ("labels", Json::from(r.labels().join("、"))),
+                    ("values", r.to_json()),
+                ])
+            })
+            .collect();
+        Ok(Json::object(vec![
+            ("world_id", Json::from(s.world_id)),
+            ("epoch", Json::from(s.epoch)),
+            ("tick", Json::from(world.tick)),
+            ("clock_minutes", Json::from(world.clock_minutes)),
+            ("ticks_run", Json::from(outcomes.len() as u64)),
+            ("core_count", Json::from(core_count as u64)),
+            ("readouts", Json::Array(readouts)),
+        ]))
+    }
+
+    fn get_relationship(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let save = self.save_of(&s)?;
+        let rec = save
+            .load_state()
+            .map_err(store_err)?
+            .ok_or_else(|| FfiError::NotFound("世界状态不存在".into()))?;
+        let key = opt_str(req, "relationship_id")
+            .or(opt_str(req, "id"))
+            .ok_or_else(|| verr("MISSING_FIELD", "缺少 relationship_id"))?;
+        Ok(Json::object(vec![
+            ("relationship_id", Json::from(key.to_string())),
+            (
+                "relationship",
+                rec.state
+                    .relationships
+                    .get(key)
+                    .cloned()
+                    .unwrap_or(Json::Null),
+            ),
+        ]))
+    }
+
+    fn attach_lorebook(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let mut s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let lore_id = req_str(req, "lore_id")?.to_string();
+        let bytes = if let Some(b64) = opt_str(req, "content_base64") {
+            decode_base64(b64).map_err(|_| verr("INVALID_BASE64", "内容编码非法"))?
+        } else if let Some(path) = opt_str(req, "path") {
+            fs::read(path).map_err(|_| FfiError::Io("读取世界书失败".into()))?
+        } else {
+            return Err(verr("MISSING_FIELD", "缺少世界书内容"));
+        };
+        let pkg = world_card::import_lorebook_bytes(&bytes).map_err(card_err)?;
+        self.store()?
+            .import_lorebook(Some(&s.card_id), &pkg)
+            .map_err(store_err)?;
+        if !s.lorebooks.contains(&lore_id) {
+            s.lorebooks.push(lore_id.clone());
+        }
+        self.sessions.insert(s.session_id.clone(), s);
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("lore_id", Json::from(lore_id)),
+            ("attached", Json::from(true)),
+        ]))
+    }
+
+    fn detach_lorebook(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let mut s = self.session(req)?;
+        let lore_id = req_str(req, "lore_id")?;
+        s.lorebooks.retain(|x| x != lore_id);
+        self.sessions.insert(s.session_id.clone(), s);
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("lore_id", Json::from(lore_id.to_string())),
+            ("attached", Json::from(false)),
+        ]))
+    }
+
+    fn list_personas(&mut self) -> Result<Json, FfiError> {
+        let store = self.store()?;
+        let items: Vec<Json> = store
+            .list_personas()
+            .map_err(store_err)?
+            .iter()
+            .map(|r| r.to_json())
+            .collect();
+        Ok(Json::object(vec![("personas", Json::Array(items))]))
+    }
+
+    fn upsert_persona(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let store = self.store()?;
+        let persona = if let Some(raw) = req.get("persona") {
+            Persona::from_json(raw).map_err(|_| verr("INVALID_PERSONA", "Persona 校验失败"))?
+        } else {
+            let pid = req_str(req, "persona_id")?;
+            let name = opt_str(req, "name").unwrap_or("旅人");
+            let age = req.get("age").and_then(Json::as_u64).unwrap_or(18) as u32;
+            Persona::new_minimal(pid, name, age)
+                .map_err(|_| verr("INVALID_PERSONA", "姓名或年龄非法"))?
+        };
+        persona
+            .validate()
+            .map_err(|_| verr("INVALID_PERSONA", "Persona 校验失败"))?;
+        let rec = if store
+            .load_persona(&persona.persona_id)
+            .map_err(store_err)?
+            .is_some()
+        {
+            store.update_persona(&persona).map_err(store_err)?
+        } else {
+            store.create_persona(&persona).map_err(store_err)?
+        };
+        Ok(rec.to_json())
+    }
+
+    fn bind_persona(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let mut s = self.session(req)?;
+        let persona_id = req_str(req, "persona_id")?;
+        let store = self.store()?;
+        let rec = store
+            .load_persona(persona_id)
+            .map_err(store_err)?
+            .ok_or_else(|| FfiError::NotFound("Persona 不存在".into()))?;
+        let snap = PersonaSnapshot::from_persona(&rec.persona)
+            .map_err(|_| verr("INVALID_PERSONA", "Persona 快照失败"))?;
+        let mut save = self.save_of(&s)?;
+        save.bind_persona_snapshot(&snap, Some(&now_iso8601()))
+            .map_err(store_err)?;
+        s.persona_id = persona_id.to_string();
+        self.sessions.insert(s.session_id.clone(), s);
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("persona_id", Json::from(persona_id.to_string())),
+            ("bound", Json::from(true)),
+        ]))
+    }
+
+    fn recast_persona(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let persona_id = req_str(req, "persona_id")?.to_string();
+        let mode = req_str(req, "mode")?;
+        if mode != "migrate" && mode != "branch" {
+            return Err(verr("INVALID_RECAST_MODE", "重铸需选择 migrate 或 branch"));
+        }
+        if mode == "branch" {
+            let msg = opt_str(req, "message_id").unwrap_or("").to_string();
+            let mut branch_req = req.clone();
+            if let Some(o) = branch_req.as_object().cloned() {
+                let mut o = o;
+                o.insert("message_id".into(), Json::from(msg));
+                branch_req = Json::Object(o);
+            }
+            let out = self.branch(&branch_req)?;
+            let new_id = out
+                .get("session_id")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string();
+            if let Some(mut m) = self.sessions.get(&new_id).cloned() {
+                m.persona_id = persona_id.clone();
+                self.sessions.insert(new_id, m);
+                self.save_index()?;
+                let mut o = out.as_object().cloned().unwrap_or_default();
+                o.insert("persona_id".into(), Json::from(persona_id));
+                o.insert("mode".into(), Json::from("branch"));
+                return Ok(Json::Object(o));
+            }
+        }
+        let mut s2 = s.clone();
+        s2.persona_id = persona_id.clone();
+        let store = self.store()?;
+        if let Some(rec) = store.load_persona(&persona_id).map_err(store_err)? {
+            let snap = PersonaSnapshot::from_persona(&rec.persona)
+                .map_err(|_| verr("INVALID_PERSONA", "Persona 快照失败"))?;
+            // migrate：在事务中替换存档 Persona 快照指针后绑定新快照。
+            let save = self.save_of(&s2)?;
+            let mut save = save;
+            save.delete_meta_value("persona_snapshot_id")
+                .map_err(store_err)?;
+            let _ = save.bind_persona_snapshot(&snap, Some(&now_iso8601()));
+        }
+        self.sessions.insert(s2.session_id.clone(), s2);
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("session_id", Json::from(s.session_id)),
+            ("persona_id", Json::from(persona_id)),
+            ("mode", Json::from("migrate")),
+        ]))
+    }
+
+    fn get_entity_profile(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let id = req_str(req, "entity_id")?;
+        if let Ok(s) = self.session(req) {
+            if let Ok(Some(rec)) = self.save_of(&s)?.load_state() {
+                if let Some(e) = rec.state.entities.get(id) {
+                    return Ok(e.clone());
+                }
+            }
+        }
+        let store = self.store()?;
+        if let Some(rec) = store.load_persona(id).map_err(store_err)? {
+            return Ok(rec.to_json());
+        }
+        Err(FfiError::NotFound("实体不存在".into()))
+    }
+
+    fn list_system_events(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let save = self.save_of(&s)?;
+        let events = save.load_system_events().map_err(store_err)?;
+        let mut seen = BTreeSet::new();
+        let mut list: Vec<FfiSystemEvent> = Vec::new();
+        for e in &events {
+            let event_id = e
+                .get("event_id")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string();
+            if event_id.is_empty() || !seen.insert(event_id.clone()) {
+                continue;
+            }
+            let visibility = e
+                .get("visibility")
+                .and_then(Json::as_str)
+                .unwrap_or("player")
+                .to_string();
+            if visibility != "player" {
+                continue;
+            }
+            list.push(FfiSystemEvent {
+                event_id,
+                system_id: e
+                    .get("system_id")
+                    .and_then(Json::as_str)
+                    .unwrap_or("system")
+                    .to_string(),
+                world_id: s.world_id.clone(),
+                epoch: s.epoch,
+                event_type: e
+                    .get("kind")
+                    .and_then(Json::as_str)
+                    .unwrap_or("system_event")
+                    .to_string(),
+                title: e
+                    .get("title")
+                    .and_then(Json::as_str)
+                    .unwrap_or("系统事件")
+                    .to_string(),
+                created_at: e
+                    .get("created_at")
+                    .and_then(Json::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                dedupe_key: e
+                    .get("dedupe_key")
+                    .and_then(Json::as_str)
+                    .map(str::to_string),
+                visibility,
+            });
+        }
+        list.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then(a.event_id.cmp(&b.event_id))
+        });
+        let items: Vec<Json> = list
+            .iter()
+            .map(|e| {
+                Json::object(vec![
+                    ("event_id", Json::from(e.event_id.clone())),
+                    ("system_id", Json::from(e.system_id.clone())),
+                    ("world_id", Json::from(e.world_id.clone())),
+                    ("epoch", Json::from(e.epoch)),
+                    ("event_type", Json::from(e.event_type.clone())),
+                    ("title", Json::from(e.title.clone())),
+                    ("created_at", Json::from(e.created_at.clone())),
+                    (
+                        "dedupe_key",
+                        e.dedupe_key.clone().map(Json::from).unwrap_or(Json::Null),
+                    ),
+                    ("visibility", Json::from(e.visibility.clone())),
+                ])
+            })
+            .collect();
+        Ok(Json::object(vec![
+            ("events", Json::Array(items)),
+            ("world_id", Json::from(s.world_id)),
+            ("epoch", Json::from(s.epoch)),
+        ]))
+    }
+
+    fn ack_event(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let mut s = self.session(req)?;
+        let event_id = req_str(req, "event_id")?.to_string();
+        if !s.acked_events.contains(&event_id) {
+            s.acked_events.push(event_id.clone());
+        }
+        self.sessions.insert(s.session_id.clone(), s);
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("event_id", Json::from(event_id)),
+            ("acked", Json::from(true)),
+        ]))
+    }
+
+    fn click_system_action(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let event_id = req_str(req, "event_id")?.to_string();
+        let action = req_str(req, "action")?.to_string();
+        let events = self.list_system_events(&Json::object(vec![(
+            "session_id",
+            Json::from(s.session_id.clone()),
+        )]))?;
+        let exists = events
+            .get("events")
+            .and_then(Json::as_array)
+            .map(|a| {
+                a.iter()
+                    .any(|e| e.get("event_id").and_then(Json::as_str) == Some(event_id.as_str()))
+            })
+            .unwrap_or(false);
+        if !exists {
+            return Err(FfiError::NotFound("系统事件不存在".into()));
+        }
+        // 挂件动作只登记待结算；世界事实只能由规则/系统结算写入，此接口不改世界状态。
+        Ok(Json::object(vec![
+            ("event_id", Json::from(event_id)),
+            ("action", Json::from(action)),
+            ("accepted", Json::from(true)),
+            ("pending_settlement", Json::from(true)),
+            ("world_state_changed", Json::from(false)),
+        ]))
+    }
+
+    fn subscribe(&mut self, req: &Json, on: bool) -> Result<Json, FfiError> {
+        let mut s = self.session(req)?;
+        let sub = opt_str(req, "subscriber_id").unwrap_or("ui").to_string();
+        if on {
+            if !s.subscribers.contains(&sub) {
+                s.subscribers.push(sub.clone());
+            }
+        } else {
+            s.subscribers.retain(|x| x != &sub);
+        }
+        let count = s.subscribers.len() as u64;
+        self.sessions.insert(s.session_id.clone(), s);
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("subscriber_id", Json::from(sub)),
+            ("subscribed", Json::from(on)),
+            ("count", Json::from(count)),
+        ]))
+    }
+
+    fn list_connection_profiles(&mut self) -> Result<Json, FfiError> {
+        let store = self.store()?;
+        let items: Vec<Json> = store
+            .content()
+            .list_connection_profiles()
+            .map_err(store_err)?
+            .iter()
+            .map(|p| p.to_json())
+            .collect();
+        Ok(Json::object(vec![("profiles", Json::Array(items))]))
+    }
+
+    fn upsert_connection_profile(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let store = self.store()?;
+        let value = req.get("profile").unwrap_or(req);
+        let p = store
+            .content()
+            .upsert_connection_profile_json(value)
+            .map_err(store_err)?;
+        Ok(p.to_json())
+    }
+
+    fn delete_connection_profile(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let store = self.store()?;
+        store
+            .content()
+            .delete_connection_profile(req_str(req, "profile_id")?)
+            .map_err(store_err)?;
+        Ok(Json::object(vec![("deleted", Json::from(true))]))
+    }
+
+    fn set_session_profile(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let mut s = self.session(req)?;
+        let pid = req_str(req, "profile_id")?.to_string();
+        let store = self.store()?;
+        if store
+            .content()
+            .get_connection_profile(&pid)
+            .map_err(store_err)?
+            .is_none()
+        {
+            return Err(FfiError::NotFound("连接档案不存在".into()));
+        }
+        s.profile_id = Some(pid.clone());
+        let mut save = self.save_of(&s)?;
+        save.set_bound_profile_id(Some(&pid)).map_err(store_err)?;
+        self.sessions.insert(s.session_id.clone(), s);
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("profile_id", Json::from(pid)),
+            ("applies_to", Json::from("next_turn")),
+        ]))
+    }
+
+    fn get_prompt_profile(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let store = self.store()?;
+        let id = opt_str(req, "profile_id").unwrap_or("default");
+        let p = self.prompt_profile(&store, Some(id))?;
+        Ok(p.to_json())
+    }
+
+    fn set_prompt_profile(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let store = self.store()?;
+        let value = req.get("profile").unwrap_or(req);
+        let p = store
+            .content()
+            .upsert_prompt_profile_json(value)
+            .map_err(store_err)?;
+        if let Ok(mut s) = self.session(req) {
+            s.prompt_profile_id = Some(p.profile_id.clone());
+            self.sessions.insert(s.session_id.clone(), s);
+            self.save_index()?;
+        }
+        Ok(p.to_json())
+    }
+
+    fn import_package(&mut self, req: &Json, store_it: bool) -> Result<Json, FfiError> {
+        let bytes = if let Some(b64) = opt_str(req, "content_base64") {
+            decode_base64(b64).map_err(|_| verr("INVALID_BASE64", "内容编码非法"))?
+        } else if let Some(path) = opt_str(req, "path") {
+            fs::read(path).map_err(|_| FfiError::Io("读取文件失败".into()))?
+        } else {
+            return Err(verr("MISSING_FIELD", "缺少导入内容"));
+        };
+        let pkg = world_card::import_package(&bytes).map_err(card_err)?;
+        let mut report = pkg.report.to_json();
+        let requires_confirm = !pkg.report.conflicts.is_empty();
+        if let Some(o) = report.as_object().cloned() {
+            let mut o = o;
+            o.insert("card_id".into(), Json::from(pkg.card_id.clone()));
+            o.insert("kind".into(), Json::from(pkg.kind.clone()));
+            o.insert("requires_confirm".into(), Json::from(requires_confirm));
+            o.insert("stored".into(), Json::from(store_it));
+            if store_it {
+                let store = self.store()?;
+                let result = store.import_card(&pkg).map_err(store_err)?;
+                o.insert("card".into(), result.to_json());
+            }
+            report = Json::Object(o);
+        }
+        Ok(report)
+    }
+
+    fn remove_card(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let card_id = req_str(req, "card_id")?;
+        let store = self.store()?;
+        let report = store.remove_card(card_id).map_err(store_err)?;
+        // 清理引用该卡的会话索引，避免卸载后残留会话指向已删除存档。
+        let removed_worlds: BTreeSet<String> = self
+            .sessions
+            .values()
+            .filter(|s| s.card_id == card_id)
+            .map(|s| s.world_id.clone())
+            .collect();
+        self.sessions
+            .retain(|_, s| s.card_id != card_id && !removed_worlds.contains(&s.world_id));
+        self.branches
+            .retain(|b| !removed_worlds.contains(&b.world_id));
+        if let Some(cur) = &self.current {
+            if !self.sessions.contains_key(cur) {
+                self.current = None;
+            }
+        }
+        self.save_index()?;
+        Ok(report.to_json())
+    }
+
+    fn list_cards(&mut self) -> Result<Json, FfiError> {
+        let store = self.store()?;
+        let cards: Vec<Json> = store
+            .list_cards()
+            .map_err(store_err)?
+            .iter()
+            .map(|c| c.to_json())
+            .collect();
+        Ok(Json::object(vec![("cards", Json::Array(cards))]))
+    }
+
+    fn list_themes(&mut self) -> Result<Json, FfiError> {
+        let reg = self.load_themes();
+        Ok(Json::object(vec![
+            ("themes", reg.to_json()),
+            (
+                "active",
+                self.active_theme
+                    .clone()
+                    .map(Json::from)
+                    .unwrap_or(Json::Null),
+            ),
+        ]))
+    }
+
+    fn import_theme(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let pack_json = req.get("theme").cloned().unwrap_or_else(|| req.clone());
+        let pack =
+            ThemePack::from_json(&pack_json).map_err(|e| verr("THEME_INVALID", e.message))?;
+        let mut reg = self.load_themes();
+        reg.insert(pack.clone())
+            .map_err(|e| verr("THEME_INVALID", e.message))?;
+        self.save_themes(&reg)?;
+        Ok(pack.to_json())
+    }
+
+    fn apply_theme(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let id = req_str(req, "theme_id")?.to_string();
+        let reg = self.load_themes();
+        let resolved = reg
+            .resolve(&id)
+            .map_err(|e| verr("THEME_INVALID", e.message))?;
+        self.active_theme = Some(id.clone());
+        if let Ok(mut s) = self.session(req) {
+            s.theme_id = Some(id.clone());
+            self.sessions.insert(s.session_id.clone(), s);
+        }
+        self.save_index()?;
+        Ok(Json::object(vec![
+            ("theme_id", Json::from(id)),
+            ("resolved", resolved.to_json()),
+        ]))
+    }
+
+    fn remove_theme(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let id = req_str(req, "theme_id")?.to_string();
+        let mut reg = self.load_themes();
+        if !reg.remove(&id) {
+            return Err(FfiError::NotFound("主题不存在".into()));
+        }
+        self.save_themes(&reg)?;
+        if self.active_theme.as_deref() == Some(id.as_str()) {
+            self.active_theme = None;
+        }
+        let mut changed = false;
+        for s in self.sessions.values_mut() {
+            if s.theme_id.as_deref() == Some(id.as_str()) {
+                s.theme_id = None;
+                changed = true;
+            }
+        }
+        if changed || self.active_theme.is_none() {
+            self.save_index()?;
+        }
+        Ok(Json::object(vec![
+            ("theme_id", Json::from(id)),
+            ("removed", Json::from(true)),
+        ]))
+    }
+
+    fn export_chat(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let save = self.save_of(&s)?;
+        let fmt = opt_str(req, "format").unwrap_or("jsonl");
+        let msgs = save
+            .list_messages(opt_str(req, "chat_session").unwrap_or(&s.session_id))
+            .map_err(store_err)?;
+        let text = if fmt == "txt" {
+            msgs.iter()
+                .map(|m| format!("【{}】{}\n", m.role.as_str(), m.text))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            msgs.iter()
+                .map(|m| m.to_json().to_json_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        Ok(Json::object(vec![
+            ("format", Json::from(fmt)),
+            ("filename", Json::from(format!("{}.{}", s.session_id, fmt))),
+            ("content", Json::from(text)),
+        ]))
+    }
+
+    fn export_backup(&mut self) -> Result<Json, FfiError> {
+        let mut files: Vec<Json> = Vec::new();
+        collect_backup_files(&self.root, &self.root, &mut files)?;
+        let backup = Json::object(vec![
+            ("format", Json::from("weilan-backup-v1")),
+            ("created_at", Json::from(now_iso8601())),
+            ("contains_keys", Json::from(false)),
+            ("files", Json::Array(files)),
+        ]);
+        Ok(Json::object(vec![
+            ("backup", backup.clone()),
+            ("content", Json::from(backup.to_json_string())),
+        ]))
+    }
+
+    fn import_backup(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let value = if let Some(s) = opt_str(req, "content") {
+            parse_str(s).map_err(|_| verr("INVALID_BACKUP", "备份格式非法"))?
+        } else if let Some(v) = req.get("backup") {
+            v.clone()
+        } else {
+            return Err(verr("MISSING_FIELD", "缺少备份内容"));
+        };
+        if value.get("format").and_then(Json::as_str) != Some("weilan-backup-v1") {
+            return Err(verr("INVALID_BACKUP", "备份格式版本不支持"));
+        }
+        if value.get("contains_keys").and_then(Json::as_bool) != Some(false) {
+            return Err(verr("BACKUP_HAS_KEYS", "备份含密钥标记，拒绝导入"));
+        }
+        let files = value
+            .get("files")
+            .and_then(Json::as_array)
+            .ok_or_else(|| verr("INVALID_BACKUP", "备份缺少文件清单"))?;
+        let mut staged: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+        for f in files {
+            let rel = f.get("path").and_then(Json::as_str).unwrap_or("");
+            if rel.is_empty()
+                || rel.contains("..")
+                || rel.starts_with('/')
+                || rel.contains('\\')
+                || rel.contains("secret")
+            {
+                return Err(verr("INVALID_BACKUP_PATH", "备份路径非法"));
+            }
+            let data = f.get("data").and_then(Json::as_str).unwrap_or("");
+            let bytes =
+                decode_base64(data).map_err(|_| verr("INVALID_BACKUP", "备份文件编码非法"))?;
+            staged.push((self.root.join(rel), bytes));
+        }
+        for (path, bytes) in staged {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|_| FfiError::Io("恢复目录失败".into()))?;
+            }
+            fs::write(&path, &bytes).map_err(|_| FfiError::Io("恢复文件失败".into()))?;
+        }
+        self.reload_index();
+        Ok(Json::object(vec![
+            ("restored", Json::from(true)),
+            ("contains_keys", Json::from(false)),
+            ("files", Json::from(files.len() as u64)),
+        ]))
+    }
+}
+
+fn collect_backup_files(root: &Path, dir: &Path, out: &mut Vec<Json>) -> Result<(), FfiError> {
+    let entries = fs::read_dir(dir).map_err(|_| FfiError::Io("读取数据目录失败".into()))?;
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    for p in paths {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name == "backups" || name.starts_with("secret") || name.contains("keychain") {
+            continue;
+        }
+        if p.is_dir() {
+            collect_backup_files(root, &p, out)?;
+        } else if p.is_file() {
+            let bytes = fs::read(&p).map_err(|_| FfiError::Io("读取备份文件失败".into()))?;
+            if let Ok(rel) = p.strip_prefix(root) {
+                let rel = rel.to_string_lossy().replace('\\', "/");
+                out.push(Json::object(vec![
+                    ("path", Json::from(rel)),
+                    ("data", Json::from(encode_base64(&bytes))),
+                ]));
+            }
+        }
+    }
+    Ok(())
+}

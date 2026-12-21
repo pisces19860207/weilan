@@ -45,6 +45,17 @@ version = "0.1.0"
 [[package]]
 name = "world-ffi"
 version = "0.1.0"
+dependencies = [
+ "world-card",
+ "world-character",
+ "world-core",
+ "world-narrate",
+ "world-patch",
+ "world-rules",
+ "world-sim",
+ "world-store",
+ "world-theme",
+]
 
 [[package]]
 name = "world-lore"
@@ -108,3 +119,6 @@ dependencies = [
 [[package]]
 name = "world-theme"
 version = "0.1.0"
+dependencies = [
+ "world-core",
+]

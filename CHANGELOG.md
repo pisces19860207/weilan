@@ -1,3 +1,12 @@
+## 2026-12-22 · M5 Android Compose 客户端与手写 FFI 接入（M5-UI，已实现待真机验收）
+
+- Android 工程：根 Gradle 9.6.0 / AGP 9.4.0 / Kotlin Compose 2.2.10；`app/`（`compileSdk=37`、`targetSdk=37`、`minSdk=28`、`abiFilters=["arm64-v8a"]`、`versionName=0.1.0`）；`cargoBuildAndroid` + `syncNativeLib` 用 NDK 27 交叉编译 `world-ffi` 为 `libworld_ffi.so`，固定 16KB 页对齐链接参数。
+- Compose 客户端（`app/src/main/java/com/weilan/app/`）：`MainActivity` 5 页签（Sessions / Chat / World / Cards / More）＋ Persona / Theme / Connection / Prompt / Backup / System 子页；候选 Swipe/提交、分支/检查点/rollback、消息编辑/排除/删除、卡导入卸载、备份导出导入、系统挂件（Canvas 地图、可拖动挂件）；自制 `MiniJson` 与 `HttpTransport`（HTTPS 不静默降级，明文仅限 localhost/127.0.0.1/10.0.2.2）。
+- 原生桥（`com.weilan.kernel`）：`NativeBridge` 调 JNI；新增 `AndroidSqliteBridge` 用官方 `SQLiteDatabase` 承接内核 SQLite C ABI（ADR-0006）。
+- Rust 后端：`world-ffi` 改为 `rlib + cdylib`，手写 C ABI/JNI 薄桥（ADR-0005），50 个 JSON 方法覆盖会话/世界、回合候选提交、消息编辑、检查点/分支/rollback、Persona、系统事件、连接/提示词档案、卡导入卸载、主题、备份、`catch_up`/`sim_tick`；`world-store` 新增 `branch_copy_to`/`set_meta_value`/`delete_meta_value` 与 Android `@self` SQLite 加载；`world-theme` 最小实现（2 tests）；`world-ffi` 新增 3 tests（含完整流程）。
+- 门禁：`tools/check_16k_alignment.py` 与 CI Android job（`assembleDebug` 后检查 APK 内 `.so` 16KB 对齐）＋ `docs/CI.md`、`docs/制度总账.md` T-32/T-33、`docs/ADR-0005`、`docs/ADR-0006`、`docs/M5交付.md`。
+- 验证：Rust `fmt` / `clippy -D warnings` / `cargo test --workspace --all-features --offline` **157 passed / 0 failed**；`validate-fixtures` PASS 且 M0 报告无 diff；`ci_checks.py` / `check_ledger.py --selftest` / `check_ledger.py` 退出码 0；Android `testDebugUnitTest lint assembleDebug` 通过（MiniJson 4/0、HttpTransport 7/0）；16KB 对齐门禁通过。**真机验证：按用户「你等下验」暂缓，新 Android SQLite 桥尚未在真机确认；文档明确标「未验证」，不以 JVM 单测冒充真机。**
+
 ## 2026-12-21
 
 - 初始化微澜仓库：按主仓证道（zhengdao）的纪律建立 `AGENTS.md`、`docs/工作纪律.md`、`docs/开工纪律.md`、`docs/制度总账.md`、`docs/在飞.md`、`docs/设计稿索引.md` 与 `tools/preflight.py`、`tools/hooks/pre-commit`。
