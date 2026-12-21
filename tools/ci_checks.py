@@ -34,6 +34,7 @@ REQUIRED = [
     "docs/CI.md",
     "tools/preflight.py",
     "tools/ci_checks.py",
+    "tools/check_ledger.py",
     "tools/hooks/pre-commit",
     "tools/hooks/pre-merge-commit",
     ".github/workflows/ci.yml",

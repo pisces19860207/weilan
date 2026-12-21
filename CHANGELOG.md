@@ -10,3 +10,10 @@
 - 新增 `docs/CI.md`：工作流说明、门禁口径与 Action 版本来源（核对日期 2026-12-21）。
 - 新增 `.github/dependabot.yml`：每周检查 `github-actions` 更新。
 - 同步更新 `AGENTS.md`、`README.md`、`docs/开工纪律.md`、`docs/制度总账.md`、`tools/README.md`。
+
+## 2026-12-21 · 账本一致性门禁
+
+- 新增 `tools/check_ledger.py`：制度总账编号/状态/复核周期/引用可达检查，在飞表格式/日期/状态/租约范围检查，`--selftest` 八例正负例。
+- CI `discipline` job 增加账本门禁（先 `--selftest` 再实检）。
+- 制度总账修正 T-24 的主仓引用写法，新增 T-27（账本一致性门禁，共 27 条）。
+- 同步更新 `AGENTS.md`、`README.md`、`docs/CI.md`、`docs/开工纪律.md`、`tools/README.md`、`tools/preflight.py`、`tools/ci_checks.py`。

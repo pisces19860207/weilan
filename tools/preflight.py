@@ -30,6 +30,7 @@ REQUIRED = [
     "docs/CI.md",
     "tools/preflight.py",
     "tools/ci_checks.py",
+    "tools/check_ledger.py",
 ]
 
 STAGE_FORBIDDEN_GLOBS = [

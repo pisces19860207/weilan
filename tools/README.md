@@ -5,6 +5,7 @@
   - `python tools/preflight.py --install-hooks`：安装 `tools/hooks/*` 到 `.git/hooks/`。
   - `python tools/preflight.py doctor`：关键文件、钩子一致性、已跟踪 forbidden 文件体检。
 - `tools/ci_checks.py`：CI 与交付前纪律检查（关键文件、禁止入库、秘密扫描、Python/shell 语法、JSON、workflow 形状、Markdown 本地链接、大文件）。CI 的 `discipline` job 与本地交付前都跑它。
+- `tools/check_ledger.py`：账本一致性门禁。检查制度总账 `T-xx` 编号/状态/复核周期/引用可达，以及在飞表表头、列数、日期、状态、任务号唯一和租约范围；`--selftest` 先跑正负例自检。CI `discipline` job 与本地交付前都跑它。
 - `tools/hooks/pre-commit`：拦截 main 直提交、禁止入库文件、明显脚本内容。
 - `tools/hooks/pre-merge-commit`：合并提交转交 pre-commit 检查（放行合并路径）。
 

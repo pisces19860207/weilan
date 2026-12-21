@@ -32,6 +32,11 @@ jobs:
       - name: 检查纪律、文档链接与禁止入库文件
         run: python tools/ci_checks.py
 
+      - name: 账本一致性门禁（自检 + 实检）
+        run: |
+          python tools/check_ledger.py --selftest
+          python tools/check_ledger.py
+
   rust:
     name: Rust 世界模型内核
     runs-on: ubuntu-latest
