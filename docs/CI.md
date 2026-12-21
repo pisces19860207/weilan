@@ -1,0 +1,72 @@
+# 微澜 · CI 与门禁
+
+> CI 尽早立起来：M0 还没有代码时，先把**纪律、仓库卫生、文档链接、秘密扫描**和**Rust / Android 条件 job 骨架**放好；
+> 代码落地后对应 job 自动从「明确跳过」切换为「真跑」。**跳过要打印原因，不伪造绿灯。**
+
+## 工作流
+
+文件：[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
+
+触发：`push` 到 `main`、指向 `main` 的 `pull_request`、`workflow_dispatch`。
+
+并发：同一 ref 的旧运行在 PR 上取消；`main` 上不取消（`cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`），避免掐掉别人正在等的构建。
+
+### Job 1：纪律与仓库卫生（现在生效）
+
+运行：`python tools/ci_checks.py`
+
+检查项：
+
+- 关键文件齐全（AGENTS / 纪律 / 制度总账 / 在飞 / 设计稿索引 / 钩子 / workflow 等）；
+- 已跟踪文件未命中禁止入库规则（密钥、keystore、`.env`、`local.properties`、数据库、存档、构建包等）；
+- 高信号秘密扫描（GitHub PAT、AWS key、`sk-`、Slack token、私钥块）；
+- `tools/**/*.py` Python 语法；
+- `tools/hooks/*` shell 语法（`sh -n`，CI ubuntu 必跑）；
+- 已跟踪 `.json` 文件合法 JSON；
+- workflow 基本形状（`on:`、`jobs:`、无 Tab 缩进）；
+- 全部 Markdown 相对链接指向真实存在的本地文件；
+- 跟踪文件不超过 10 MiB。
+
+本地等价命令：
+
+```powershell
+python tools\ci_checks.py
+```
+
+### Job 2：Rust 世界模型内核（条件激活）
+
+检测 `rust/Cargo.toml`：
+
+- 不存在：打印「尚未建立（M0 未开工），Rust job 明确跳过」，job 绿色但**不声称跑过测试**；
+- 存在：安装 stable 工具链（含 `rustfmt`、`clippy`）+ Cargo 缓存，运行
+  `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`。
+
+### Job 3：Android App（条件激活）
+
+检测仓库根 `gradlew`：
+
+- 不存在：打印「尚未建立（M0 未开工），Android job 明确跳过」；
+- 存在：安装 Temurin 21、Android SDK、Gradle 缓存，运行
+  `./gradlew --no-daemon testDebugUnitTest lint`。
+- ⚠️ JDK / AGP / compileSdk / minSdk 在 M0/M5 落地 Android 工程时按设计稿与主仓口径复核后更新本 workflow 与 `docs/CI.md`；当前只是骨架，不把它当成最终版本承诺。
+
+## 依赖版本（核对日期：2026-12-21）
+
+| Action | 使用版本 | 来源 |
+|---|---|---|
+| `actions/checkout` | `@v7` | https://github.com/actions/checkout/releases/tag/v7.0.1 |
+| `actions/setup-python` | `@v7` | https://github.com/actions/setup-python/releases/tag/v7.1.0 |
+| `actions/setup-java` | `@v6` | https://github.com/actions/setup-java/releases/tag/v6.3.0 |
+| `actions/cache` | `@v6` | https://github.com/actions/cache/releases/tag/v6.0.0 |
+| `android-actions/setup-android` | `@v4` | https://github.com/android-actions/setup-android/releases/tag/v4.0.4 |
+| `dtolnay/rust-toolchain` | `@stable` | https://github.com/dtolnay/rust-toolchain （分支 `stable`） |
+
+> 按制度总账 T-10：外部 Action 版本是易变层，复核周期 90 天；到期未复核标「待复核」并升级。
+> Dependabot 配置：[`.github/dependabot.yml`](../.github/dependabot.yml)（`github-actions` 每周检查）。
+
+## 门禁口径
+
+- **CI 红就是红**：不用「让 CI 变绿」当需求去改业务规则；禁止复活设计稿 §11.63.9 明确不做的项。
+- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py`；有 Rust/Android 工程后再加对应本地构建/测试。
+- CI 读数报告：带 commit 短号 + run 编号/时间 + 失败步骤；缺任一项按传闻处理。
+- CI 通过不等于验收通过：功能判据仍按 `docs/开工纪律.md` 的 `DONE(证据)` 对照。

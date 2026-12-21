@@ -4,6 +4,7 @@
   - `python tools/preflight.py -k <关键词> -p <路径>`：同步检查 / 分支检查 / 关键词反查 / 禁止入库文件检查。
   - `python tools/preflight.py --install-hooks`：安装 `tools/hooks/*` 到 `.git/hooks/`。
   - `python tools/preflight.py doctor`：关键文件、钩子一致性、已跟踪 forbidden 文件体检。
+- `tools/ci_checks.py`：CI 与交付前纪律检查（关键文件、禁止入库、秘密扫描、Python/shell 语法、JSON、workflow 形状、Markdown 本地链接、大文件）。CI 的 `discipline` job 与本地交付前都跑它。
 - `tools/hooks/pre-commit`：拦截 main 直提交、禁止入库文件、明显脚本内容。
 - `tools/hooks/pre-merge-commit`：合并提交转交 pre-commit 检查（放行合并路径）。
 

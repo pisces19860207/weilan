@@ -1,5 +1,7 @@
 # 微澜 Weilan
 
+[![CI](https://github.com/pisces19860207/weilan/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pisces19860207/weilan/actions/workflows/ci.yml)
+
 Android 独立互动叙事 App：**Rust 世界模型内核（唯一事实权威）＋ Kotlin / Jetpack Compose UI ＋ 类酒馆生态兼容层**。
 
 - 唯一游玩形态：**一个聊天框的角色扮演**；角色卡、多角色群聊、Persona、多本世界书、可选世界卡都是同一聊天框的挂载能力。
@@ -24,6 +26,7 @@ Android 独立互动叙事 App：**Rust 世界模型内核（唯一事实权威�
 | 完整工作纪律与边界 | [`docs/工作纪律.md`](docs/工作纪律.md) |
 | 每条规矩的依据、机制、复核周期 | [`docs/制度总账.md`](docs/制度总账.md) |
 | 现在谁在改哪些文件（文件租约） | [`docs/在飞.md`](docs/在飞.md) |
+| CI 门禁、条件 job、Action 版本记录 | [`docs/CI.md`](docs/CI.md) |
 
 ## 开工唯一入口
 
@@ -37,6 +40,14 @@ python tools\preflight.py -k <功能关键词> -p <你打算新增或修改的�
 ```powershell
 python tools\preflight.py --install-hooks
 ```
+
+交付前跑 CI 同款纪律检查：
+
+```powershell
+python tools\ci_checks.py
+```
+
+CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 现在生效；Rust / Android job 在对应工程建立后自动激活，未建立时打印原因并明确跳过（详见 [`docs/CI.md`](docs/CI.md)）。
 
 ## 目标目录（M0 起逐步落地）
 

@@ -27,7 +27,9 @@ REQUIRED = [
     "docs/制度总账.md",
     "docs/在飞.md",
     "docs/设计稿索引.md",
+    "docs/CI.md",
     "tools/preflight.py",
+    "tools/ci_checks.py",
 ]
 
 STAGE_FORBIDDEN_GLOBS = [

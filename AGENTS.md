@@ -53,9 +53,11 @@ python tools\preflight.py --install-hooks
 
 1. `DONE(证据)` / `ABANDONED(原因)` 逐项对照任务判据；**缺项＝未完成**；
 2. 改动文件与提交短号；没改哪些也写清；
-3. 实际跑过的验证命令与读数（区别「真跑」「单测」「仅读代码」「推断」）；
+3. 实际跑过的验证命令与读数（区别「真跑」「单测」「仅读代码」「推断」）；交付前至少跑 `python tools\ci_checks.py`；
 4. 未解决项 / 未知项 / 需要用户拍板项；
 5. **清洁回执**：临时脚本、截图、日志、锁、工作树、分支、磁盘前后（各一行）。
+
+> CI 读数是证据的一部分：推送后看 `.github/workflows/ci.yml` 对应 run；CI 绿不等于验收绿，功能判据仍逐项对照。
 
 ## 该读哪个文件
 
@@ -66,6 +68,7 @@ python tools\preflight.py --install-hooks
 | 每条规矩的依据、机制、复核周期 | [`docs/制度总账.md`](docs/制度总账.md) |
 | 设计稿版本、里程碑、开工顺序 | [`docs/设计稿索引.md`](docs/设计稿索引.md) |
 | 谁在改哪些文件（文件租约） | [`docs/在飞.md`](docs/在飞.md) |
+| CI 门禁、条件 job、Action 版本 | [`docs/CI.md`](docs/CI.md) |
 | 当前阶段与目录 | [`README.md`](README.md) |
 
 ## 微澜专属提醒
