@@ -73,6 +73,19 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - name: 确认并安装系统 SQLite（ADR-0003 B 路线平台库，不是第三方 crate）
+        if: steps.detect.outputs.exists == 'true'
+        shell: bash
+        run: |
+          if ! ldconfig -p | grep -q 'libsqlite3\.so' || ! command -v sqlite3 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y libsqlite3-dev sqlite3
+          fi
+          echo "系统 SQLite 版本（sqlite3 --version）："
+          sqlite3 --version
+          echo "系统 SQLite 动态库（ldconfig）："
+          ldconfig -p | grep 'libsqlite3\.so' || true
+
       - name: Rust 格式检查
         if: steps.detect.outputs.exists == 'true'
         working-directory: rust
@@ -87,6 +100,13 @@ jobs:
         if: steps.detect.outputs.exists == 'true'
         working-directory: rust
         run: cargo test --workspace --all-features
+
+      - name: 系统 SQLite 运行时探测（world-store 动态加载，ADR-0003）
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          out=$(cargo run --manifest-path rust/Cargo.toml -q -p weilan-cli -- sqlite-version)
+          echo "weilan-cli sqlite-version: $out"
+          echo "$out" | grep -q '"version"'
 
       - name: Rust Schema 与夹具校验（M0 冻结门禁）
         if: steps.detect.outputs.exists == 'true'

@@ -1,7 +1,13 @@
-//! 微澜无头 CLI（M0 规格冻结骨架，全自研零第三方依赖）。
+//! 微澜无头 CLI（M1 持久层 + 导入闭环；全自研零第三方依赖）。
 //!
-//! 当前命令：`weilan-cli validate-fixtures [--report <path>]`
-//! 校验全部 Schema 夹具，执行 M0 导入夹具并生成映射/忽略项报告。
+//! 命令：
+//! - `validate-fixtures [--report <path>]`：M0 夹具校验与报告（行为保持）；
+//! - `import-card --store <dir> --file <path> [--report <path>]`：导入 V2/V3 JSON/PNG 角色卡；
+//! - `import-lorebook --store <dir> --file <path> [--card-id <id>]`：导入独立/挂载世界书；
+//! - `list-cards --store <dir>`：列出内容库卡片与当前世界指针；
+//! - `remove-card --store <dir> --card-id <id>`：级联卸载并输出清理报告；
+//! - `replay-hash --store <dir> --save-id <id> [--seed <seed>] [--steps <n>]`：确定性回放哈希；
+//! - `sqlite-version`：打印动态加载的系统 SQLite 版本与来源。
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,11 +15,16 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
-use world_card::{DotPreview, ImportReport, import_st_card_v2, preview_dot};
+use world_card::{
+    CardError, DotPreview, ImportReport, import_lorebook_from_path, import_package_from_path,
+    import_st_card_v2, preview_dot,
+};
 use world_core::Json;
+use world_core::WorldEngine;
 use world_core::json;
 use world_core::validate_instance;
 use world_lore::{CompatNote, compat_mapping_report};
+use world_store::{Store, StoreError, sqlite_runtime_info};
 
 struct SchemaRow {
     fixture: String,
@@ -447,6 +458,346 @@ fn render_report(
     out
 }
 
+fn usage() -> &'static str {
+    "用法：\n  weilan-cli validate-fixtures [--report <path>]\n  weilan-cli import-card --store <dir> --file <path> [--report <path>]\n  weilan-cli import-lorebook --store <dir> --file <path> [--card-id <id>]\n  weilan-cli list-cards --store <dir>\n  weilan-cli remove-card --store <dir> --card-id <id>\n  weilan-cli replay-hash --store <dir> --save-id <id> [--seed <seed>] [--steps <n>]\n  weilan-cli sqlite-version"
+}
+
+/// 解析 `--flag value` 形式的参数（值缺失或未知参数视为用法错误）。
+fn parse_flags(args: &[String], allowed: &[&str]) -> Result<BTreeMap<String, String>, String> {
+    let mut out = BTreeMap::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let name = arg.as_str();
+        if !allowed.contains(&name) {
+            return Err(format!("未知参数：{name}"));
+        }
+        let value = iter.next().ok_or_else(|| format!("{name} 需要一个值"))?;
+        out.insert(name.to_string(), value.clone());
+    }
+    Ok(out)
+}
+
+fn required<'a>(flags: &'a BTreeMap<String, String>, key: &str) -> Result<&'a str, String> {
+    flags
+        .get(key)
+        .map(String::as_str)
+        .ok_or_else(|| format!("缺少必需参数 {key}"))
+}
+
+fn card_error_code(err: &CardError) -> &'static str {
+    match err {
+        CardError::Validation(_) => "VALIDATION",
+        CardError::UnsupportedFormat { .. } => "UNSUPPORTED_FORMAT",
+        CardError::Conflict(_) => "CONFLICT",
+        CardError::Io(_) => "IO",
+    }
+}
+
+fn report_card_error(err: &CardError) -> i32 {
+    eprintln!("错误[{}]：{err}", card_error_code(err));
+    1
+}
+
+fn report_store_error(err: &StoreError) -> i32 {
+    eprintln!("错误[{}]：{}（{}）", err.code(), err, err.detail());
+    1
+}
+
+/// 把导入报告里的 warning/跳过项等整理为稳定 JSON，供无头验收读取。
+fn import_report_json(report: &ImportReport) -> Json {
+    let mut obj = BTreeMap::new();
+    obj.insert(
+        "unexplained_warnings".to_string(),
+        Json::from_u64(report.unexplained_warnings() as u64),
+    );
+    obj.insert("report".to_string(), report.to_json());
+    Json::Object(obj)
+}
+
+fn cmd_import_card(args: &[String]) -> i32 {
+    let flags = match parse_flags(args, &["--store", "--file", "--report"]) {
+        Ok(flags) => flags,
+        Err(err) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let (store_dir, file, report_path) = match (
+        required(&flags, "--store"),
+        required(&flags, "--file"),
+        flags.get("--report"),
+    ) {
+        (Ok(store), Ok(file), report) => (store, file, report),
+        (Err(err), _, _) | (_, Err(err), _) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let package = match import_package_from_path(Path::new(file)) {
+        Ok(package) => package,
+        Err(err) => return report_card_error(&err),
+    };
+    let store = match Store::open(Path::new(store_dir)) {
+        Ok(store) => store,
+        Err(err) => return report_store_error(&err),
+    };
+    let outcome = match store.import_card(&package) {
+        Ok(outcome) => outcome,
+        Err(err) => return report_store_error(&err),
+    };
+    let unexplained = package.report.unexplained_warnings();
+    let mut summary = match outcome.to_json() {
+        Json::Object(map) => map,
+        other => {
+            eprintln!("内部错误：导入结果不是对象：{other}");
+            return 1;
+        }
+    };
+    summary.insert(
+        "format_version".to_string(),
+        Json::from(package.format_version.clone()),
+    );
+    summary.insert("source".to_string(), Json::from(package.source.clone()));
+    summary.insert(
+        "source_block".to_string(),
+        package.source_block.clone().map_or(Json::Null, Json::from),
+    );
+    summary.insert(
+        "unexplained_warnings".to_string(),
+        Json::from_u64(unexplained as u64),
+    );
+    summary.insert("report".to_string(), package.report.to_json());
+    if let Some(report_path) = report_path {
+        let path = Path::new(report_path);
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(err) = fs::create_dir_all(parent) {
+                    eprintln!("创建报告目录失败：{err}");
+                    return 1;
+                }
+            }
+        }
+        let json = import_report_json(&package.report).to_json_string();
+        if let Err(err) = fs::write(path, json) {
+            eprintln!("写报告 {} 失败：{err}", path.display());
+            return 1;
+        }
+    }
+    println!("{}", Json::Object(summary).to_json_string());
+    if unexplained > 0 {
+        eprintln!("存在未解释 warning：{unexplained} 条");
+        return 1;
+    }
+    0
+}
+
+fn cmd_import_lorebook(args: &[String]) -> i32 {
+    let flags = match parse_flags(args, &["--store", "--file", "--card-id"]) {
+        Ok(flags) => flags,
+        Err(err) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let (store_dir, file) = match (required(&flags, "--store"), required(&flags, "--file")) {
+        (Ok(store), Ok(file)) => (store, file),
+        (Err(err), _) | (_, Err(err)) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let card_id = flags.get("--card-id").map(String::as_str);
+    let package = match import_lorebook_from_path(Path::new(file)) {
+        Ok(package) => package,
+        Err(err) => return report_card_error(&err),
+    };
+    let store = match Store::open(Path::new(store_dir)) {
+        Ok(store) => store,
+        Err(err) => return report_store_error(&err),
+    };
+    let outcome = match store.import_lorebook(card_id, &package) {
+        Ok(outcome) => outcome,
+        Err(err) => return report_store_error(&err),
+    };
+    let unexplained = package.report.unexplained_warnings();
+    let mut summary = match outcome.to_json() {
+        Json::Object(map) => map,
+        other => {
+            eprintln!("内部错误：导入结果不是对象：{other}");
+            return 1;
+        }
+    };
+    summary.insert(
+        "unexplained_warnings".to_string(),
+        Json::from_u64(unexplained as u64),
+    );
+    summary.insert("report".to_string(), package.report.to_json());
+    println!("{}", Json::Object(summary).to_json_string());
+    if unexplained > 0 {
+        eprintln!("存在未解释 warning：{unexplained} 条");
+        return 1;
+    }
+    0
+}
+
+fn cmd_list_cards(args: &[String]) -> i32 {
+    let flags = match parse_flags(args, &["--store"]) {
+        Ok(flags) => flags,
+        Err(err) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let store_dir = match required(&flags, "--store") {
+        Ok(store) => store,
+        Err(err) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let store = match Store::open(Path::new(store_dir)) {
+        Ok(store) => store,
+        Err(err) => return report_store_error(&err),
+    };
+    let cards = match store.list_cards() {
+        Ok(cards) => cards,
+        Err(err) => return report_store_error(&err),
+    };
+    let current_world = match store.current_world() {
+        Ok(world) => world.map_or(Json::Null, Json::from),
+        Err(err) => return report_store_error(&err),
+    };
+    let json = Json::object(vec![
+        ("count", Json::from_u64(cards.len() as u64)),
+        ("current_world", current_world),
+        (
+            "cards",
+            Json::Array(cards.iter().map(|card| card.to_json()).collect()),
+        ),
+    ]);
+    println!("{}", json.to_json_string());
+    0
+}
+
+fn cmd_remove_card(args: &[String]) -> i32 {
+    let flags = match parse_flags(args, &["--store", "--card-id"]) {
+        Ok(flags) => flags,
+        Err(err) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let (store_dir, card_id) = match (required(&flags, "--store"), required(&flags, "--card-id")) {
+        (Ok(store), Ok(card_id)) => (store, card_id),
+        (Err(err), _) | (_, Err(err)) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let store = match Store::open(Path::new(store_dir)) {
+        Ok(store) => store,
+        Err(err) => return report_store_error(&err),
+    };
+    let report = match store.remove_card(card_id) {
+        Ok(report) => report,
+        Err(err) => return report_store_error(&err),
+    };
+    let stats_after = match store.card_stats(card_id) {
+        Ok(stats) => stats,
+        Err(err) => return report_store_error(&err),
+    };
+    let mut obj = match report.to_json() {
+        Json::Object(map) => map,
+        other => {
+            eprintln!("内部错误：清理报告不是对象：{other}");
+            return 1;
+        }
+    };
+    obj.insert("stats_after".to_string(), stats_after.to_json());
+    obj.insert(
+        "clean_after".to_string(),
+        Json::from(stats_after.is_clean()),
+    );
+    println!("{}", Json::Object(obj).to_json_string());
+    0
+}
+
+fn cmd_replay_hash(args: &[String]) -> i32 {
+    let flags = match parse_flags(args, &["--store", "--save-id", "--seed", "--steps"]) {
+        Ok(flags) => flags,
+        Err(err) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let (store_dir, save_id) = match (required(&flags, "--store"), required(&flags, "--save-id")) {
+        (Ok(store), Ok(save_id)) => (store, save_id),
+        (Err(err), _) | (_, Err(err)) => {
+            eprintln!("{err}");
+            return 2;
+        }
+    };
+    let steps: u32 = match flags.get("--steps") {
+        None => 2,
+        Some(raw) => match raw.parse::<u32>() {
+            Ok(value) if value <= 1000 => value,
+            _ => {
+                eprintln!("--steps 需要 0..=1000 的整数");
+                return 2;
+            }
+        },
+    };
+    let store = match Store::open(Path::new(store_dir)) {
+        Ok(store) => store,
+        Err(err) => return report_store_error(&err),
+    };
+    let save = match store.open_save(save_id) {
+        Ok(save) => save,
+        Err(err) => return report_store_error(&err),
+    };
+    let record = match save.load_state() {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            eprintln!("错误[NOT_FOUND]：存档 {save_id} 中没有世界状态");
+            return 1;
+        }
+        Err(err) => return report_store_error(&err),
+    };
+    let seed = match flags.get("--seed") {
+        Some(seed) => seed.clone(),
+        None => record.state.seed.clone(),
+    };
+    let inputs: Vec<String> = (1..=steps).map(|i| format!("replay-step-{i}")).collect();
+    let input_refs: Vec<&str> = inputs.iter().map(String::as_str).collect();
+    let replay_hash = WorldEngine::replay_hash(&seed, &record.world_id, &input_refs);
+    let json = Json::object(vec![
+        ("save_id", Json::from(save_id.to_string())),
+        ("world_id", Json::from(record.world_id.clone())),
+        ("seed", Json::from(seed.clone())),
+        ("stored_seed", Json::from(record.state.seed.clone())),
+        ("steps", Json::from_u64(u64::from(steps))),
+        ("replay_hash", Json::from(replay_hash)),
+        ("stored_rev", Json::from_u64(record.rev)),
+        ("stored_content_hash", Json::from(record.content_hash)),
+    ]);
+    println!("{}", json.to_json_string());
+    0
+}
+
+fn cmd_sqlite_version(_args: &[String]) -> i32 {
+    match sqlite_runtime_info() {
+        Ok(info) => {
+            let json = Json::object(vec![
+                ("version", Json::from(info.version)),
+                ("loaded_from", Json::from(info.loaded_from)),
+            ]);
+            println!("{}", json.to_json_string());
+            0
+        }
+        Err(err) => report_store_error(&err),
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
@@ -485,8 +836,14 @@ fn main() {
                 }
             }
         }
+        Some("import-card") => cmd_import_card(&args[1..]),
+        Some("import-lorebook") => cmd_import_lorebook(&args[1..]),
+        Some("list-cards") => cmd_list_cards(&args[1..]),
+        Some("remove-card") => cmd_remove_card(&args[1..]),
+        Some("replay-hash") => cmd_replay_hash(&args[1..]),
+        Some("sqlite-version") => cmd_sqlite_version(&args[1..]),
         _ => {
-            eprintln!("用法：weilan-cli validate-fixtures [--report <path>]");
+            eprintln!("{}", usage());
             2
         }
     };

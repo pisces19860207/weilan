@@ -54,6 +54,7 @@ python tools\check_ledger.py
 - 存在：安装 stable 工具链（含 `rustfmt`、`clippy`）+ Cargo 缓存，运行
   `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run --manifest-path rust/Cargo.toml -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`，并用 `git diff --exit-code -- spec/reports/m0-import-report.md` 确认 M0 导入报告未过期。
 - M0 已落地 `rust/` workspace（12 crate + 2 bin）、16 份 Schema、夹具与最小校验 CLI；Rust 内核为零第三方依赖（[ADR-0002](ADR-0002-全自研零第三方依赖.md)，T-29）：`cargo test` 内 `cargo_lock_has_no_third_party_dependencies` 会断言 `rust/Cargo.lock` 无 `registry+`/`git+` 来源。详见 [`M0规格冻结.md`](M0规格冻结.md)。
+- M1 起持久层通过手写 C ABI 动态加载系统 SQLite（[ADR-0003](ADR-0003-系统SQLite薄FFI.md)，T-30；系统库属平台库豁免，不算第三方 crate）：Rust job 在格式检查前增加「确认并安装系统 SQLite」步骤（缺少 `libsqlite3.so` 或 `sqlite3` 时执行 `sudo apt-get update && sudo apt-get install -y libsqlite3-dev sqlite3`，并打印 `sqlite3 --version` 与 `ldconfig -p | grep libsqlite3`），在单测后增加「系统 SQLite 运行时探测」步骤（`weilan-cli sqlite-version`，打印 JSON 并断言含 `"version"`）。详见 [`M1交付.md`](M1交付.md)。
 
 ### Job 3：Android App（条件激活）
 

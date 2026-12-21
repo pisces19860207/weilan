@@ -3,6 +3,18 @@
 - 初始化微澜仓库：按主仓证道（zhengdao）的纪律建立 `AGENTS.md`、`docs/工作纪律.md`、`docs/开工纪律.md`、`docs/制度总账.md`、`docs/在飞.md`、`docs/设计稿索引.md` 与 `tools/preflight.py`、`tools/hooks/pre-commit`。
 - 设计基线：微澜设计稿 v1.70（SillyTavern 生态对齐与简化边界）。
 
+## 2026-12-21 · M1 持久层 + 导入（M1-PERSIST-IMPORT）
+
+- 按用户拍板新增 [`docs/ADR-0003-系统SQLite薄FFI.md`](docs/ADR-0003-系统SQLite薄FFI.md)：持久层走 **B 路线**——不引任何第三方 crate，`world-store` 手写 C ABI 动态加载系统 SQLite（Windows `LoadLibraryW("winsqlite3.dll")`、Linux `dlopen("libsqlite3.so.0")`、Android 预留 `libsqlite.so` 待验证、`WEILAN_SQLITE_LIB` 覆盖）；仅 `world-store` 用 `#![deny(unsafe_op_in_unsafe_fn)]` 且 unsafe 集中在 `sqlite_loader.rs` / `sqlite_ffi.rs`，其余 crate 保持 `#![forbid(unsafe_code)]`；T-29 增加系统 SQLite 平台库豁免口径，新增 T-30。
+- `world-core`：新增自研 SHA-256、ChaCha8 口径 `WorldRng`（`WorldRng::from_context`）、`WorldState` 规范化 JSON / `content_hash`、`WorldEngine::{init,replay,replay_hash}`。
+- `world-store`：最小持久层 `Store` / `ContentStore` / `SaveStore` / `Tx` / `Migration` / `CascadeDeletePlan`；`content.db` + `save_<id>.db` 隔离落地；`BEGIN IMMEDIATE` 写事务、Drop 自动回滚、`VACUUM INTO` 快照、按快照回滚并清 WAL/SHM；`remove_card` 两阶段单事务级联清理（数据库 10 表 + 存档库/快照/资产/缓存目录），失败注入测试覆盖中途失败不半删；重复 `card_id` → `Conflict`；错误映射 Validation/NotFound/Conflict/Io 且 Display 脱敏；不暴露裸 SQL/句柄。
+- `world-card`：支持 V2 JSON/PNG（`tEXt chara`）、V3 JSON/PNG（`tEXt ccv3`，双块优先 `ccv3`）；自研 Base64 与 PNG 块/CRC32 解析；V3 assets 落盘到 `assets/<card_dir>/`；`group_only_greetings` 等字段保留、不可映射项写入导入报告；V1 卡识别并给出「建议升级 V2/V3」提示；脚本/扩展剥离并记录、零执行；`ImportReport` 扩充 format/source/skipped_items/conflicts/missing_initial_values/resources 等字段，保留 M0 旧接口与报告行为不变。
+- `world-lore`：`LoreEntry` 校验（`lore-entry.v1.json`）、按 `card_id` 分区保存与索引、scope/关键词过滤、优先级确定性排序与预算切片、递归 2 跳、包含组/概率/时效映射记录，保留 `compat_mapping_report`。
+- `weilan-cli`：保留 `validate-fixtures`，新增 `import-card` / `import-lorebook` / `list-cards` / `remove-card` / `replay-hash` / `sqlite-version`。
+- 新增夹具 `spec/fixtures/import/`：`st-card-v3.json`、`st-card-v2.png`、`st-card-v3-dual.png`、`lorebook-st.json`、`lorebook-weilan.json`、`v3-assets/emblem.bin`。
+- CI：Rust job 增加「确认并安装系统 SQLite」与「系统 SQLite 运行时探测（weilan-cli sqlite-version）」步骤。
+- 新增 [`docs/M1交付.md`](docs/M1交付.md)；同步 `docs/设计稿索引.md`、`docs/CI.md`、`docs/制度总账.md`、`docs/在飞.md`（M1 已销）、`README.md`；设计稿 v1.70 原文未改。
+
 ## 2026-12-21 · CI 骨架
 
 - 新增 `.github/workflows/ci.yml`：`discipline` job（纪律与仓库卫生）、`rust` job（检测到 `rust/Cargo.toml` 后激活）、`android` job（检测到 `gradlew` 后激活）；未建立工程时打印原因并明确跳过，不伪造结果。

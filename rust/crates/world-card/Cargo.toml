@@ -7,3 +7,4 @@ publish.workspace = true
 
 [dependencies]
 world-core = { path = "../world-core" }
+world-lore = { path = "../world-lore" }
