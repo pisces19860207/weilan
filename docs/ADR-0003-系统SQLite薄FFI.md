@@ -45,7 +45,7 @@ M1 需要 `content.db`（内容包）+ `save_<id>.db`（动态存档）的持久
 | 平台 | 加载方式 | 状态 | 证据 |
 |---|---|---|---|
 | Windows（本机） | `LoadLibraryW("winsqlite3.dll")` | **实测**（SQLite 3.53.4；WAL、`VACUUM INTO`、事务回滚、快照恢复由 `cargo test` 与 CLI 实跑覆盖） | `docs/M1交付.md` 验收读数 |
-| Ubuntu（GitHub Actions `rust` job） | `dlopen("libsqlite3.so.0")` / `"libsqlite3.so"` | **CI 实测**（Rust job 打印系统 SQLite 版本并跑全量测试） | 推送后 CI run 记录，见 `docs/M1交付.md` |
+| Ubuntu（GitHub Actions `rust` job） | `dlopen("libsqlite3.so.0")` / `"libsqlite3.so"` | **CI 实测通过**（2026-12-21，run 50831014948，commit `7c8b2d1`）：系统 SQLite **3.46.1**，`weilan-cli sqlite-version` → `{"loaded_from":"libsqlite3.so.0","version":"3.46.1"}`；Rust job 全步骤 success | `docs/M1交付.md` 第 9 节 |
 | Android | 预留 `dlopen("libsqlite.so")` | **待验证**（M1 无 Android UI，不在真机验证；代码保留分支，不声称通过） | 仅编译期分支，未实跑 |
 
 ## 回滚与后续
