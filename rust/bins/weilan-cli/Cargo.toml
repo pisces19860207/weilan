@@ -6,7 +6,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-serde_json.workspace = true
 world-card = { path = "../../crates/world-card" }
 world-core = { path = "../../crates/world-core" }
 world-lore = { path = "../../crates/world-lore" }

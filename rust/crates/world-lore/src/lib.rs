@@ -1,13 +1,12 @@
-//! 微澜世界书/知识源兼容映射（M0 规格冻结骨架）。
+//! 微澜世界书/知识源兼容映射（M0 规格冻结骨架，全自研零第三方依赖）。
 //!
 //! M0 只输出兼容字段的去向与忽略项，不实现索引与检索；检索与预算切片在 M1 落地。
 #![forbid(unsafe_code)]
 
-use serde::Serialize;
-use serde_json::Value;
+use world_core::Json;
 
 /// 一条兼容字段映射记录。
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompatNote {
     pub entry_id: String,
     pub field: String,
@@ -17,16 +16,16 @@ pub struct CompatNote {
 }
 
 /// 按设计稿 11.63.5 检查世界书条目的高级字段，返回映射/忽略报告。
-pub fn compat_mapping_report(lorebook: &Value) -> Vec<CompatNote> {
+pub fn compat_mapping_report(lorebook: &Json) -> Vec<CompatNote> {
     let mut notes = Vec::new();
-    let Some(entries) = lorebook.get("entries").and_then(Value::as_array) else {
+    let Some(entries) = lorebook.get("entries").and_then(Json::as_array) else {
         return notes;
     };
 
     for (index, entry) in entries.iter().enumerate() {
         let entry_id = entry
             .get("id")
-            .and_then(Value::as_str)
+            .and_then(Json::as_str)
             .map(str::to_string)
             .unwrap_or_else(|| format!("entry#{index}"));
 
@@ -95,10 +94,11 @@ pub fn compat_mapping_report(lorebook: &Value) -> Vec<CompatNote> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use world_core::json::parse_str;
 
     #[test]
     fn compat_fixture_reports_mappings_and_ignores() {
-        let raw: Value = serde_json::from_str(include_str!(
+        let raw = parse_str(include_str!(
             "../../../../spec/fixtures/lore-entry.compat.v1.json"
         ))
         .expect("fixture JSON");

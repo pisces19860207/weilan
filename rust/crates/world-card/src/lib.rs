@@ -1,15 +1,14 @@
-//! 微澜卡片导入与格式归一化（M0 规格冻结骨架）。
+//! 微澜卡片导入与格式归一化（M0 规格冻结骨架，全自研零第三方依赖）。
 //!
 //! M0 只实现 V2 JSON 角色卡的最小映射与 DOT 预览；PNG 内嵌、V3 资源与完整
 //! 导入报告在 M1 落地。
 #![forbid(unsafe_code)]
 
-use serde::Serialize;
-use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use world_core::Json;
 
 /// 导入过程中产生的 warning；每条必须有稳定 code 与人类可读解释。
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportWarning {
     pub code: String,
     pub field: String,
@@ -18,7 +17,7 @@ pub struct ImportWarning {
 }
 
 /// 一次导入的报告（M0 最小合同）。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportReport {
     pub card_id: String,
     pub kind: String,
@@ -31,7 +30,7 @@ pub struct ImportReport {
 }
 
 /// DOT 图中的一条边。
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DotEdge {
     pub from: String,
     pub to: String,
@@ -39,7 +38,7 @@ pub struct DotEdge {
 }
 
 /// DOT 预览结果；提交前不写入存档。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DotPreview {
     pub preview_id: String,
     pub nodes: Vec<String>,
@@ -50,18 +49,18 @@ pub struct DotPreview {
 /// 把 SillyTavern V2 JSON 角色卡归一化为 `EntityCard` JSON。
 ///
 /// 只映射设计稿 11.47 列出的静态字段；扩展脚本/未知 extension 剥离并写入报告。
-pub fn import_st_card_v2(value: &Value) -> Result<(Value, ImportReport), String> {
-    if value.get("spec").and_then(Value::as_str) != Some("chara_card_v2") {
+pub fn import_st_card_v2(value: &Json) -> Result<(Json, ImportReport), String> {
+    if value.get("spec").and_then(Json::as_str) != Some("chara_card_v2") {
         return Err("不是 chara_card_v2 角色卡".to_string());
     }
     let data = value
         .get("data")
-        .and_then(Value::as_object)
+        .and_then(Json::as_object)
         .ok_or_else(|| "V2 卡缺少 data 对象".to_string())?;
 
     let name = data
         .get("name")
-        .and_then(Value::as_str)
+        .and_then(Json::as_str)
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .ok_or_else(|| "V2 卡缺少 data.name".to_string())?
@@ -90,7 +89,7 @@ pub fn import_st_card_v2(value: &Value) -> Result<(Value, ImportReport), String>
         }
     }
 
-    let mut static_layer = Map::new();
+    let mut static_layer = BTreeMap::new();
     for field in [
         "first_mes",
         "mes_example",
@@ -106,8 +105,8 @@ pub fn import_st_card_v2(value: &Value) -> Result<(Value, ImportReport), String>
     }
 
     let age = match data.get("age") {
-        Some(Value::Number(n)) if n.as_i64().is_some_and(|v| v >= 0) => {
-            Value::from(n.as_i64().unwrap_or_default())
+        Some(v) if v.is_integer() && v.as_i64().is_some_and(|age| age >= 0) => {
+            Json::from(v.as_i64().unwrap_or_default())
         }
         _ => {
             warnings.push(ImportWarning {
@@ -116,12 +115,12 @@ pub fn import_st_card_v2(value: &Value) -> Result<(Value, ImportReport), String>
                 message: "V2 卡未提供整数年龄，按设计最小必填规则留空（null）".to_string(),
                 ignored: false,
             });
-            Value::Null
+            Json::Null
         }
     };
 
     let mut extension_keys = BTreeSet::new();
-    if let Some(extensions) = data.get("extensions").and_then(Value::as_object) {
+    if let Some(extensions) = data.get("extensions").and_then(Json::as_object) {
         extension_keys.extend(extensions.keys().cloned());
     }
     for key in extension_keys {
@@ -138,25 +137,51 @@ pub fn import_st_card_v2(value: &Value) -> Result<(Value, ImportReport), String>
     let lore_count = data
         .get("character_book")
         .and_then(|book| book.get("entries"))
-        .and_then(Value::as_array)
+        .and_then(Json::as_array)
         .map_or(0, |entries| entries.len() as u32);
 
-    let mapped = json!({
-        "schema_version": 1,
-        "role_type": "character",
-        "identity": {"name": name, "age": age},
-        "psychology": {
-            "description": data.get("description").cloned().unwrap_or_else(|| json!("")),
-            "personality": data.get("personality").cloned().unwrap_or_else(|| json!("")),
-            "scenario": data.get("scenario").cloned().unwrap_or_else(|| json!("")),
-        },
-        "static_layer": Value::Object(static_layer),
-        "tags": data.get("tags").cloned().unwrap_or_else(|| json!([])),
-        "source": {
-            "format": "chara_card_v2",
-            "spec_version": value.get("spec_version").cloned().unwrap_or(Value::Null),
-        }
-    });
+    let identity = Json::object(vec![("name", Json::from(name.clone())), ("age", age)]);
+    let psychology = Json::object(vec![
+        (
+            "description",
+            data.get("description")
+                .cloned()
+                .unwrap_or_else(|| Json::from("")),
+        ),
+        (
+            "personality",
+            data.get("personality")
+                .cloned()
+                .unwrap_or_else(|| Json::from("")),
+        ),
+        (
+            "scenario",
+            data.get("scenario")
+                .cloned()
+                .unwrap_or_else(|| Json::from("")),
+        ),
+    ]);
+    let source = Json::object(vec![
+        ("format", Json::from("chara_card_v2")),
+        (
+            "spec_version",
+            value.get("spec_version").cloned().unwrap_or(Json::Null),
+        ),
+    ]);
+    let mapped = Json::object(vec![
+        ("schema_version", Json::from(1u32)),
+        ("role_type", Json::from("character")),
+        ("identity", identity),
+        ("psychology", psychology),
+        ("static_layer", Json::Object(static_layer)),
+        (
+            "tags",
+            data.get("tags")
+                .cloned()
+                .unwrap_or_else(|| Json::Array(Vec::new())),
+        ),
+        ("source", source),
+    ]);
 
     let report = ImportReport {
         card_id: format!("card:st-v2:{name}"),
@@ -241,17 +266,33 @@ fn extract_label(part: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use world_core::json::parse_str;
 
     #[test]
     fn imports_st_v2_fixture_with_explained_warnings() {
-        let raw: Value = serde_json::from_str(include_str!(
+        let raw = parse_str(include_str!(
             "../../../../spec/fixtures/import/st-card-v2.json"
         ))
         .expect("fixture JSON");
         let (mapped, report) = import_st_card_v2(&raw).expect("V2 导入应成功");
-        assert_eq!(mapped["role_type"], "character");
-        assert_eq!(mapped["identity"]["name"], "沈砚");
-        assert_eq!(mapped["identity"]["age"], Value::Null);
+        assert_eq!(
+            mapped.get("role_type").and_then(Json::as_str),
+            Some("character")
+        );
+        assert_eq!(
+            mapped
+                .get("identity")
+                .and_then(|identity| identity.get("name"))
+                .and_then(Json::as_str),
+            Some("沈砚")
+        );
+        assert!(
+            mapped
+                .get("identity")
+                .and_then(|identity| identity.get("age"))
+                .is_some_and(Json::is_null)
+        );
+        assert_eq!(mapped.get("schema_version").and_then(Json::as_u64), Some(1));
         assert!(!report.mapped_fields.is_empty());
         assert_eq!(report.ignored_fields.len(), 2);
         assert!(!report.warnings.is_empty());

@@ -13,8 +13,8 @@ Android 独立互动叙事 App：**Rust 世界模型内核（唯一事实权威�
 
 | 项 | 状态 |
 |---|---|
-| 架构与产品规范 | 设计稿 **v1.70** 已定稿（见 [`docs/设计稿索引.md`](docs/设计稿索引.md)）；FFI 按 [ADR-0001](docs/ADR-0001-手写FFI边界.md) 不引入 UniFFI |
-| 代码 | **M0 规格冻结已交付**（2026-12-21）：16 份 JSON Schema、18 个 Schema 夹具 + 3 个导入夹具、手写 FFI 类型草案、Rust workspace 校验闭环；见 [`docs/M0规格冻结.md`](docs/M0规格冻结.md) |
+| 架构与产品规范 | 设计稿 **v1.70** 已定稿（见 [`docs/设计稿索引.md`](docs/设计稿索引.md)）；FFI 按 [ADR-0001](docs/ADR-0001-手写FFI边界.md) 不引入 UniFFI；Rust 内核按 [ADR-0002](docs/ADR-0002-全自研零第三方依赖.md) 全自研零第三方依赖 |
+| 代码 | **M0 规格冻结已交付**（2026-12-21）：16 份 JSON Schema、18 个 Schema 夹具 + 3 个导入夹具、手写 FFI 类型草案、零第三方依赖的 Rust workspace 校验闭环；见 [`docs/M0规格冻结.md`](docs/M0规格冻结.md) |
 | 下一步 | **M1 持久层 + 导入**（`world-core` / `world-store` / `world-card` / `world-lore` 最小闭环） |
 | 建议开工顺序 | `M0 → M1 → M2 → M4 → M3 → M5 → M7`；M6 可在 M1 后并行 |
 
