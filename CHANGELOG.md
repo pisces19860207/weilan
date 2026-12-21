@@ -37,3 +37,4 @@
 - `world-card`、`world-lore`、`weilan-cli` 改用 `world_core::Json`；清空 `rust/Cargo.toml` 第三方依赖；`rust/Cargo.lock` 只剩 14 个本地 workspace 包。
 - 新增门禁单测 `cargo_lock_has_no_third_party_dependencies`；单测从 7 个增至 12 个；M0 导入报告字节内容不变。
 - 制度总账新增 T-29；同步更新 `docs/M0规格冻结.md`、`docs/设计稿索引.md`、`docs/CI.md`、`README.md`、`AGENTS.md`、`docs/在飞.md`。
+- 用户确认平台官方框架豁免：Kotlin/Jetpack Compose 与 GitHub Actions 不纳入零第三方限制；更新 ADR-0002、`docs/M0规格冻结.md` 与 T-29。
