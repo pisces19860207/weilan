@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  discipline:
+    name: 纪律与仓库卫生
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 检查纪律、文档链接与禁止入库文件
+        run: python tools/ci_checks.py
+
+  rust:
+    name: Rust 世界模型内核
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 检测 Rust workspace
+        id: detect
+        shell: bash
+        run: |
+          if [ -f rust/Cargo.toml ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "rust/Cargo.toml 尚未建立（M0 未开工），Rust job 明确跳过。"
+          fi
+
+      - name: 安装 Rust 工具链
+        if: steps.detect.outputs.exists == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cargo 缓存
+        if: steps.detect.outputs.exists == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Rust 格式检查
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: rust
+        run: cargo fmt --all -- --check
+
+      - name: Rust Clippy
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Rust 单测
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: rust
+        run: cargo test --workspace --all-features
+
+      - name: Rust 未建立时说明
+        if: steps.detect.outputs.exists != 'true'
+        run: echo "Rust workspace 尚未建立，本 job 只完成检测，不伪造测试结果。"
+
+  android:
+    name: Android App
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 检测 Android 工程
+        id: detect
+        shell: bash
+        run: |
+          if [ -x ./gradlew ] || [ -f ./gradlew ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "gradlew 尚未建立（M0 未开工），Android job 明确跳过。"
+          fi
+
+      - name: 安装 JDK
+        if: steps.detect.outputs.exists == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: 安装 Android SDK
+        if: steps.detect.outputs.exists == 'true'
+        uses: android-actions/setup-android@v4
+
+      - name: Gradle 缓存
+        if: steps.detect.outputs.exists == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Android 单测与 Lint
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon testDebugUnitTest lint
+
+      - name: Android 未建立时说明
+        if: steps.detect.outputs.exists != 'true'
+        run: echo "Android 工程尚未建立，本 job 只完成检测，不伪造测试结果。"
