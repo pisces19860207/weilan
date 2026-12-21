@@ -45,6 +45,8 @@ python tools\preflight.py --install-hooks
 
 ```powershell
 python tools\ci_checks.py
+python tools\check_ledger.py --selftest
+python tools\check_ledger.py
 ```
 
 CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 现在生效；Rust / Android job 在对应工程建立后自动激活，未建立时打印原因并明确跳过（详见 [`docs/CI.md`](docs/CI.md)）。

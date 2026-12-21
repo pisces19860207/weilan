@@ -53,7 +53,7 @@ python tools\preflight.py --install-hooks
 
 1. `DONE(证据)` / `ABANDONED(原因)` 逐项对照任务判据；**缺项＝未完成**；
 2. 改动文件与提交短号；没改哪些也写清；
-3. 实际跑过的验证命令与读数（区别「真跑」「单测」「仅读代码」「推断」）；交付前至少跑 `python tools\ci_checks.py`；
+3. 实际跑过的验证命令与读数（区别「真跑」「单测」「仅读代码」「推断」）；交付前至少跑 `python tools\ci_checks.py` 与 `python tools\check_ledger.py`（改了账本时先 `--selftest`）；
 4. 未解决项 / 未知项 / 需要用户拍板项；
 5. **清洁回执**：临时脚本、截图、日志、锁、工作树、分支、磁盘前后（各一行）。
 

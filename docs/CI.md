@@ -27,10 +27,23 @@
 - 全部 Markdown 相对链接指向真实存在的本地文件；
 - 跟踪文件不超过 10 MiB。
 
+随后运行账本一致性门禁（T-27）：
+
+```bash
+python tools/check_ledger.py --selftest
+python tools/check_ledger.py
+```
+
+- `docs/制度总账.md`：`T-xx` 编号不重复、不缺号、两位补零；每行六列；状态与复核周期格式合法；全体 Markdown 中引用的 `T-xx` 都能在总账找到（`主仓证道 T-xx` 不算微澜引用）；
+- `docs/在飞.md`：表头与六列结构、开始日期、状态合法；活跃表任务号唯一；租约范围不得写成 `*` / `.` / 全仓；
+- `--selftest` 用合成正负例先证明门禁会红（重复、缺号、悬空引用、坏日期、过宽租约、坏列数）。
+
 本地等价命令：
 
 ```powershell
 python tools\ci_checks.py
+python tools\check_ledger.py --selftest
+python tools\check_ledger.py
 ```
 
 ### Job 2：Rust 世界模型内核（条件激活）
@@ -67,6 +80,6 @@ python tools\ci_checks.py
 ## 门禁口径
 
 - **CI 红就是红**：不用「让 CI 变绿」当需求去改业务规则；禁止复活设计稿 §11.63.9 明确不做的项。
-- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py`；有 Rust/Android 工程后再加对应本地构建/测试。
+- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；有 Rust/Android 工程后再加对应本地构建/测试。
 - CI 读数报告：带 commit 短号 + run 编号/时间 + 失败步骤；缺任一项按传闻处理。
 - CI 通过不等于验收通过：功能判据仍按 `docs/开工纪律.md` 的 `DONE(证据)` 对照。
