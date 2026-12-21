@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "fixture_id": "narrate-mock-llm-001",
+  "scenarios": {
+    "normal": {
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "id": "cmpl-mock-1",
+        "object": "chat.completion",
+        "model": "mock-narrator",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "她合上气象簿，把灯芯挑亮。\n<world_effects>{\"ops\":[{\"op\":\"replace\",\"path\":\"/world/time\",\"value\":\"初春·入夜\"}]}</world_effects>"
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {"prompt_tokens": 320, "completion_tokens": 48, "total_tokens": 368}
+      }
+    },
+    "missing_effects": {
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "id": "cmpl-mock-2",
+        "choices": [
+          {
+            "index": 0,
+            "message": {"role": "assistant", "content": "只有正文，没有输出标签。"},
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    "invalid_effects_json": {
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "id": "cmpl-mock-3",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "正文照旧。\n<world_effects>{not-json}</world_effects>"
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    "empty_effects_object": {
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "id": "cmpl-mock-4",
+        "choices": [
+          {
+            "index": 0,
+            "message": {"role": "assistant", "content": "风停了。<world_effects>{}</world_effects>"},
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    "impersonate": {
+      "status": 200,
+      "content_type": "application/json",
+      "body": {
+        "id": "cmpl-mock-5",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "我先去把灯点上。<world_effects>{\"ops\":[]}</world_effects>"
+            },
+            "finish_reason": "stop"
+          }
+        ]
+      }
+    },
+    "sse": {
+      "status": 200,
+      "content_type": "text/event-stream",
+      "body_text": "data: {\"id\":\"cmpl-sse\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"她合上\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"cmpl-sse\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"气象簿。\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+    },
+    "sse_truncated": {
+      "status": 200,
+      "content_type": "text/event-stream",
+      "body_text": "data: {\"id\":\"cmpl-sse\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"她合上\"},\"finish_reason\":null}]}\n\n"
+    },
+    "unauthorized": {
+      "status": 401,
+      "content_type": "application/json",
+      "body": {"error": {"message": "invalid api key", "type": "auth_error"}}
+    },
+    "rate_limited": {
+      "status": 429,
+      "content_type": "application/json",
+      "body": {"error": {"message": "rate limit exceeded", "type": "rate_limit_error"}}
+    }
+  }
+}

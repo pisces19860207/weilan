@@ -10,6 +10,7 @@
 mod content;
 mod error;
 mod migration;
+mod narrate;
 mod persona;
 mod save;
 mod sqlite_ffi;

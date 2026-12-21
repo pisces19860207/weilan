@@ -132,6 +132,25 @@ INSERT INTO meta(key, value) VALUES ('schema_version', '2')
   ON CONFLICT(key) DO UPDATE SET value = excluded.value;
 ",
     },
+    Migration {
+        version: 3,
+        name: "content_profiles_v3",
+        sql: "
+CREATE TABLE IF NOT EXISTS connection_profiles (
+  profile_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  profile_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prompt_profiles (
+  profile_id TEXT PRIMARY KEY,
+  profile_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+INSERT INTO meta(key, value) VALUES ('schema_version', '3')
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+",
+    },
 ];
 
 const SAVE_MIGRATIONS: &[Migration] = &[
@@ -184,6 +203,72 @@ CREATE TABLE IF NOT EXISTS persona_snapshots (
   bound_at TEXT NOT NULL
 );
 INSERT INTO save_meta(key, value) VALUES ('schema_version', '2')
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+",
+    },
+    Migration {
+        version: 3,
+        name: "save_narrate_turn_v3",
+        sql: "
+CREATE TABLE IF NOT EXISTS chat_messages (
+  message_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  speaker_id TEXT,
+  text TEXT NOT NULL,
+  raw_text TEXT NOT NULL,
+  included_in_context INTEGER NOT NULL,
+  turn_id TEXT,
+  variant_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, seq);
+CREATE TABLE IF NOT EXISTS turn_drafts (
+  draft_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  epoch INTEGER NOT NULL,
+  base_rev INTEGER NOT NULL,
+  player_input TEXT NOT NULL,
+  continues_message_id TEXT,
+  selected_variant_id TEXT,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_turn_drafts_session ON turn_drafts(session_id, status);
+CREATE TABLE IF NOT EXISTS reply_variants (
+  variant_id TEXT PRIMARY KEY,
+  draft_id TEXT NOT NULL REFERENCES turn_drafts(draft_id) ON DELETE CASCADE,
+  ordinal INTEGER NOT NULL,
+  text_raw TEXT NOT NULL,
+  text_display TEXT NOT NULL,
+  world_effects_json TEXT NOT NULL,
+  parse_status TEXT NOT NULL,
+  profile_id TEXT,
+  seed INTEGER,
+  continues_variant_id TEXT,
+  lore_activations_json TEXT NOT NULL,
+  attempts INTEGER NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reply_variants_draft ON reply_variants(draft_id, ordinal);
+CREATE TABLE IF NOT EXISTS memory_summaries (
+  summary_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  covers_json TEXT NOT NULL,
+  text TEXT NOT NULL,
+  source_rev INTEGER,
+  created_at TEXT NOT NULL,
+  generator TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_summaries_session ON memory_summaries(session_id, created_at);
+CREATE TABLE IF NOT EXISTS state_counters (
+  name TEXT PRIMARY KEY,
+  value INTEGER NOT NULL
+);
+INSERT INTO save_meta(key, value) VALUES ('schema_version', '3')
   ON CONFLICT(key) DO UPDATE SET value = excluded.value;
 ",
     },

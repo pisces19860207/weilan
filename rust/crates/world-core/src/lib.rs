@@ -9,11 +9,17 @@
 #![forbid(unsafe_code)]
 
 pub mod json;
+pub mod records;
 pub mod rng;
 pub mod sha256;
 pub mod state;
 
 pub use json::Json;
+pub use records::{
+    ChatMessage, ConnectionProfile, DraftStatus, EffectOp, LoreActivation, MemorySummary,
+    MessageRole, ParseStatus, PromptProfile, PromptSlots, RecordError, ReplyVariant, TurnDraft,
+    WorldEffect,
+};
 pub use rng::{ChaCha8, WorldRng};
 pub use sha256::{Sha256, sha256, sha256_hex};
 pub use state::{Snapshot, WorldEngine, WorldState, now_iso8601};

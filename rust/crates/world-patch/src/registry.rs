@@ -1,0 +1,480 @@
+//! 变量注册表与 JSON Pointer 解析：决定哪些路径可写、值的类型与范围。
+//!
+//! 所有校验/预览/应用/commit_turn 共用同一注册表与校验器，不存在第二套逻辑。
+#![forbid(unsafe_code)]
+
+use crate::error::PatchError;
+use std::collections::BTreeMap;
+use world_core::Json;
+
+/// 受保护字段（权威字段，禁止写入）：任何出现在顶层的这些键一律 `PROTECTED_PATH`。
+pub const PROTECTED_TOP_LEVEL: [&str; 15] = [
+    "world_id",
+    "seed",
+    "rev",
+    "epoch",
+    "tick",
+    "clock_minutes",
+    "counters",
+    "events",
+    "event_log",
+    "snapshots",
+    "schema_version",
+    "state_hash",
+    "content_hash",
+    "saved_at",
+    "created_at",
+];
+
+/// 受保护的 `/world/<key>` 变量名。
+pub const PROTECTED_WORLD_KEYS: [&str; 8] = [
+    "world_id",
+    "seed",
+    "rev",
+    "epoch",
+    "tick",
+    "clock_minutes",
+    "counters",
+    "events",
+];
+
+/// 关系阶段合法值（设计稿 0..6 / X / 4p）。
+pub const STAGES: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "X", "4p"];
+
+/// 值类型与范围约束。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ValueKind {
+    String {
+        max_len: usize,
+        allow_empty: bool,
+    },
+    Integer {
+        min: i64,
+        max: i64,
+    },
+    Number {
+        min: f64,
+        max: f64,
+    },
+    Bool,
+    StringEnum(Vec<String>),
+    /// 关系阶段：整数 0..=6 或 `"0".."6"/"X"/"4p"`。
+    Stage,
+}
+
+impl ValueKind {
+    pub fn validate(&self, value: &Json) -> Result<(), PatchError> {
+        match self {
+            Self::String {
+                max_len,
+                allow_empty,
+            } => match value {
+                Json::String(s) => {
+                    if !allow_empty && s.trim().is_empty() {
+                        return Err(PatchError::validation("TYPE_MISMATCH", "字符串不能为空"));
+                    }
+                    if s.chars().count() > *max_len {
+                        return Err(PatchError::validation(
+                            "OUT_OF_RANGE",
+                            format!("字符串长度超过上限 {max_len}"),
+                        ));
+                    }
+                    Ok(())
+                }
+                _ => Err(PatchError::validation("TYPE_MISMATCH", "需要字符串")),
+            },
+            Self::Integer { min, max } => match value {
+                Json::Number(num) => match num.as_i64() {
+                    Some(v) if v >= *min && v <= *max => Ok(()),
+                    Some(_) => Err(PatchError::validation(
+                        "OUT_OF_RANGE",
+                        format!("整数必须在 {min}..={max}"),
+                    )),
+                    None => Err(PatchError::validation("TYPE_MISMATCH", "需要整数")),
+                },
+                _ => Err(PatchError::validation("TYPE_MISMATCH", "需要整数")),
+            },
+            Self::Number { min, max } => match value.as_f64() {
+                Some(v) if v.is_finite() && v >= *min && v <= *max => Ok(()),
+                Some(_) => Err(PatchError::validation(
+                    "OUT_OF_RANGE",
+                    format!("数值必须在 {min}..={max}"),
+                )),
+                None => Err(PatchError::validation("TYPE_MISMATCH", "需要数值")),
+            },
+            Self::Bool => match value {
+                Json::Bool(_) => Ok(()),
+                _ => Err(PatchError::validation("TYPE_MISMATCH", "需要布尔值")),
+            },
+            Self::StringEnum(allowed) => match value {
+                Json::String(s) if allowed.iter().any(|a| a == s) => Ok(()),
+                Json::String(_) => {
+                    Err(PatchError::validation("OUT_OF_RANGE", "值不在允许的枚举内"))
+                }
+                _ => Err(PatchError::validation("TYPE_MISMATCH", "需要枚举字符串")),
+            },
+            Self::Stage => match value {
+                Json::String(s) if STAGES.contains(&s.as_str()) => Ok(()),
+                Json::String(_) => Err(PatchError::validation(
+                    "OUT_OF_RANGE",
+                    "关系阶段不在合法集合内",
+                )),
+                Json::Number(num) => match num.as_i64() {
+                    Some(v) if (0..=6).contains(&v) => Ok(()),
+                    _ => Err(PatchError::validation(
+                        "OUT_OF_RANGE",
+                        "关系阶段整数必须在 0..=6",
+                    )),
+                },
+                _ => Err(PatchError::validation(
+                    "TYPE_MISMATCH",
+                    "关系阶段需要字符串或整数",
+                )),
+            },
+        }
+    }
+}
+
+/// 解析后的可写目标（实体/关系引用的存在性由状态校验器检查）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    WorldVar { key: String },
+    EntityField { entity_id: String, field: String },
+    RelationshipField { rel_id: String, field: String },
+}
+
+/// 变量注册表（白名单）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariableRegistry {
+    pub world: BTreeMap<String, ValueKind>,
+    pub entity_fields: BTreeMap<String, ValueKind>,
+    pub relationship_fields: BTreeMap<String, ValueKind>,
+}
+
+impl Default for VariableRegistry {
+    fn default() -> Self {
+        Self::default_m4()
+    }
+}
+
+impl VariableRegistry {
+    /// M4 默认白名单。
+    pub fn default_m4() -> Self {
+        let mut registry = Self {
+            world: BTreeMap::new(),
+            entity_fields: BTreeMap::new(),
+            relationship_fields: BTreeMap::new(),
+        };
+        registry.register_world_var(
+            "time",
+            ValueKind::String {
+                max_len: 64,
+                allow_empty: false,
+            },
+        );
+        registry.register_world_var(
+            "location",
+            ValueKind::String {
+                max_len: 64,
+                allow_empty: false,
+            },
+        );
+        registry.register_world_var(
+            "weather",
+            ValueKind::String {
+                max_len: 64,
+                allow_empty: false,
+            },
+        );
+        registry.register_world_var(
+            "day",
+            ValueKind::Integer {
+                min: 0,
+                max: 10_000_000,
+            },
+        );
+        registry.register_world_var(
+            "tide",
+            ValueKind::Number {
+                min: 0.0,
+                max: 10.0,
+            },
+        );
+        for field in ["location", "health", "mood", "status"] {
+            registry.register_entity_field(
+                field,
+                ValueKind::String {
+                    max_len: 64,
+                    allow_empty: false,
+                },
+            );
+        }
+        registry.register_relationship_field("stage", ValueKind::Stage);
+        registry.register_relationship_field(
+            "label",
+            ValueKind::String {
+                max_len: 64,
+                allow_empty: true,
+            },
+        );
+        registry
+    }
+
+    pub fn register_world_var(&mut self, key: &str, kind: ValueKind) {
+        self.world.insert(key.to_string(), kind);
+    }
+
+    pub fn register_entity_field(&mut self, field: &str, kind: ValueKind) {
+        self.entity_fields.insert(field.to_string(), kind);
+    }
+
+    pub fn register_relationship_field(&mut self, field: &str, kind: ValueKind) {
+        self.relationship_fields.insert(field.to_string(), kind);
+    }
+
+    /// 分类路径（不做实体/关系存在性检查）；保护字段/未知路径/非法路径在此拒绝。
+    pub fn classify(&self, path: &str) -> Result<(Target, ValueKind), PatchError> {
+        let segments = parse_pointer(path)?;
+        let first = segments[0].as_str();
+        if PROTECTED_TOP_LEVEL.contains(&first) {
+            return Err(PatchError::validation(
+                "PROTECTED_PATH",
+                format!("受保护字段不可写入：{first}"),
+            ));
+        }
+        match first {
+            "world" => {
+                if segments.len() != 2 {
+                    return Err(if segments.len() == 1 {
+                        PatchError::validation("PROTECTED_PATH", "不能整体替换 /world")
+                    } else {
+                        PatchError::validation("UNKNOWN_PATH", "未注册的世界变量路径")
+                    });
+                }
+                let key = &segments[1];
+                if PROTECTED_WORLD_KEYS.contains(&key.as_str()) {
+                    return Err(PatchError::validation(
+                        "PROTECTED_PATH",
+                        format!("受保护的世界变量：{key}"),
+                    ));
+                }
+                let kind = self.world.get(key).ok_or_else(|| {
+                    PatchError::validation("UNKNOWN_PATH", format!("未注册的世界变量：{key}"))
+                })?;
+                Ok((Target::WorldVar { key: key.clone() }, kind.clone()))
+            }
+            "entities" => {
+                if segments.len() < 3 {
+                    return Err(PatchError::validation(
+                        "PROTECTED_PATH",
+                        "不能整体替换实体集合",
+                    ));
+                }
+                let entity_id = &segments[1];
+                if entity_id.is_empty() {
+                    return Err(PatchError::validation("INVALID_PATH", "实体 id 不能为空"));
+                }
+                if segments[2] != "dynamic_state" {
+                    return Err(PatchError::validation(
+                        "PROTECTED_PATH",
+                        "实体静态字段受保护，只能写 dynamic_state",
+                    ));
+                }
+                if segments.len() != 4 {
+                    return Err(PatchError::validation(
+                        "UNKNOWN_PATH",
+                        "实体动态状态只支持单层字段",
+                    ));
+                }
+                let field = &segments[3];
+                let kind = self.entity_fields.get(field).ok_or_else(|| {
+                    PatchError::validation("UNKNOWN_PATH", format!("未注册的实体动态字段：{field}"))
+                })?;
+                Ok((
+                    Target::EntityField {
+                        entity_id: entity_id.clone(),
+                        field: field.clone(),
+                    },
+                    kind.clone(),
+                ))
+            }
+            "relationships" => {
+                if segments.len() < 3 {
+                    return Err(PatchError::validation(
+                        "PROTECTED_PATH",
+                        "关系整体字段受保护",
+                    ));
+                }
+                let rel_id = &segments[1];
+                if rel_id.is_empty() {
+                    return Err(PatchError::validation("INVALID_PATH", "关系 id 不能为空"));
+                }
+                if segments.len() != 3 {
+                    return Err(PatchError::validation(
+                        "UNKNOWN_PATH",
+                        "关系字段只支持单层路径",
+                    ));
+                }
+                let field = &segments[2];
+                let kind = self.relationship_fields.get(field).ok_or_else(|| {
+                    PatchError::validation("UNKNOWN_PATH", format!("未注册的关系字段：{field}"))
+                })?;
+                Ok((
+                    Target::RelationshipField {
+                        rel_id: rel_id.clone(),
+                        field: field.clone(),
+                    },
+                    kind.clone(),
+                ))
+            }
+            _ => Err(PatchError::validation(
+                "UNKNOWN_PATH",
+                format!("未注册的路径前缀：{first}"),
+            )),
+        }
+    }
+}
+
+/// 解析 JSON Pointer 风格路径（`/a/b`；支持 `~0`/`~1` 转义；拒绝空段与尾斜杠）。
+pub fn parse_pointer(path: &str) -> Result<Vec<String>, PatchError> {
+    if !path.starts_with('/') || path.len() < 2 {
+        return Err(PatchError::validation(
+            "INVALID_PATH",
+            "path 必须是以 / 开头的 JSON Pointer",
+        ));
+    }
+    if path.chars().any(char::is_whitespace) {
+        return Err(PatchError::validation("INVALID_PATH", "path 不能包含空白"));
+    }
+    let mut segments = Vec::new();
+    for raw in path[1..].split('/') {
+        if raw.is_empty() {
+            return Err(PatchError::validation(
+                "INVALID_PATH",
+                "path 不能包含空段或尾斜杠",
+            ));
+        }
+        let mut decoded = String::with_capacity(raw.len());
+        let mut chars = raw.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '~' {
+                match chars.next() {
+                    Some('0') => decoded.push('~'),
+                    Some('1') => decoded.push('/'),
+                    _ => {
+                        return Err(PatchError::validation(
+                            "INVALID_PATH",
+                            "JSON Pointer 转义非法",
+                        ));
+                    }
+                }
+            } else {
+                decoded.push(ch);
+            }
+        }
+        segments.push(decoded);
+    }
+    Ok(segments)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_registered_and_rejects_protected_and_unknown() {
+        let registry = VariableRegistry::default_m4();
+        assert!(matches!(
+            registry.classify("/world/time").expect("世界时间已注册").0,
+            Target::WorldVar { .. }
+        ));
+        assert!(matches!(
+            registry
+                .classify("/entities/ent-lin/dynamic_state/health")
+                .expect("实体动态字段已注册")
+                .0,
+            Target::EntityField { .. }
+        ));
+        assert!(matches!(
+            registry
+                .classify("/relationships/rel-lin/stage")
+                .expect("关系阶段已注册")
+                .0,
+            Target::RelationshipField { .. }
+        ));
+        assert_eq!(
+            registry.classify("/world_id").expect_err("受保护").code(),
+            "PROTECTED_PATH"
+        );
+        assert_eq!(
+            registry.classify("/rev").expect_err("受保护").code(),
+            "PROTECTED_PATH"
+        );
+        assert_eq!(
+            registry
+                .classify("/entities/ent-lin/name")
+                .expect_err("实体静态字段受保护")
+                .code(),
+            "PROTECTED_PATH"
+        );
+        assert_eq!(
+            registry
+                .classify("/world/unknown_key")
+                .expect_err("未注册")
+                .code(),
+            "UNKNOWN_PATH"
+        );
+        assert_eq!(
+            registry.classify("world/time").expect_err("非法").code(),
+            "INVALID_PATH"
+        );
+        assert_eq!(
+            registry
+                .classify("/world/time/extra")
+                .expect_err("多段")
+                .code(),
+            "UNKNOWN_PATH"
+        );
+    }
+
+    #[test]
+    fn value_kinds_validate_type_and_range() {
+        let string = ValueKind::String {
+            max_len: 4,
+            allow_empty: false,
+        };
+        assert!(string.validate(&Json::from("子夜")).is_ok());
+        assert_eq!(
+            string
+                .validate(&Json::from(12i64))
+                .expect_err("类型")
+                .code(),
+            "TYPE_MISMATCH"
+        );
+        assert_eq!(
+            string
+                .validate(&Json::from("超过四个字"))
+                .expect_err("超长")
+                .code(),
+            "OUT_OF_RANGE"
+        );
+        let integer = ValueKind::Integer { min: 0, max: 10 };
+        assert_eq!(
+            integer
+                .validate(&Json::from(11i64))
+                .expect_err("越界")
+                .code(),
+            "OUT_OF_RANGE"
+        );
+        let stage = ValueKind::Stage;
+        assert!(stage.validate(&Json::from("4p")).is_ok());
+        assert!(stage.validate(&Json::from(6i64)).is_ok());
+        assert_eq!(
+            stage
+                .validate(&Json::from("7"))
+                .expect_err("非法阶段")
+                .code(),
+            "OUT_OF_RANGE"
+        );
+    }
+}

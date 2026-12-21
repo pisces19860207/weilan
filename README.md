@@ -14,8 +14,8 @@ Android 独立互动叙事 App：**Rust 世界模型内核（唯一事实权威�
 | 项 | 状态 |
 |---|---|
 | 架构与产品规范 | 设计稿 **v1.70** 已定稿（见 [`docs/设计稿索引.md`](docs/设计稿索引.md)）；FFI 按 [ADR-0001](docs/ADR-0001-手写FFI边界.md) 不引入 UniFFI；Rust 内核按 [ADR-0002](docs/ADR-0002-全自研零第三方依赖.md) 全自研零第三方依赖 |
-| 代码 | **M0 规格冻结已交付**（2026-12-21）：16 份 JSON Schema、18 个 Schema 夹具 + 3 个导入夹具、手写 FFI 类型草案、零第三方依赖的 Rust workspace 校验闭环；见 [`docs/M0规格冻结.md`](docs/M0规格冻结.md)。**M1 持久层 + 导入已交付**（2026-12-21）：`world-core` / `world-store` / `world-card` / `world-lore` 最小闭环，持久层走系统 SQLite 薄 FFI（[ADR-0003](docs/ADR-0003-系统SQLite薄FFI.md)），零第三方 crate；见 [`docs/M1交付.md`](docs/M1交付.md)。**M2 人物与关系已交付**（2026-12-21）：`world-character` 实现 EntityCard / AnchorProfile 七维 + 15 个 L1 标签 / Preferences / Persona 与不可变快照 / 基础喜欢值双线公式与双向匹配 / RelationshipTrack 状态机；`world-store` 扩展 Persona 库与存档快照 v2；见 [`docs/M2交付.md`](docs/M2交付.md) |
-| 下一步 | **M4 叙事与候选提交**（`world-narrate` + `world-patch`，含 `commit_turn`；M6 可在 M1 后并行） |
+| 代码 | **M0 规格冻结已交付**（2026-12-21）：16 份 JSON Schema、18 个 Schema 夹具 + 3 个导入夹具、手写 FFI 类型草案、零第三方依赖的 Rust workspace 校验闭环；见 [`docs/M0规格冻结.md`](docs/M0规格冻结.md)。**M1 持久层 + 导入已交付**（2026-12-21）：`world-core` / `world-store` / `world-card` / `world-lore` 最小闭环，持久层走系统 SQLite 薄 FFI（[ADR-0003](docs/ADR-0003-系统SQLite薄FFI.md)），零第三方 crate；见 [`docs/M1交付.md`](docs/M1交付.md)。**M2 人物与关系已交付**（2026-12-21）：`world-character` 实现 EntityCard / AnchorProfile 七维 + 15 个 L1 标签 / Preferences / Persona 与不可变快照 / 基础喜欢值双线公式与双向匹配 / RelationshipTrack 状态机；`world-store` 扩展 Persona 库与存档快照 v2；见 [`docs/M2交付.md`](docs/M2交付.md)。**M4 叙事与候选提交已交付**（2026-12-21）：`world-narrate` 固定核心 + 4 可选槽位提示词装配与确定性预算/压缩最小闭环、OpenAI 兼容 Chat（HTTP 传输抽象，本地 `http://` 已验，`https://` 返回 `UnsupportedScheme` 待平台传输层）、候选草稿/Swipe/Continue/Impersonate、`<world_effects>` 解析；`world-patch` 变量注册表/校验/预览/apply 与 `commit_turn` 单事务提交；`world-store` v3 持久化；见 [`docs/M4交付.md`](docs/M4交付.md) |
+| 下一步 | **M3 世界推演**（`world-sim` + `world-rules`：RateField、SNN 焦点、LOD、NPC 自治、系统实体结算；M6 可在 M1 后并行） |
 | 建议开工顺序 | `M0 → M1 → M2 → M4 → M3 → M5 → M7`；M6 可在 M1 后并行 |
 
 ## 先读这五份
