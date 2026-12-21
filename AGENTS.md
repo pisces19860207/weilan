@@ -79,6 +79,7 @@ python tools\preflight.py --install-hooks
 - **密钥不进仓库**：连接档案只存 `secret_ref`；备份 zip 不含 API 密钥；日志不打印密钥。
 - **内容素材与用户存档不进本仓库**：本仓只放代码、Schema、测试夹具（脱敏/虚构）与工程文档。
 - **能用世界模型接管的就交给世界模型**；新功能先问「这段状态该由谁持有」，不要塞进 UI 或提示词里。
+- **全自研，零第三方**（ADR-0002 / T-29）：Rust 内核与规格层只用 Rust `std` 与 workspace 路径包；不引入 serde/serde_json/regex 等外部 crate；Schema 遇到未支持 pattern/format/关键字要显式报错，不能静默放宽。
 
 ## 工具与报告
 

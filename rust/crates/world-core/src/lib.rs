@@ -1,15 +1,16 @@
-//! 微澜世界内核（M0 规格冻结骨架）。
+//! 微澜世界内核（M0 规格冻结骨架，全自研零第三方依赖）。
 //!
-//! 当前只承载 Schema 校验入口与版本常量；世界状态、草稿/提交、分支与 RNG
-//! 在 M1/M4 按设计稿 15.2/15.4 落地。
+//! 当前只承载自研 JSON 编解码、Schema 校验入口与版本常量；世界状态、草稿/提交、
+//! 分支与 RNG 在 M1/M4 按设计稿 15.2/15.4 落地。
 //!
 //! M0 的 Schema 校验器是**自维护的 Draft 2020-12 子集**，覆盖 `spec/schema/`
-//! 实际使用的关键字；遇到未支持的关键字会报错，避免静默放宽。这样不引入
-//! `jsonschema` 这类会拉入 `getrandom`/`parking_lot` 的依赖树，降低依赖与许可证面。
+//! 实际使用的关键字；遇到未支持的关键字、format 或 pattern 会报错，避免静默放宽。
+//! 全部实现只用 `std`，不引入 serde / serde_json / regex / jsonschema 等第三方 crate。
 #![forbid(unsafe_code)]
 
-use regex::Regex;
-use serde_json::Value;
+pub mod json;
+
+pub use json::Json;
 
 /// 冻结的 Schema 版本。
 pub const SCHEMA_VERSION: u32 = 1;
@@ -60,7 +61,7 @@ const ALLOWED_KEYWORDS: &[&str] = &[
 /// 按 Draft 2020-12 子集校验一个 JSON 实例。
 ///
 /// 返回 `Err` 时包含所有校验错误；Schema 本身无法解析或使用未支持关键字时也返回 `Err`。
-pub fn validate_instance(schema: &Value, instance: &Value) -> Result<(), Vec<String>> {
+pub fn validate_instance(schema: &Json, instance: &Json) -> Result<(), Vec<String>> {
     let validator = Validator { root: schema };
     let mut errors = Vec::new();
     validator.validate_subschema(schema, instance, "", &mut errors);
@@ -72,14 +73,14 @@ pub fn validate_instance(schema: &Value, instance: &Value) -> Result<(), Vec<Str
 }
 
 struct Validator<'a> {
-    root: &'a Value,
+    root: &'a Json,
 }
 
 impl Validator<'_> {
     fn validate_subschema(
         &self,
-        schema: &Value,
-        instance: &Value,
+        schema: &Json,
+        instance: &Json,
         path: &str,
         errors: &mut Vec<String>,
     ) {
@@ -101,7 +102,7 @@ impl Validator<'_> {
             }
         }
 
-        if let Some(reference) = map.get("$ref").and_then(Value::as_str) {
+        if let Some(reference) = map.get("$ref").and_then(Json::as_str) {
             match self.resolve_ref(reference) {
                 Some(target) => self.validate_subschema(target, instance, path, errors),
                 None => errors.push(format!("Schema $ref 无法解析：{reference}")),
@@ -111,8 +112,8 @@ impl Validator<'_> {
 
         if let Some(type_spec) = map.get("type") {
             let types: Vec<&str> = match type_spec {
-                Value::String(s) => vec![s.as_str()],
-                Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+                Json::String(s) => vec![s.as_str()],
+                Json::Array(items) => items.iter().filter_map(Json::as_str).collect(),
                 _ => {
                     errors.push("Schema type 必须是字符串或字符串数组".to_string());
                     return;
@@ -129,7 +130,7 @@ impl Validator<'_> {
             }
         }
 
-        if let Some(enum_values) = map.get("enum").and_then(Value::as_array) {
+        if let Some(enum_values) = map.get("enum").and_then(Json::as_array) {
             if !enum_values.iter().any(|v| v == instance) {
                 errors.push(format!("{}: 值不在枚举范围", display_path(path)));
             }
@@ -153,12 +154,12 @@ impl Validator<'_> {
             self.validate_array(map, arr, path, errors);
         }
 
-        if let Some(all_of) = map.get("allOf").and_then(Value::as_array) {
+        if let Some(all_of) = map.get("allOf").and_then(Json::as_array) {
             for sub in all_of {
                 self.validate_subschema(sub, instance, path, errors);
             }
         }
-        if let Some(any_of) = map.get("anyOf").and_then(Value::as_array) {
+        if let Some(any_of) = map.get("anyOf").and_then(Json::as_array) {
             let matched = any_of.iter().any(|sub| {
                 let mut tmp = Vec::new();
                 self.validate_subschema(sub, instance, path, &mut tmp);
@@ -168,7 +169,7 @@ impl Validator<'_> {
                 errors.push(format!("{}: 不满足 anyOf 任一分支", display_path(path)));
             }
         }
-        if let Some(one_of) = map.get("oneOf").and_then(Value::as_array) {
+        if let Some(one_of) = map.get("oneOf").and_then(Json::as_array) {
             let matches = one_of
                 .iter()
                 .filter(|sub| {
@@ -206,13 +207,13 @@ impl Validator<'_> {
 
     fn validate_string(
         &self,
-        map: &serde_json::Map<String, Value>,
+        map: &std::collections::BTreeMap<String, Json>,
         s: &str,
         path: &str,
         errors: &mut Vec<String>,
     ) {
         let chars = s.chars().count();
-        if let Some(min) = map.get("minLength").and_then(Value::as_u64) {
+        if let Some(min) = map.get("minLength").and_then(Json::as_u64) {
             if chars < min as usize {
                 errors.push(format!(
                     "{}: 字符串长度应至少为 {min}，实际 {chars}",
@@ -220,7 +221,7 @@ impl Validator<'_> {
                 ));
             }
         }
-        if let Some(max) = map.get("maxLength").and_then(Value::as_u64) {
+        if let Some(max) = map.get("maxLength").and_then(Json::as_u64) {
             if chars > max as usize {
                 errors.push(format!(
                     "{}: 字符串长度应至多为 {max}，实际 {chars}",
@@ -228,20 +229,17 @@ impl Validator<'_> {
                 ));
             }
         }
-        if let Some(pattern) = map.get("pattern").and_then(Value::as_str) {
-            match Regex::new(pattern) {
-                Ok(re) => {
-                    if !re.is_match(s) {
-                        errors.push(format!(
-                            "{}: 字符串不匹配 pattern {pattern}",
-                            display_path(path)
-                        ));
-                    }
-                }
-                Err(err) => errors.push(format!("Schema pattern 无法编译：{err}")),
+        if let Some(pattern) = map.get("pattern").and_then(Json::as_str) {
+            match pattern_matches(pattern, s) {
+                Ok(true) => {}
+                Ok(false) => errors.push(format!(
+                    "{}: 字符串不匹配 pattern {pattern}",
+                    display_path(path)
+                )),
+                Err(err) => errors.push(err),
             }
         }
-        if let Some(format) = map.get("format").and_then(Value::as_str) {
+        if let Some(format) = map.get("format").and_then(Json::as_str) {
             match format {
                 "date-time" => {
                     if !is_date_time(s) {
@@ -260,12 +258,12 @@ impl Validator<'_> {
 
     fn validate_number(
         &self,
-        map: &serde_json::Map<String, Value>,
+        map: &std::collections::BTreeMap<String, Json>,
         n: f64,
         path: &str,
         errors: &mut Vec<String>,
     ) {
-        if let Some(min) = map.get("minimum").and_then(Value::as_f64) {
+        if let Some(min) = map.get("minimum").and_then(Json::as_f64) {
             if n < min {
                 errors.push(format!(
                     "{}: 数值应不小于 {min}，实际 {n}",
@@ -273,7 +271,7 @@ impl Validator<'_> {
                 ));
             }
         }
-        if let Some(max) = map.get("maximum").and_then(Value::as_f64) {
+        if let Some(max) = map.get("maximum").and_then(Json::as_f64) {
             if n > max {
                 errors.push(format!(
                     "{}: 数值应不大于 {max}，实际 {n}",
@@ -281,7 +279,7 @@ impl Validator<'_> {
                 ));
             }
         }
-        if let Some(min) = map.get("exclusiveMinimum").and_then(Value::as_f64) {
+        if let Some(min) = map.get("exclusiveMinimum").and_then(Json::as_f64) {
             if n <= min {
                 errors.push(format!(
                     "{}: 数值应大于 {min}，实际 {n}",
@@ -289,7 +287,7 @@ impl Validator<'_> {
                 ));
             }
         }
-        if let Some(max) = map.get("exclusiveMaximum").and_then(Value::as_f64) {
+        if let Some(max) = map.get("exclusiveMaximum").and_then(Json::as_f64) {
             if n >= max {
                 errors.push(format!(
                     "{}: 数值应小于 {max}，实际 {n}",
@@ -301,12 +299,12 @@ impl Validator<'_> {
 
     fn validate_object(
         &self,
-        map: &serde_json::Map<String, Value>,
-        obj: &serde_json::Map<String, Value>,
+        map: &std::collections::BTreeMap<String, Json>,
+        obj: &std::collections::BTreeMap<String, Json>,
         path: &str,
         errors: &mut Vec<String>,
     ) {
-        if let Some(min) = map.get("minProperties").and_then(Value::as_u64) {
+        if let Some(min) = map.get("minProperties").and_then(Json::as_u64) {
             if (obj.len() as u64) < min {
                 errors.push(format!(
                     "{}: 对象至少应有 {min} 个字段，实际 {}",
@@ -315,7 +313,7 @@ impl Validator<'_> {
                 ));
             }
         }
-        if let Some(max) = map.get("maxProperties").and_then(Value::as_u64) {
+        if let Some(max) = map.get("maxProperties").and_then(Json::as_u64) {
             if (obj.len() as u64) > max {
                 errors.push(format!(
                     "{}: 对象至多有 {max} 个字段，实际 {}",
@@ -324,9 +322,9 @@ impl Validator<'_> {
                 ));
             }
         }
-        let properties = map.get("properties").and_then(Value::as_object);
-        if let Some(required) = map.get("required").and_then(Value::as_array) {
-            for key in required.iter().filter_map(Value::as_str) {
+        let properties = map.get("properties").and_then(Json::as_object);
+        if let Some(required) = map.get("required").and_then(Json::as_array) {
+            for key in required.iter().filter_map(Json::as_str) {
                 if !obj.contains_key(key) {
                     errors.push(format!("{}: 缺少必填字段 {key}", display_path(path)));
                 }
@@ -339,17 +337,17 @@ impl Validator<'_> {
                 continue;
             }
             match map.get("additionalProperties") {
-                Some(Value::Bool(false)) => errors.push(format!(
+                Some(Json::Bool(false)) => errors.push(format!(
                     "{}: 不允许出现额外字段 {key}",
                     display_path(&child_path)
                 )),
-                Some(Value::Object(_)) | Some(Value::Bool(true)) | None => {
+                Some(Json::Object(_)) | Some(Json::Bool(true)) | None => {
                     if let Some(sub) = map.get("additionalProperties").filter(|v| v.is_object()) {
                         self.validate_subschema(sub, value, &child_path, errors);
                     }
                 }
                 Some(_) => {
-                    errors.push("Schema additionalProperties 必须是布尔值或对象".to_string())
+                    errors.push("Schema additionalProperties 必须是布尔值或对象".to_string());
                 }
             }
         }
@@ -357,12 +355,12 @@ impl Validator<'_> {
 
     fn validate_array(
         &self,
-        map: &serde_json::Map<String, Value>,
-        arr: &[Value],
+        map: &std::collections::BTreeMap<String, Json>,
+        arr: &[Json],
         path: &str,
         errors: &mut Vec<String>,
     ) {
-        if let Some(min) = map.get("minItems").and_then(Value::as_u64) {
+        if let Some(min) = map.get("minItems").and_then(Json::as_u64) {
             if (arr.len() as u64) < min {
                 errors.push(format!(
                     "{}: 数组至少应有 {min} 项，实际 {}",
@@ -371,7 +369,7 @@ impl Validator<'_> {
                 ));
             }
         }
-        if let Some(max) = map.get("maxItems").and_then(Value::as_u64) {
+        if let Some(max) = map.get("maxItems").and_then(Json::as_u64) {
             if (arr.len() as u64) > max {
                 errors.push(format!(
                     "{}: 数组至多有 {max} 项，实际 {}",
@@ -380,7 +378,7 @@ impl Validator<'_> {
                 ));
             }
         }
-        if map.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
+        if map.get("uniqueItems").and_then(Json::as_bool) == Some(true) {
             for i in 0..arr.len() {
                 for j in (i + 1)..arr.len() {
                     if arr[i] == arr[j] {
@@ -395,7 +393,7 @@ impl Validator<'_> {
         }
         if let Some(items) = map.get("items") {
             match items {
-                Value::Object(_) | Value::Bool(_) => {
+                Json::Object(_) | Json::Bool(_) => {
                     for (index, value) in arr.iter().enumerate() {
                         let child_path = join_path(path, &index.to_string());
                         self.validate_subschema(items, value, &child_path, errors);
@@ -406,7 +404,7 @@ impl Validator<'_> {
         }
     }
 
-    fn resolve_ref(&self, reference: &str) -> Option<&Value> {
+    fn resolve_ref(&self, reference: &str) -> Option<&Json> {
         let pointer = reference.strip_prefix('#')?;
         if pointer.is_empty() {
             return Some(self.root);
@@ -416,8 +414,8 @@ impl Validator<'_> {
         for raw in pointer.split('/') {
             let token = raw.replace("~1", "/").replace("~0", "~");
             current = match current {
-                Value::Object(map) => map.get(&token)?,
-                Value::Array(arr) => arr.get(token.parse::<usize>().ok()?)?,
+                Json::Object(map) => map.get(&token)?,
+                Json::Array(arr) => arr.get(token.parse::<usize>().ok()?)?,
                 _ => return None,
             };
         }
@@ -425,31 +423,27 @@ impl Validator<'_> {
     }
 }
 
-fn matches_type(value: &Value, expected: &str) -> bool {
+fn matches_type(value: &Json, expected: &str) -> bool {
     match expected {
         "object" => value.is_object(),
         "array" => value.is_array(),
         "string" => value.is_string(),
         "number" => value.is_number(),
-        "integer" => {
-            value.as_i64().is_some()
-                || value.as_u64().is_some()
-                || value.as_f64().is_some_and(|f| f.fract() == 0.0)
-        }
+        "integer" => value.is_integer(),
         "boolean" => value.is_boolean(),
         "null" => value.is_null(),
         _ => false,
     }
 }
 
-fn type_name(value: &Value) -> &'static str {
+fn type_name(value: &Json) -> &'static str {
     match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
+        Json::Null => "null",
+        Json::Bool(_) => "boolean",
+        Json::Number(_) => "number",
+        Json::String(_) => "string",
+        Json::Array(_) => "array",
+        Json::Object(_) => "object",
     }
 }
 
@@ -460,6 +454,49 @@ fn display_path(path: &str) -> &str {
 fn join_path(base: &str, token: &str) -> String {
     let escaped = token.replace('~', "~0").replace('/', "~1");
     format!("{base}/{escaped}")
+}
+
+/// 自研模式匹配器：仅覆盖 M0 冻结的 5 类 Schema pattern。
+/// 遇到其他模式直接报错，后续新增模式时在此显式扩展，不引第三方正则引擎。
+fn pattern_matches(pattern: &str, text: &str) -> Result<bool, String> {
+    match pattern {
+        "^/[^\\s]+$" => {
+            let mut chars = text.chars();
+            Ok(chars.next() == Some('/')
+                && chars.next().is_some()
+                && chars.all(|c| !c.is_whitespace()))
+        }
+        "^[A-Za-z0-9_.:/-]+$" => Ok(!text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '/' | '-'))),
+        "^[^\\s]+\\.(png|jpg|jpeg|webp|svg|ttf|otf|woff|woff2)$" => {
+            if text.chars().any(char::is_whitespace) {
+                return Ok(false);
+            }
+            let Some((prefix, ext)) = text.rsplit_once('.') else {
+                return Ok(false);
+            };
+            Ok(!prefix.is_empty()
+                && matches!(
+                    ext,
+                    "png" | "jpg" | "jpeg" | "webp" | "svg" | "ttf" | "otf" | "woff" | "woff2"
+                ))
+        }
+        "^[a-f0-9]{64}$" => Ok(text.len() == 64
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
+        "^https?://[^\\s]+$" => {
+            let rest = text
+                .strip_prefix("http://")
+                .or_else(|| text.strip_prefix("https://"));
+            Ok(rest.is_some_and(|r| !r.is_empty() && !text.chars().any(char::is_whitespace)))
+        }
+        _ => Err(format!(
+            "Schema pattern 暂不支持（自研匹配器仅覆盖冻结模式）：{pattern}"
+        )),
+    }
 }
 
 fn is_date_time(s: &str) -> bool {
@@ -550,8 +587,8 @@ fn is_uri(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::json::parse_str;
     use super::*;
-    use serde_json::json;
     use std::fs;
     use std::path::PathBuf;
 
@@ -561,12 +598,11 @@ mod tests {
             .join(rel)
     }
 
-    fn load_json(rel: &str) -> Value {
+    fn load_json(rel: &str) -> Json {
         let path = repo_path(rel);
         let text = fs::read_to_string(&path)
             .unwrap_or_else(|err| panic!("读取 {} 失败：{err}", path.display()));
-        serde_json::from_str(&text)
-            .unwrap_or_else(|err| panic!("解析 {} 失败：{err}", path.display()))
+        parse_str(&text).unwrap_or_else(|err| panic!("解析 {} 失败：{err}", path.display()))
     }
 
     #[test]
@@ -578,10 +614,9 @@ mod tests {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
-            let schema: Value =
-                serde_json::from_str(&fs::read_to_string(&path).expect("读取 Schema 失败"))
-                    .expect("Schema JSON 解析失败");
-            let errs = validate_instance(&schema, &json!({}))
+            let schema: Json = parse_str(&fs::read_to_string(&path).expect("读取 Schema 失败"))
+                .expect("Schema JSON 解析失败");
+            let errs = validate_instance(&schema, &Json::object(Vec::new()))
                 .err()
                 .unwrap_or_default();
             assert!(
@@ -606,16 +641,41 @@ mod tests {
     #[test]
     fn underage_entity_cannot_carry_intimate_section() {
         let schema = load_json("spec/schema/entity-card.v1.json");
-        let mut instance = json!({
-            "schema_version": 1,
-            "role_type": "character",
-            "identity": {"name": "少年", "age": 16},
-            "intimate": {"note": "不该出现的分区"}
-        });
+        let with_intimate = parse_str(
+            r#"{"schema_version":1,"role_type":"character","identity":{"name":"少年","age":16},"intimate":{"note":"不该出现的分区"}}"#,
+        )
+        .expect("测试 JSON");
         let errs =
-            validate_instance(&schema, &instance).expect_err("未成年角色携带亲密分区必须被拒");
+            validate_instance(&schema, &with_intimate).expect_err("未成年角色携带亲密分区必须被拒");
         assert!(!errs.is_empty());
-        instance["identity"]["age"] = json!(18);
-        validate_instance(&schema, &instance).expect("成年角色可以携带可选分区");
+
+        let adult = parse_str(
+            r#"{"schema_version":1,"role_type":"character","identity":{"name":"成年角色","age":18},"intimate":{"note":"可选分区"}}"#,
+        )
+        .expect("测试 JSON");
+        validate_instance(&schema, &adult).expect("成年角色可以携带可选分区");
+    }
+
+    #[test]
+    fn unsupported_keyword_and_pattern_fail_loudly() {
+        let bad_keyword = parse_str(r#"{"type":"object","x-unknown":true}"#).expect("测试 JSON");
+        let errs = validate_instance(&bad_keyword, &Json::object(Vec::new()))
+            .expect_err("未知关键字应报错");
+        assert!(errs.iter().any(|e| e.contains("未支持的关键字")));
+
+        let bad_pattern =
+            parse_str(r#"{"type":"string","pattern":"^[a-z]+$"}"#).expect("测试 JSON");
+        let errs = validate_instance(&bad_pattern, &Json::String("abc".to_string()))
+            .expect_err("未知 pattern 应报错");
+        assert!(errs.iter().any(|e| e.contains("pattern 暂不支持")));
+    }
+
+    #[test]
+    fn cargo_lock_has_no_third_party_dependencies() {
+        let lock = fs::read_to_string(repo_path("rust/Cargo.lock")).expect("读取 Cargo.lock");
+        assert!(
+            !lock.contains("source = \"registry+") && !lock.contains("source = \"git+"),
+            "Rust 内核必须零第三方依赖，Cargo.lock 出现了外部来源包"
+        );
     }
 }

@@ -1,16 +1,17 @@
-//! 微澜无头 CLI（M0 规格冻结骨架）。
+//! 微澜无头 CLI（M0 规格冻结骨架，全自研零第三方依赖）。
 //!
 //! 当前命令：`weilan-cli validate-fixtures [--report <path>]`
 //! 校验全部 Schema 夹具，执行 M0 导入夹具并生成映射/忽略项报告。
 #![forbid(unsafe_code)]
 
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 use world_card::{DotPreview, ImportReport, import_st_card_v2, preview_dot};
+use world_core::Json;
+use world_core::json;
 use world_core::validate_instance;
 use world_lore::{CompatNote, compat_mapping_report};
 
@@ -37,13 +38,13 @@ fn repo_root() -> PathBuf {
     base.canonicalize().unwrap_or(base)
 }
 
-fn read_json(path: &Path) -> Result<Value, String> {
+fn read_json(path: &Path) -> Result<Json, String> {
     let text =
         fs::read_to_string(path).map_err(|err| format!("读取 {} 失败：{err}", path.display()))?;
-    serde_json::from_str(&text).map_err(|err| format!("解析 {} 失败：{err}", path.display()))
+    json::parse_str(&text).map_err(|err| format!("解析 {} 失败：{err}", path.display()))
 }
 
-fn load_schemas(schema_dir: &Path) -> Result<BTreeMap<String, Value>, String> {
+fn load_schemas(schema_dir: &Path) -> Result<BTreeMap<String, Json>, String> {
     let mut schemas = BTreeMap::new();
     let entries = fs::read_dir(schema_dir)
         .map_err(|err| format!("读取 {} 失败：{err}", schema_dir.display()))?;
@@ -67,9 +68,9 @@ fn load_schemas(schema_dir: &Path) -> Result<BTreeMap<String, Value>, String> {
     Ok(schemas)
 }
 
-fn field_str<'a>(item: &'a Value, key: &str) -> Result<&'a str, String> {
+fn field_str<'a>(item: &'a Json, key: &str) -> Result<&'a str, String> {
     item.get(key)
-        .and_then(Value::as_str)
+        .and_then(Json::as_str)
         .ok_or_else(|| format!("manifest 条目缺少字符串字段 {key}：{item}"))
 }
 
@@ -79,7 +80,7 @@ fn md_escape(text: &str) -> String {
 
 fn validate_fixture(
     root: &Path,
-    schemas: &BTreeMap<String, Value>,
+    schemas: &BTreeMap<String, Json>,
     schema_name: &str,
     fixture_rel: &str,
 ) -> Result<(), String> {
@@ -107,7 +108,7 @@ fn validate_fixtures(root: &Path, report_path: Option<&Path>) -> Result<(), Vec<
 
     let entries = manifest
         .get("schema_fixtures")
-        .and_then(Value::as_array)
+        .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
     for item in entries {
@@ -127,7 +128,7 @@ fn validate_fixtures(root: &Path, report_path: Option<&Path>) -> Result<(), Vec<
         };
         let role = item
             .get("role")
-            .and_then(Value::as_str)
+            .and_then(Json::as_str)
             .unwrap_or("fixture")
             .to_string();
         covered_schemas.insert(schema.clone());
@@ -161,7 +162,7 @@ fn validate_fixtures(root: &Path, report_path: Option<&Path>) -> Result<(), Vec<
 
     let import_entries = manifest
         .get("import_fixtures")
-        .and_then(Value::as_array)
+        .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
     for item in import_entries {
@@ -184,7 +185,7 @@ fn validate_fixtures(root: &Path, report_path: Option<&Path>) -> Result<(), Vec<
             "st_card_v2" => {
                 let target_schema = item
                     .get("target_schema")
-                    .and_then(Value::as_str)
+                    .and_then(Json::as_str)
                     .unwrap_or("entity-card.v1.json")
                     .to_string();
                 match read_json(&path).and_then(|raw| {
@@ -240,7 +241,7 @@ fn validate_fixtures(root: &Path, report_path: Option<&Path>) -> Result<(), Vec<
                     let notes = compat_mapping_report(&raw);
                     compat_entry_count = raw
                         .get("entries")
-                        .and_then(Value::as_array)
+                        .and_then(Json::as_array)
                         .map_or(0, Vec::len);
                     for required in ["recursion", "timed", "inclusion_group", "probability"] {
                         if !notes

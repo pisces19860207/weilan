@@ -53,7 +53,7 @@ python tools\check_ledger.py
 - 不存在：打印「rust/Cargo.toml 尚未建立，Rust job 明确跳过」，job 绿色但**不声称跑过测试**；
 - 存在：安装 stable 工具链（含 `rustfmt`、`clippy`）+ Cargo 缓存，运行
   `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run --manifest-path rust/Cargo.toml -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`，并用 `git diff --exit-code -- spec/reports/m0-import-report.md` 确认 M0 导入报告未过期。
-- M0 已落地 `rust/` workspace（12 crate + 2 bin）、16 份 Schema、夹具与最小校验 CLI；详见 [`M0规格冻结.md`](M0规格冻结.md)。
+- M0 已落地 `rust/` workspace（12 crate + 2 bin）、16 份 Schema、夹具与最小校验 CLI；Rust 内核为零第三方依赖（[ADR-0002](ADR-0002-全自研零第三方依赖.md)，T-29）：`cargo test` 内 `cargo_lock_has_no_third_party_dependencies` 会断言 `rust/Cargo.lock` 无 `registry+`/`git+` 来源。详见 [`M0规格冻结.md`](M0规格冻结.md)。
 
 ### Job 3：Android App（条件激活）
 
