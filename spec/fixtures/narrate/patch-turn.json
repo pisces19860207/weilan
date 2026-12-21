@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "fixture_id": "narrate-patch-turn-001",
+  "session_id": "sess-narrate-001",
+  "base_rev": 7,
+  "state_seed": "seed-narrate-001",
+  "world_id": "world:narrate-001",
+  "valid_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0001",
+    "session_id": "sess-narrate-001",
+    "base_rev": 7,
+    "ops": [
+      {"op": "replace", "path": "/world/time", "value": "初春·入夜"}
+    ]
+  },
+  "multi_target_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0002",
+    "session_id": "sess-narrate-001",
+    "base_rev": 7,
+    "ops": [
+      {"op": "replace", "path": "/entities/ent-lin/dynamic_state/mood", "value": "calm"},
+      {"op": "replace", "path": "/relationships/rel-mathilda/stage", "value": "3"}
+    ]
+  },
+  "protected_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0003",
+    "session_id": "sess-narrate-001",
+    "base_rev": 7,
+    "ops": [
+      {"op": "replace", "path": "/world_id", "value": "world:hacked"}
+    ]
+  },
+  "protected_world_key_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0004",
+    "session_id": "sess-narrate-001",
+    "base_rev": 7,
+    "ops": [
+      {"op": "replace", "path": "/world/rev", "value": "999"}
+    ]
+  },
+  "unknown_path_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0005",
+    "session_id": "sess-narrate-001",
+    "base_rev": 7,
+    "ops": [
+      {"op": "replace", "path": "/world/unknown_metric", "value": "x"}
+    ]
+  },
+  "type_error_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0006",
+    "session_id": "sess-narrate-001",
+    "base_rev": 7,
+    "ops": [
+      {"op": "replace", "path": "/world/time", "value": 123}
+    ]
+  },
+  "range_error_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0007",
+    "session_id": "sess-narrate-001",
+    "base_rev": 7,
+    "ops": [
+      {"op": "replace", "path": "/world/tide", "value": 99}
+    ]
+  },
+  "reference_missing_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0008",
+    "session_id": "sess-narrate-001",
+    "base_rev": 7,
+    "ops": [
+      {"op": "replace", "path": "/entities/no-such-entity/dynamic_state/health", "value": "fine"}
+    ]
+  },
+  "invalid_remove_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0009",
+    "session_id": "sess-narrate-001",
+    "base_rev": 7,
+    "ops": [
+      {"op": "remove", "path": "/world/weather"}
+    ]
+  },
+  "stale_base_rev_patch": {
+    "schema_version": 1,
+    "patch_id": "patch-0010",
+    "session_id": "sess-narrate-001",
+    "base_rev": 6,
+    "ops": [
+      {"op": "replace", "path": "/world/time", "value": "过去"}
+    ]
+  }
+}

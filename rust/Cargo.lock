@@ -53,10 +53,23 @@ dependencies = [
 [[package]]
 name = "world-narrate"
 version = "0.1.0"
+dependencies = [
+ "world-card",
+ "world-core",
+ "world-lore",
+ "world-store",
+]
 
 [[package]]
 name = "world-patch"
 version = "0.1.0"
+dependencies = [
+ "world-card",
+ "world-core",
+ "world-lore",
+ "world-narrate",
+ "world-store",
+]
 
 [[package]]
 name = "world-rules"

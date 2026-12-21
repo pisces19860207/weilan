@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "fixture_id": "narrate-prompt-001",
+  "session_id": "sess-narrate-001",
+  "epoch": 1,
+  "user_name": "玩家",
+  "card": {
+    "card_id": "card-tidekeeper",
+    "name": "玛蒂尔达",
+    "description": "{{char}} 是滩涂灯塔的守夜人，也是 {{user}} 的旧识。",
+    "personality": "冷静、嘴硬心软",
+    "scenario": "大潮将至的傍晚，灯塔下层。",
+    "mes_example": "{{user}}：你还好吗？\n{{char}}：……先把灯点上。",
+    "first_mes": "风从滩涂吹进来，{{char}} 合上气象簿。",
+    "system_prompt": null,
+    "post_history_instructions": null
+  },
+  "prompt_profile": {
+    "schema_version": 1,
+    "profile_id": "prompt-default",
+    "core_version": "v1",
+    "slots": {
+      "main_prompt": "用克制、具体的第三人称叙事。",
+      "author_note": "保持悬疑氛围，不提前揭晓真相。",
+      "post_history_instructions": "结尾留一个可回应的动作。",
+      "group_nudge": null
+    },
+    "author_note_depth": 2
+  },
+  "connection_profile": {
+    "schema_version": 1,
+    "profile_id": "conn-local-mock",
+    "name": "本地 Mock",
+    "api_base": "http://127.0.0.1:11434/v1",
+    "model": "mock-narrator",
+    "context_window": 8192,
+    "max_output_tokens": 1024,
+    "secret_ref": "env:WEILAN_TEST_KEY",
+    "temperature": 0.8,
+    "top_p": 0.9,
+    "presence_penalty": 0.1,
+    "frequency_penalty": 0.2,
+    "stop": ["[END]"],
+    "seed": 7,
+    "timeout_seconds": 5,
+    "retry_count": 1,
+    "capabilities": {"json_schema": false, "tools": false, "vision": false},
+    "reasoning_mode": "auto"
+  },
+  "state_slice": {
+    "text": "时间：初春·傍晚\n地点：滩涂灯塔下层\n关系阶段：2",
+    "fields": {
+      "time": "初春·傍晚",
+      "location": "滩涂灯塔下层",
+      "relationship_stage": "2"
+    },
+    "source_fields": [
+      "variables.world.time",
+      "variables.world.location",
+      "relationships.rel-mathilda.stage"
+    ]
+  },
+  "lorebook": {
+    "schema_version": 1,
+    "lore_id": "lore-tide-narrate",
+    "scope": "world",
+    "entries": [
+      {
+        "id": "tide-warning",
+        "keys": ["潮汐", "涨潮", "大潮"],
+        "aliases": ["潮水"],
+        "conditions": {"constant": false},
+        "priority": 80,
+        "content": "大潮来临时滩涂低地会被淹没，营地必须后撤到石坡。",
+        "namespace": "narrate::tide",
+        "timed": {"sticky": 1, "cooldown": 2, "delay": 0}
+      },
+      {
+        "id": "lighthouse-bell",
+        "keys": ["灯塔", "钟声"],
+        "aliases": [],
+        "conditions": {"constant": false},
+        "priority": 40,
+        "content": "退潮后灯塔会传来三声钟响，提醒守夜人换岗。",
+        "namespace": "narrate::tide"
+      },
+      {
+        "id": "setvar-leak",
+        "keys": ["潮汐"],
+        "aliases": [],
+        "conditions": {"constant": false},
+        "priority": 10,
+        "content": "旧卡残留脚本 {{setvar::affection::99}} 不应作为状态来源。",
+        "namespace": "narrate::tide"
+      }
+    ]
+  },
+  "messages": [
+    {
+      "schema_version": 1,
+      "message_id": "msg-000101",
+      "session_id": "sess-narrate-001",
+      "role": "user",
+      "text": "潮汐是不是要涨了？",
+      "raw_text": "潮汐是不是要涨了？",
+      "included_in_context": true,
+      "turn_id": "turn-000001",
+      "created_at": "2026-12-20T10:00:00Z"
+    },
+    {
+      "schema_version": 1,
+      "message_id": "msg-000102",
+      "session_id": "sess-narrate-001",
+      "role": "assistant",
+      "speaker_id": "card-tidekeeper",
+      "text": "她抬头看了一眼潮位尺，没立刻回答。",
+      "raw_text": "她抬头看了一眼潮位尺，没立刻回答。",
+      "included_in_context": true,
+      "turn_id": "turn-000001",
+      "variant_id": "variant-000001",
+      "created_at": "2026-12-20T10:00:05Z"
+    }
+  ],
+  "budget": {
+    "context_window": 8192,
+    "safety_ratio": 0.85,
+    "reserve_output_tokens": 1024,
+    "max_recent_messages": 12
+  }
+}

@@ -90,15 +90,15 @@ fn imports_v2_and_persists_across_reopen() {
         assert!(temp.exists("content.db"));
         assert!(temp.exists(&outcome.save_db));
         assert!(temp.exists(&outcome.assets_dir));
-        // 迁移已登记（content.db 版本 2：M1 v1 + M2 Persona 库 v2）。
+        // 迁移已登记（content.db 版本 3：M1 v1 + M2 Persona 库 v2 + M4 叙事档案 v3）。
         assert_eq!(
             crate::migration::schema_version(store.content.connection()).expect("迁移版本"),
-            2
+            3
         );
         assert_eq!(
             crate::migration::save_migrations().len(),
-            2,
-            "save 迁移链含版本 1 + Persona 快照 v2"
+            3,
+            "save 迁移链含版本 1 + Persona 快照 v2 + M4 叙事草稿 v3"
         );
         // 内容库与存档库隔离：存档库在独立文件里。
         assert_ne!(outcome.save_db, "content.db");
@@ -917,4 +917,125 @@ fn imported_card_entity_json_parses_into_entity_card_losslessly() {
     );
     assert!(parsed_v2.to_json().get("orientation").is_none());
     let _ = v2;
+}
+
+#[test]
+fn v3_migration_upgrades_v2_content_and_save_databases() {
+    use crate::migration::{apply_migrations, content_migrations, save_migrations};
+    use crate::sqlite_ffi::Connection;
+    use world_core::json::parse_str;
+    use world_core::records::{ConnectionProfile, DraftStatus, PromptProfile, TurnDraft};
+
+    let temp = TempDir::new("migrate-v3");
+    let root = temp.path();
+    let content_v2: Vec<_> = content_migrations()
+        .iter()
+        .copied()
+        .filter(|m| m.version <= 2)
+        .collect();
+    let save_v2: Vec<_> = save_migrations()
+        .iter()
+        .copied()
+        .filter(|m| m.version <= 2)
+        .collect();
+    assert_eq!(content_v2.len(), 2);
+    assert_eq!(save_v2.len(), 2);
+    {
+        fs::create_dir_all(root).unwrap();
+        let conn = Connection::open(&root.join("content.db")).expect("旧 content.db");
+        assert_eq!(apply_migrations(&conn, &content_v2).unwrap(), 2);
+    }
+    {
+        let conn =
+            Connection::open(&crate::save::save_db_path(root, "save-legacy")).expect("旧 save.db");
+        assert_eq!(apply_migrations(&conn, &save_v2).unwrap(), 2);
+    }
+
+    // 用新版本打开：自动补齐 v3，旧库原有版本记录保留
+    let store = Store::open(root).expect("升级 content.db");
+    let profile = ConnectionProfile::from_json(
+        &parse_str(
+            r#"{"profile_id":"c-legacy","name":"旧库连接","api_base":"http://127.0.0.1:11434/v1","model":"mock","context_window":8192,"secret_ref":"env:LEGACY_KEY"}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    store
+        .content()
+        .upsert_connection_profile(&profile)
+        .expect("v3 连接档案表可用");
+    let prompt = PromptProfile::from_json(
+        &parse_str(
+            r#"{"profile_id":"p-legacy","core_version":"v1","slots":{"main_prompt":"旧库提示词"},"author_note_depth":2}"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    store
+        .content()
+        .upsert_prompt_profile(&prompt)
+        .expect("v3 提示词档案表可用");
+
+    let mut save = store.open_save("save-legacy").expect("升级 save db");
+    let mut state = WorldEngine::init("seed", "world:legacy");
+    state.rev = 2;
+    save.save_state(&state).unwrap();
+    let draft = TurnDraft {
+        draft_id: "draft-000001".to_string(),
+        session_id: "sess".to_string(),
+        epoch: 1,
+        base_rev: 2,
+        player_input: "你好".to_string(),
+        continues_message_id: None,
+        selected_variant_id: None,
+        status: DraftStatus::Draft,
+        variants: vec![],
+        created_at: "2026-12-20T00:00:00Z".to_string(),
+        updated_at: "2026-12-20T00:00:00Z".to_string(),
+    };
+    save.insert_draft(&draft).expect("v3 草稿表可用");
+    assert_eq!(
+        save.load_draft("draft-000001")
+            .unwrap()
+            .unwrap()
+            .player_input,
+        "你好"
+    );
+    assert_eq!(
+        store
+            .content()
+            .get_connection_profile("c-legacy")
+            .unwrap()
+            .unwrap()
+            .model,
+        "mock"
+    );
+    assert_eq!(
+        store
+            .content()
+            .get_prompt_profile("p-legacy")
+            .unwrap()
+            .unwrap()
+            .slots
+            .main_prompt
+            .as_deref(),
+        Some("旧库提示词")
+    );
+    drop(save);
+    drop(store);
+
+    // 重开幂等：已应用 v3 的库不再重复迁移，数据仍在
+    let store = Store::open(root).expect("重开 content.db");
+    assert_eq!(
+        store
+            .content()
+            .get_connection_profile("c-legacy")
+            .unwrap()
+            .unwrap()
+            .profile_id,
+        "c-legacy"
+    );
+    let save = store.open_save("save-legacy").expect("重开 save db");
+    assert!(save.load_draft("draft-000001").unwrap().is_some());
+    assert_eq!(save.load_state().unwrap().unwrap().rev, 2);
 }

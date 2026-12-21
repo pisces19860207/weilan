@@ -4,3 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[dependencies]
+world-core = { path = "../world-core" }
+world-store = { path = "../world-store" }
+world-lore = { path = "../world-lore" }
+
+[dev-dependencies]
+world-narrate = { path = "../world-narrate" }
+world-card = { path = "../world-card" }

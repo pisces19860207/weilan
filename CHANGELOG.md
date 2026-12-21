@@ -3,6 +3,20 @@
 - 初始化微澜仓库：按主仓证道（zhengdao）的纪律建立 `AGENTS.md`、`docs/工作纪律.md`、`docs/开工纪律.md`、`docs/制度总账.md`、`docs/在飞.md`、`docs/设计稿索引.md` 与 `tools/preflight.py`、`tools/hooks/pre-commit`。
 - 设计基线：微澜设计稿 v1.70（SillyTavern 生态对齐与简化边界）。
 
+## 2026-12-21 · M4 叙事与候选提交（M4-NARRATE）
+
+- `world-core` 新增记录模型与稳定校验码：`PromptProfile`（固定四槽 + `author_note_depth` 0..=4，未知槽位拒绝）、`ConnectionProfile`（拒绝明文 `api_key`/`apiKey`/`password`，`api_base` 只接受 http/https）、`WorldEffect`、`TurnDraft`/`DraftStatus`、`ReplyVariant`/`ParseStatus`、`ChatMessage`/`MessageRole`、`MemorySummary`、`LoreActivation`。
+- `world-narrate`（零第三方依赖，`#![forbid(unsafe_code)]`）：
+  - 提示词装配 `PromptAssembler`：固定顺序 协议 → `main_prompt` → 角色卡静态层 → 世界书命中切片 → `<world_state>` → 记忆摘要/最近历史（`included_in_context=false` 不注入，`author_note` 按 depth 插入）→ 玩家输入 → 重试提醒 → `post_history_instructions` → `output_contract` → `group_nudge`；四槽可空且无法覆盖/移除协议与输出契约；只读静态/运行时宏展开，`{{setvar}}`/`{{getvar}}`/`{{roll}}` 剥离留痕；`PromptPreview` 提供来源/裁剪 trace/压缩状态，不含密钥。
+  - 预算与压缩：自研确定性 token 估算，默认 `context_window × 0.85` 并扣输出预留；固定层（协议/状态/玩家输入/输出契约）不裁；先丢低优先槽位 → 按优先级丢世界书 → 保留最近 12 条、更早折叠 `MemorySummary`；单次装配最多一次压缩，超限标记 `CompactionAbandoned`；摘要派生可重生成、失败不阻塞回合；确定性回退为省略说明。
+  - LLM 接入：`LlmBackend` / `HttpTransport` / `SecretResolver` 抽象；`OpenAiCompatibleBackend` 构造 `/chat/completions` 请求、解析非流式 JSON 与 SSE、映射 `LLM_UNREACHABLE`/`TIMEOUT`/`CANCELLED`/`HTTP_STATUS`/`UNAUTHORIZED`/`RATE_LIMITED`/`INVALID_RESPONSE`/`UNSUPPORTED_SCHEME`，仅对可重试错误按 `retry_count` 重试；取消丢弃旧响应。`StdHttpTransport` 仅实现纯 std `http://`（HTTP/1.1 + Content-Length/最小 chunked）；`https://` 明确返回 `UnsupportedScheme`，不静默降级、不引 TLS、不伪造回复（真实云端 HTTPS 未验证）。
+  - 候选草稿：`begin_turn` 冻结 `base_rev`；`generate_variant`/Swipe/`generate_continue_variant` 只在同草稿追加候选且不改世界状态；`list_variants`、`preview_turn`、`discard_draft`、`edit_player_input`、`edit_message_text`、`set_message_included`、`delete_message`、`impersonate`（仅返回玩家发言建议，不产 effects/不建草稿）；`<world_effects>` 解析 `ok/partial/failed`，缺失或非法可按配置自动重试一次；保留标签不进正文，写入的数值/“系统奖励”永不改状态。
+- `world-patch`（零第三方依赖，`#![forbid(unsafe_code)]`）：`Patch`/`PatchOp` + `VariableRegistry` 白名单（默认 `/world/{time,location,weather,day,tide}`、`/entities/<id>/dynamic_state/<field>`、`/relationships/<id>/{stage,label}`）与受保护字段；`lint_patch`/`preview_patch`/`apply_patch`/`commit_turn` 共用同一校验器；`commit_turn` 校验草稿/epoch/候选/base_rev/parse_status，在 `SaveStore` 单事务内应用 effects → rev+1、tick+1、事件 `evt-turn-*` 入状态与 event_log → 只写选中候选的消息（Continue 追加到目标消息）→ 草稿标记 committed → 推进 `committed_messages` 与 `LoreState`；任一步失败全回滚；重复提交/改选返回 Conflict（`ALREADY_COMMITTED`），旧 base_rev 返回 Conflict（`BASE_REV_MISMATCH`）。
+- `world-store` v3：`content.db` 增 `connection_profiles`/`prompt_profiles`（只存 `secret_ref`，明文密钥两层拒绝）；`save_<id>.db` 增 `chat_messages`/`turn_drafts`/`reply_variants`/`memory_summaries`/`state_counters`；旧库打开自动升级；既有测试 `imports_v2_and_persists_across_reopen` 的迁移计数断言同步更新为 3。
+- 夹具：新增 `spec/fixtures/narrate/{prompt-fixture.json,mock-llm.json,patch-turn.json}`；未改 M0 manifest。
+- 门禁：本地 `fmt`/`clippy -D warnings`/`cargo test --workspace --all-features --offline` **131 passed / 0 failed**、`validate-fixtures` PASS 且 M0 报告无 diff、`ci_checks.py`/`check_ledger.py --selftest`/`check_ledger.py` 全部退出码 0；`rust/Cargo.lock` 仍仅 14 个本地 workspace 包。
+- 新增 [`docs/M4交付.md`](docs/M4交付.md)；同步 `docs/设计稿索引.md`、`docs/在飞.md`（M4 已销）、`README.md`；设计稿 v1.70 原文未改。
+
 ## 2026-12-21 · M2 人物与关系（M2-CHARACTER）
 
 - `world-character`（零第三方依赖，仅依赖 `world-core`，`#![forbid(unsafe_code)]`）：`RoleType` / `EntityCard`（八个详细分区 + 未知字段无损往返）/ `AnchorProfile` 七维 + 15 个 L1 标签（空=未设定，非空 2–4 去重）+ `kinks`（weight 0..5、role giver/receiver/switch 缺省 switch、同名拒绝）/ `Preferences`（硬边界原样保留）/ `Persona` + `world_overrides` + `private_fields` 云端过滤 + 不可变 `PersonaSnapshot`（哈希自校）；不设 `orientation` 字段，旧 `intimate`/`intimacy_preferences`/`orientation` 原文归一留痕不丢；`age` 为缺失或 <18 携带亲密分区内容返回 `INTIMATE_REQUIRES_ADULT`。
