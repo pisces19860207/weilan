@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod config;
+pub mod core;
 pub mod field;
 pub mod neuron;
 pub mod ranker;
@@ -15,19 +16,26 @@ pub mod scheduler;
 pub mod state;
 
 pub use config::SimConfig;
+pub use core::{
+    CORE_DIMENSIONS, CoreNeuron, CoreNeuronConfig, CoreNeuronRegistry, CoreStepResult,
+    encode_core_drive,
+};
 pub use field::{PulseField, RateField, SpikeField};
 pub use neuron::{NeuronNode, NeuronParams, NeuronRegistry};
 pub use ranker::{RankCandidate, RankedNode, SnnRanker};
 pub use scheduler::{FocusScheduler, ScheduleEntry};
 pub use state::SimState;
+pub use world_rules::npc::{CoreReadout, NeuronProfile, NeuronTier};
 
 use std::collections::{BTreeMap, BTreeSet};
 use world_core::{Json, WorldState};
 use world_rules::error::RuleError;
-use world_rules::npc::{NeuronSink, NpcAutonomyContext, NpcAutonomyOptions, advance_npc_autonomy};
+use world_rules::npc::{
+    NeuronSink, NpcAutonomyContext, NpcAutonomyOptions, advance_npc_autonomy_with_readouts,
+};
 use world_rules::physiology::{PhysiologyUpdateContext, update_physiology};
 use world_rules::science::{Activity, Calendar};
-use world_rules::system::{SettleContext, settle_all_systems};
+use world_rules::system::{SettleContext, settle_all_systems_with_readouts};
 
 /// 推演错误（稳定 code + 脱敏 Display）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +136,16 @@ pub struct SimStats {
     pub rate_mean_milli: i64,
     pub due_scheduled_events: usize,
     pub rate_stepped: bool,
+    /// 已注册的核心角色小核心数量（Small/Medium/Large）。
+    pub core_count: usize,
+    /// 本 tick 在焦点内更新小核心的数量。
+    pub core_focused: usize,
+    /// 本 tick 小核心总放电数（只表示激活/显著性，不是世界事实）。
+    pub core_spikes: u64,
+    /// 本 tick 不在焦点、只做平均场/背景衰减的小核心数量。
+    pub core_background_updates: usize,
+    /// 本 tick 重入焦点时的有界离线补算步数合计。
+    pub core_catch_up_steps: u64,
 }
 
 impl SimStats {
@@ -152,6 +170,17 @@ impl SimStats {
                 Json::from_u64(self.due_scheduled_events as u64),
             ),
             ("rate_stepped", Json::from(self.rate_stepped)),
+            ("core_count", Json::from_u64(self.core_count as u64)),
+            ("core_focused", Json::from_u64(self.core_focused as u64)),
+            ("core_spikes", Json::from_u64(self.core_spikes)),
+            (
+                "core_background_updates",
+                Json::from_u64(self.core_background_updates as u64),
+            ),
+            (
+                "core_catch_up_steps",
+                Json::from_u64(self.core_catch_up_steps),
+            ),
         ])
     }
 }
@@ -176,6 +205,8 @@ pub struct SimOutcome {
     pub new_events: Vec<Json>,
     /// 本 tick SystemEvent（合法 system-event.v1.json）。
     pub system_events: Vec<Json>,
+    /// 核心角色 5 标量读出摘要（key = entity_id；只给规则偏置与粗粒度标签，不是世界事实）。
+    pub core_readouts: BTreeMap<String, CoreReadout>,
     pub stats: SimStats,
 }
 
@@ -209,6 +240,15 @@ impl SimOutcome {
             ),
             ("new_events", Json::Array(self.new_events.clone())),
             ("system_events", Json::Array(self.system_events.clone())),
+            (
+                "core_readouts",
+                Json::Object(
+                    self.core_readouts
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.to_json()))
+                        .collect(),
+                ),
+            ),
             ("stats", self.stats.to_json()),
         ])
     }
@@ -272,7 +312,11 @@ fn sync_registry_from_entities(world: &WorldState, sim: &mut SimState, cfg: &Sim
             .get("extra")
             .and_then(|e| e.get("npc_binding"))
             .is_some();
-        if !has_binding && !sim.registry.has_neuron(entity_id) {
+        let is_core = state::entity_neuron_tier(entity_id, entity).is_core();
+        if !has_binding && !is_core && !sim.registry.has_neuron(entity_id) {
+            continue;
+        }
+        if entity_id == "player" {
             continue;
         }
         let name = entity
@@ -334,6 +378,27 @@ pub fn sim_tick(
     write_world_clock(&mut work_world, cfg, tick, clock_minutes);
     apply_system_supported_vars(&mut work_world);
     sync_registry_from_entities(&work_world, &mut work_sim, cfg);
+    work_sim.sync_core_neurons(&work_world, cfg);
+    // 概念输入编码读取本 tick 的玩家位置/动作（只写入 sim 摘要，不改变任何世界事实）。
+    {
+        let mut sim_vars = work_world
+            .variables
+            .get("sim")
+            .and_then(Json::as_object)
+            .cloned()
+            .unwrap_or_default();
+        sim_vars.insert(
+            "player_location".to_string(),
+            player_location.clone().map_or(Json::Null, Json::from),
+        );
+        sim_vars.insert(
+            "last_player_action".to_string(),
+            input.player_action.clone().map_or(Json::Null, Json::from),
+        );
+        work_world
+            .variables
+            .insert("sim".to_string(), Json::Object(sim_vars));
+    }
 
     let mut stats = SimStats::default();
 
@@ -383,7 +448,12 @@ pub fn sim_tick(
             let options = NpcAutonomyOptions {
                 event_interval_minutes: interval,
             };
-            let npc_outcome = advance_npc_autonomy(&mut work_world, &ctx, &options)?;
+            let npc_outcome = advance_npc_autonomy_with_readouts(
+                &mut work_world,
+                &ctx,
+                &options,
+                &work_sim.core_readouts,
+            )?;
             stats.npc_actions = npc_outcome.actions.len();
             // advance_npc_autonomy 已把事件写入 state.events 并返回同一批事件；此处不再重复追加。
             work_sim.last_autonomy_minute = clock_minutes;
@@ -421,11 +491,12 @@ pub fn sim_tick(
             action: input.player_action.clone(),
             node: input.node.clone(),
         };
-        let batch = settle_all_systems(
+        let batch = settle_all_systems_with_readouts(
             &mut work_world,
             &work_sim.system_entities,
             &ctx,
             &mut work_sim.known_dedupe,
+            &work_sim.core_readouts,
         )?;
         stats.fired_rules = batch.outcomes.iter().map(|o| o.fired_rule_ids.len()).sum();
         system_events = batch.system_events.clone();
@@ -497,6 +568,87 @@ pub fn sim_tick(
     }
     let ranking = SnnRanker::rank(&candidates, cfg.focus_limit.max(1));
 
+    // 7.5) 核心角色小核心（1 / 64 / 128 / 256 分层）：只更新焦点内小核心；
+    //      不在焦点时只做平均场/背景衰减（不逐 256 节点全跑）；重入焦点时有界补算。
+    let core_keys: Vec<String> = work_sim.core_neurons.keys().cloned().collect();
+    // 焦点预算：按档位从高到低、同档 node_id 升序确定性取用；未入选的按背景平均场更新。
+    let mut budget_candidates: Vec<(NeuronTier, String)> = core_keys
+        .iter()
+        .filter(|id| focus_set.contains(*id))
+        .filter_map(|id| {
+            work_sim
+                .core_neurons
+                .get(id)
+                .map(|core| (core.tier, id.clone()))
+        })
+        .collect();
+    budget_candidates.sort_by(|a, b| b.0.size().cmp(&a.0.size()).then(a.1.cmp(&b.1)));
+    let mut active_core_budget: usize = 0;
+    let mut core_budget_focused: BTreeSet<String> = BTreeSet::new();
+    for (tier, id) in budget_candidates {
+        let need = tier.size();
+        if active_core_budget.saturating_add(need) <= cfg.max_active_core_neurons {
+            active_core_budget = active_core_budget.saturating_add(need);
+            core_budget_focused.insert(id);
+        }
+    }
+    let mut updated_readouts: Vec<(String, CoreReadout, bool)> = Vec::new();
+    let mut spiked_core_stimuli: Vec<(String, i64)> = Vec::new();
+    for node_id in core_keys {
+        let Some(core) = work_sim.core_neurons.get_mut(&node_id) else {
+            continue;
+        };
+        let entity_id = core.entity_id.clone();
+        let core_tick_cfg = cfg.core.with_tier(core.tier);
+        if core_budget_focused.contains(&node_id) {
+            let catch_up = core.catch_up_offline(&core_tick_cfg, tick);
+            stats.core_catch_up_steps = stats.core_catch_up_steps.saturating_add(catch_up);
+            let mut drive = encode_core_drive(&work_world, &entity_id, &core_tick_cfg);
+            if let Some(stim) = stimuli_by_node.get(&node_id) {
+                let boost = (stim / 4).clamp(0, 2_000);
+                for d in &mut drive {
+                    *d = d.saturating_add(boost);
+                }
+            }
+            let result = core.step(&core_tick_cfg, tick, &drive);
+            stats.core_focused += 1;
+            stats.core_spikes = stats.core_spikes.saturating_add(result.spikes);
+            if result.spikes > 0 {
+                let feedback = (result.spikes as i64)
+                    .saturating_mul(cfg.core.spike_feedback_milli.max(0))
+                    .clamp(0, 2_000);
+                spiked_core_stimuli.push((node_id.clone(), feedback));
+            }
+            updated_readouts.push((entity_id, result.readout, true));
+        } else {
+            core.apply_background(&core_tick_cfg, tick);
+            stats.core_background_updates += 1;
+            updated_readouts.push((entity_id, core.readout.clone(), false));
+        }
+    }
+    let mut core_emotion_tags: BTreeMap<String, Json> = BTreeMap::new();
+    for (entity_id, readout, focused) in updated_readouts {
+        if focused || !work_sim.core_readouts.contains_key(&entity_id) {
+            work_sim
+                .core_readouts
+                .insert(entity_id.clone(), readout.clone());
+        }
+        core_emotion_tags.insert(
+            entity_id,
+            Json::Array(readout.labels().into_iter().map(Json::from).collect()),
+        );
+    }
+    for (node_id, feedback) in spiked_core_stimuli {
+        if let Some(node) = work_sim.registry.get_mut(&node_id) {
+            RateField::schedule_excitation(
+                node,
+                tick.saturating_add(cfg.rate_delay_ticks),
+                feedback,
+            );
+        }
+    }
+    stats.core_count = work_sim.core_neurons.len();
+
     // 8) 到期的离散调度事件。
     let due_scheduled = work_sim.scheduler.pop_due(tick);
     stats.due_scheduled_events = due_scheduled.len();
@@ -522,6 +674,14 @@ pub fn sim_tick(
     sim_summary.insert(
         "last_focus".to_string(),
         Json::Array(focus_vec.iter().cloned().map(Json::from).collect()),
+    );
+    sim_summary.insert(
+        "core_count".to_string(),
+        Json::from_u64(stats.core_count as u64),
+    );
+    sim_summary.insert(
+        "core_emotion_tags".to_string(),
+        Json::Object(core_emotion_tags),
     );
     work_world
         .variables
@@ -549,6 +709,7 @@ pub fn sim_tick(
         ranking,
         new_events,
         system_events,
+        core_readouts: sim.core_readouts.clone(),
         stats,
     })
 }

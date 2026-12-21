@@ -18,9 +18,10 @@ pub const CRATE_NAME: &str = "world-rules";
 
 pub use error::{RuleError, codes};
 pub use npc::{
-    NeuronSink, NpcAction, NpcAutonomyContext, NpcAutonomyOptions, NpcAutonomyOutcome,
-    NpcCleanupReport, NpcImportOutcome, NpcMappingReport, NpcProfile, NpcScheduleSlot, NpcSource,
-    ParsedNpc, advance_npc_autonomy, is_npc_entry, parse_npc_entry, register_lore_npcs,
+    CoreReadout, NeuronProfile, NeuronSink, NeuronTier, NpcAction, NpcAutonomyContext,
+    NpcAutonomyOptions, NpcAutonomyOutcome, NpcCleanupReport, NpcImportOutcome, NpcMappingReport,
+    NpcProfile, NpcScheduleSlot, NpcSource, ParsedNpc, advance_npc_autonomy,
+    advance_npc_autonomy_with_readouts, is_npc_entry, parse_npc_entry, register_lore_npcs,
     unregister_lore_npcs,
 };
 pub use perception::{PerceptionFilter, PlayerView, build_player_view, learn_event_from_log};
@@ -29,6 +30,7 @@ pub use physiology::{
 };
 pub use relationship::{
     RelationshipAction, RelationshipOutcome, RelationshipRequest, evaluate_relationship,
+    evaluate_relationship_with_readout,
 };
 pub use rule::{RuleCategory, RuleContext, RuleMeta, RuleOutput, RuleRegistry};
 pub use science::{
@@ -45,5 +47,6 @@ pub use science::{
 pub use system::{
     Effect, EffectOp, SettleContext, SettlementBatch, SettlementOutcome, SettlementTiming,
     SystemAction, SystemEntity, SystemEventType, SystemRule, SystemRuntime, SystemVisibility,
-    TriggerKind, TriggerSpec, settle_all_systems, settle_system,
+    TriggerKind, TriggerSpec, settle_all_systems, settle_all_systems_with_readouts, settle_system,
+    settle_system_with_bias,
 };

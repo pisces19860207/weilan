@@ -912,3 +912,142 @@ fn perception_filter_visibility_and_m4_state_slice_wiring() {
         .expect_err("受保护字段");
     assert!(!err.code().is_empty());
 }
+
+#[test]
+fn neuron_tier_parsing_and_core_readout_bias_inputs() {
+    use world_rules::npc::{CoreReadout, NeuronTier};
+    use world_rules::relationship::evaluate_relationship_with_readout;
+    use world_rules::system::{settle_all_systems_with_readouts, settle_system_with_bias};
+
+    // 分层：1 / 64 / 128 / 256；core 兼容解析为 Large(256)。
+    assert_eq!(NeuronTier::Simple.size(), 1);
+    assert_eq!(NeuronTier::Small.size(), 64);
+    assert_eq!(NeuronTier::Medium.size(), 128);
+    assert_eq!(NeuronTier::Large.size(), 256);
+    assert_eq!(NeuronTier::parse("core"), Some(NeuronTier::Large));
+
+    // 夹具林晚声明 large；周叔/阿黎默认 simple。
+    let book = world_lore::parse_lorebook(&fixture("npcs.json")).expect("lorebook");
+    let lin = book
+        .entries
+        .iter()
+        .find(|e| e.id.contains("linwan"))
+        .expect("林晚条目");
+    let parsed = parse_npc_entry("card:sim-fixture", &book.lore_id, lin).expect("解析林晚");
+    assert_eq!(parsed.profile.neuron_profile, NeuronTier::Large);
+    assert_eq!(parsed.profile.neuron_profile.size(), 256);
+    let zhou = book
+        .entries
+        .iter()
+        .find(|e| e.id.contains("zhoushu"))
+        .expect("周叔条目");
+    let parsed_zhou = parse_npc_entry("card:sim-fixture", &book.lore_id, zhou).expect("解析周叔");
+    assert_eq!(parsed_zhou.profile.neuron_profile, NeuronTier::Simple);
+    assert!(!parsed_zhou.profile.neuron_profile.is_core());
+
+    // 显式 small/medium 与旧 core=true 兼容解析。
+    let raw = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/fixtures/sim/npcs.json"),
+    )
+    .expect("读取 npcs.json");
+    for (from, to, want) in [
+        (
+            "\"neuron_tier\": \"large\"",
+            "\"neuron_tier\": \"small\"",
+            NeuronTier::Small,
+        ),
+        (
+            "\"neuron_tier\": \"large\"",
+            "\"neuron_tier\": \"medium\"",
+            NeuronTier::Medium,
+        ),
+        (
+            "\"neuron_tier\": \"large\"",
+            "\"core\": true",
+            NeuronTier::Large,
+        ),
+    ] {
+        let modified = raw.replace(from, to);
+        assert_ne!(modified, raw, "替换应生效：{to}");
+        let b = world_lore::parse_lorebook(&parse_str(&modified).expect("json")).expect("book");
+        let e = b.entries.iter().find(|e| e.id.contains("linwan")).unwrap();
+        let p = parse_npc_entry("card:sim-fixture", &b.lore_id, e).expect("parse");
+        assert_eq!(p.profile.neuron_profile, want, "声明 {to}");
+    }
+
+    // CoreReadout：范围截断、粗粒度标签、偏置读数只读有界。
+    let readout = CoreReadout {
+        tick: 3,
+        fear_milli: 4_000,
+        trust_milli: 800,
+        hostility_milli: -50,
+        closeness_milli: 700,
+        alertness_milli: 1_500,
+    }
+    .clamped();
+    assert_eq!(readout.fear_milli, 1_000);
+    assert_eq!(readout.hostility_milli, 0);
+    assert_eq!(readout.alertness_milli, 1_000);
+    let labels = readout.labels();
+    assert!(labels.iter().any(|l| l == "恐惧"));
+    assert!(labels.iter().any(|l| l == "信任"));
+    assert!(labels.iter().any(|l| l == "亲近"));
+    assert!(!labels.iter().any(|l| l == "敌意"));
+    assert_eq!(readout.summary_label(), "恐惧");
+    assert!((-1_000..=1_000).contains(&readout.autonomy_bias_milli()));
+    assert!((-1_000..=1_000).contains(&readout.relationship_bias_milli()));
+    assert!((-250..=250).contains(&readout.system_bias_milli()));
+    let hostile = CoreReadout {
+        fear_milli: 200,
+        trust_milli: 0,
+        hostility_milli: 900,
+        closeness_milli: 0,
+        alertness_milli: 800,
+        ..CoreReadout::default()
+    };
+    assert!(hostile.autonomy_bias_milli() > readout.autonomy_bias_milli());
+    assert!(readout.relationship_bias_milli() > hostile.relationship_bias_milli());
+
+    // readout 偏置不绕过 M2 关系硬规则（4 不可逆仍拒绝）；带偏置与不带偏置错误一致。
+    let cfg = MatchConfig::default();
+    let mut world = empty_world();
+    world
+        .relationships
+        .insert("player->npc:x".to_string(), track_at(4));
+    let req = RelationshipRequest {
+        from_id: "player".to_string(),
+        to_id: "npc:x".to_string(),
+        action: RelationshipAction::Advance {
+            target: RelationshipStage::Stage(3),
+            trigger_card: None,
+            at_message_id: None,
+            conditions: ReturnConditions::new(100, true, true),
+        },
+    };
+    let err = evaluate_relationship_with_readout(&mut world, &req, &cfg, Some(&readout))
+        .expect_err("偏置不绕过 4 不可逆");
+    assert_eq!(err.code(), codes::RELATIONSHIP_ERROR);
+
+    // 系统结算偏置入口：无系统实体时与基础调用一致；单系统偏置入口签名可用。
+    let systems = BTreeMap::new();
+    let mut dedupe = BTreeSet::new();
+    let ctx = SettleContext {
+        world_id: "world:test".to_string(),
+        tick: 1,
+        epoch: 60,
+        clock_minutes: 60,
+        base_epoch_secs: 0,
+        action: None,
+        node: None,
+    };
+    let mut readouts = BTreeMap::new();
+    readouts.insert("sys-x".to_string(), readout.clone());
+    let batch =
+        settle_all_systems_with_readouts(&mut world, &systems, &ctx, &mut dedupe, &readouts)
+            .expect("空系统");
+    assert!(batch.system_events.is_empty());
+    let entity = SystemEntity::from_json(&fixture("system-entity.json")).expect("system");
+    let out =
+        settle_system_with_bias(&entity, &mut world, &ctx, &dedupe, 0).expect("settle_with_bias");
+    assert_eq!(out.system_id, entity.system_id);
+}

@@ -14,6 +14,218 @@ use world_character::{EntityCard, RoleType};
 use world_core::{Json, WorldState};
 use world_lore::LoreEntry;
 
+/// 神经元规格分层（按重要程度）：
+/// - `Simple`：1 个神经元，默认普通世界书 NPC；
+/// - `Small`：64 个神经元（8 维 × 8）；
+/// - `Medium`：128 个神经元（8 维 × 16）；
+/// - `Large`：256 个神经元（8 维 × 32），默认角色卡主角色/核心角色；兼容旧 `core` 标记（等价 Large）。
+///
+/// 玩家 Persona 不占神经元（由用户控制，不由世界模型模拟）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NeuronTier {
+    #[default]
+    Simple,
+    Small,
+    Medium,
+    Large,
+}
+
+/// 兼容旧命名（`Core` 语义现为 `Large`=256）；新代码请用 `NeuronTier`。
+pub type NeuronProfile = NeuronTier;
+
+impl NeuronTier {
+    pub fn size(self) -> usize {
+        match self {
+            Self::Simple => 1,
+            Self::Small => 64,
+            Self::Medium => 128,
+            Self::Large => 256,
+        }
+    }
+
+    pub fn neurons_per_dimension(self) -> usize {
+        match self {
+            Self::Simple => 0,
+            Self::Small => 8,
+            Self::Medium => 16,
+            Self::Large => 32,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Simple => "simple",
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+
+    /// 解析作者声明/旧标记：`core` 等价 `Large`(256)；`256`→Large、`128`→Medium、`64`→Small、`1`/`simple`→Simple。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "simple" | "1" => Some(Self::Simple),
+            "small" | "64" => Some(Self::Small),
+            "medium" | "mid" | "128" => Some(Self::Medium),
+            "large" | "core" | "256" | "small-core" | "small_core" => Some(Self::Large),
+            _ => None,
+        }
+    }
+
+    pub fn from_size(size: usize) -> Option<Self> {
+        match size {
+            1 => Some(Self::Simple),
+            64 => Some(Self::Small),
+            128 => Some(Self::Medium),
+            256 => Some(Self::Large),
+            _ => None,
+        }
+    }
+
+    /// 是否启用小核心（>1 个神经元）：Small/Medium/Large 为 true，Simple 为 false。
+    pub fn is_core(self) -> bool {
+        !matches!(self, Self::Simple)
+    }
+
+    pub fn to_json(self) -> Json {
+        Json::object(vec![
+            ("tier", Json::from(self.as_str())),
+            ("size", Json::from_u64(self.size() as u64)),
+        ])
+    }
+}
+
+/// 核心角色小核心的标量读出（5 个标量，千分位 0..=1000）。
+///
+/// 只作为规则/NPC 自治/关系/系统结算的输入偏置与玩家可见粗粒度情绪标签来源；
+/// 不是世界事实，不直接改写状态，不把膜电位/权重/256 维中间量交给 LLM。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CoreReadout {
+    pub tick: u64,
+    pub fear_milli: i64,
+    pub trust_milli: i64,
+    pub hostility_milli: i64,
+    pub closeness_milli: i64,
+    pub alertness_milli: i64,
+}
+
+impl CoreReadout {
+    pub fn clamped(mut self) -> Self {
+        self.fear_milli = self.fear_milli.clamp(0, 1_000);
+        self.trust_milli = self.trust_milli.clamp(0, 1_000);
+        self.hostility_milli = self.hostility_milli.clamp(0, 1_000);
+        self.closeness_milli = self.closeness_milli.clamp(0, 1_000);
+        self.alertness_milli = self.alertness_milli.clamp(0, 1_000);
+        self
+    }
+
+    /// 粗粒度情绪标签（只给玩家视角/LLM 的可见标签，不含原始数值）。
+    pub fn labels(&self) -> Vec<String> {
+        let mut tags = Vec::new();
+        if self.fear_milli >= 350 {
+            tags.push(if self.fear_milli >= 650 {
+                "恐惧"
+            } else {
+                "不安"
+            });
+        }
+        if self.trust_milli >= 350 {
+            tags.push("信任");
+        }
+        if self.hostility_milli >= 350 {
+            tags.push("敌意");
+        }
+        if self.closeness_milli >= 350 {
+            tags.push("亲近");
+        }
+        if self.alertness_milli >= 350 {
+            tags.push("警觉");
+        }
+        if tags.is_empty() {
+            tags.push("平静");
+        }
+        tags.into_iter().map(str::to_string).collect()
+    }
+
+    /// 单标签摘要（最强读出）。
+    pub fn summary_label(&self) -> String {
+        let items = [
+            (self.fear_milli, "恐惧"),
+            (self.trust_milli, "信任"),
+            (self.hostility_milli, "敌意"),
+            (self.closeness_milli, "亲近"),
+            (self.alertness_milli, "警觉"),
+        ];
+        let (val, label) = items
+            .iter()
+            .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(a.1)))
+            .copied()
+            .unwrap_or((0, "平静"));
+        if val >= 350 {
+            label.to_string()
+        } else {
+            "平静".to_string()
+        }
+    }
+
+    /// NPC 自治偏置（千分位，-1000..=1000）：警觉/恐惧提高日常风味事件的显著性选择，亲近/信任降低。
+    pub fn autonomy_bias_milli(&self) -> i64 {
+        (self.alertness_milli + self.fear_milli - self.closeness_milli - self.trust_milli)
+            .clamp(-1_000, 1_000)
+    }
+
+    /// 关系判定偏置（只读输入偏置，不绕过 M2 状态机的任何硬规则）。
+    pub fn relationship_bias_milli(&self) -> i64 {
+        ((self.trust_milli + self.closeness_milli - self.fear_milli - self.hostility_milli) / 2)
+            .clamp(-1_000, 1_000)
+    }
+
+    /// 规则/系统结算偏置（随机权重触发时可调权重上限，±25 个百分点内）。
+    pub fn system_bias_milli(&self) -> i64 {
+        ((self.trust_milli + self.alertness_milli - self.fear_milli - self.hostility_milli) / 8)
+            .clamp(-250, 250)
+    }
+
+    pub fn to_json(&self) -> Json {
+        Json::object(vec![
+            ("tick", Json::from_u64(self.tick)),
+            ("fear_milli", Json::from(self.fear_milli)),
+            ("trust_milli", Json::from(self.trust_milli)),
+            ("hostility_milli", Json::from(self.hostility_milli)),
+            ("closeness_milli", Json::from(self.closeness_milli)),
+            ("alertness_milli", Json::from(self.alertness_milli)),
+            (
+                "labels",
+                Json::Array(self.labels().into_iter().map(Json::from).collect()),
+            ),
+        ])
+    }
+
+    pub fn from_json(value: &Json) -> Option<Self> {
+        let obj = value.as_object()?;
+        Some(
+            Self {
+                tick: obj.get("tick").and_then(Json::as_u64).unwrap_or(0),
+                fear_milli: obj.get("fear_milli").and_then(Json::as_i64).unwrap_or(0),
+                trust_milli: obj.get("trust_milli").and_then(Json::as_i64).unwrap_or(0),
+                hostility_milli: obj
+                    .get("hostility_milli")
+                    .and_then(Json::as_i64)
+                    .unwrap_or(0),
+                closeness_milli: obj
+                    .get("closeness_milli")
+                    .and_then(Json::as_i64)
+                    .unwrap_or(0),
+                alertness_milli: obj
+                    .get("alertness_milli")
+                    .and_then(Json::as_i64)
+                    .unwrap_or(0),
+            }
+            .clamped(),
+        )
+    }
+}
+
 /// 神经元注册/注销接收方（由 world-sim 的 `NeuronRegistry` 实现，避免本 crate 反向依赖 world-sim）。
 pub trait NeuronSink {
     fn has_neuron(&self, entity_id: &str) -> bool;
@@ -90,6 +302,7 @@ pub struct NpcProfile {
     pub speech_style: Option<String>,
     pub location: Option<String>,
     pub schedule: Vec<NpcScheduleSlot>,
+    pub neuron_profile: NeuronTier,
     pub extra: BTreeMap<String, Json>,
 }
 
@@ -365,6 +578,39 @@ pub fn parse_npc_entry(
         }
     }
 
+    // 神经元分层：普通世界书 NPC 默认 simple；显式声明 neuron_tier/neuron_profile/tier/size 或 core=true 才升档；
+    // 旧 `core` 标记兼容解析为 large（256）。
+    if let Some(obj) = &structured {
+        let declared = str_field(obj, "neuron_tier")
+            .or_else(|| str_field(obj, "neuron_profile"))
+            .or_else(|| str_field(obj, "tier"))
+            .and_then(|s| NeuronTier::parse(&s))
+            .or_else(|| {
+                obj.get("neurons")
+                    .or_else(|| obj.get("neuron_count"))
+                    .and_then(Json::as_u64)
+                    .and_then(|n| NeuronTier::from_size(n as usize))
+            });
+        let core_flag = obj.get("core").and_then(|v| match v {
+            Json::Bool(b) => Some(*b),
+            Json::String(s) => Some(
+                s.eq_ignore_ascii_case("core")
+                    || s.eq_ignore_ascii_case("true")
+                    || NeuronTier::parse(s).is_some(),
+            ),
+            _ => None,
+        });
+        if let Some(tier) = declared {
+            profile.neuron_profile = tier;
+            mapped_fields.push("neuron_profile".to_string());
+        } else if core_flag == Some(true) {
+            profile.neuron_profile = NeuronTier::Large;
+            mapped_fields.push("neuron_profile".to_string());
+        } else if core_flag == Some(false) {
+            profile.neuron_profile = NeuronTier::Simple;
+            mapped_fields.push("neuron_profile".to_string());
+        }
+    }
     if let Some(obj) = &structured {
         let known = [
             "npc_id",
@@ -382,6 +628,12 @@ pub fn parse_npc_entry(
             "speech_style",
             "location",
             "schedule",
+            "neuron_profile",
+            "neuron_tier",
+            "neurons",
+            "neuron_count",
+            "tier",
+            "core",
         ];
         for (k, v) in obj {
             if !known.contains(&k.as_str()) {
@@ -486,6 +738,22 @@ pub fn parse_npc_entry(
     binding.insert("lore_id".to_string(), Json::from(source.lore_id.clone()));
     binding.insert("entry_id".to_string(), Json::from(source.entry_id.clone()));
     binding.insert("npc_id".to_string(), Json::from(profile.npc_id.clone()));
+    binding.insert(
+        "neuron_profile".to_string(),
+        Json::from(profile.neuron_profile.as_str()),
+    );
+    binding.insert(
+        "neuron_tier".to_string(),
+        Json::from(profile.neuron_profile.as_str()),
+    );
+    binding.insert(
+        "neuron_size".to_string(),
+        Json::from_u64(profile.neuron_profile.size() as u64),
+    );
+    binding.insert(
+        "core".to_string(),
+        Json::from(profile.neuron_profile.is_core()),
+    );
     binding.insert(
         "schedule".to_string(),
         Json::Array(
@@ -866,6 +1134,18 @@ pub fn advance_npc_autonomy(
     ctx: &NpcAutonomyContext,
     options: &NpcAutonomyOptions,
 ) -> Result<NpcAutonomyOutcome, RuleError> {
+    let empty = BTreeMap::new();
+    advance_npc_autonomy_with_readouts(state, ctx, options, &empty)
+}
+
+/// 带核心角色 readout 偏置的 NPC 自治：readout 只改变日常风味事件的确定性权重（偏置），
+/// 不改日程格位/位置硬规则，不把数值写进世界事实；无对应 readout 时与原实现逐位一致。
+pub fn advance_npc_autonomy_with_readouts(
+    state: &mut WorldState,
+    ctx: &NpcAutonomyContext,
+    options: &NpcAutonomyOptions,
+    readouts: &BTreeMap<String, CoreReadout>,
+) -> Result<NpcAutonomyOutcome, RuleError> {
     let calendar = Calendar::default();
     let minute_of_day = calendar.minute_of_day(ctx.clock_minutes) as u32;
     let mut outcome = NpcAutonomyOutcome::default();
@@ -962,7 +1242,21 @@ pub fn advance_npc_autonomy(
                             "npc-autonomy",
                             &[&ctx.world_id, &entity_id, &tick_s],
                         );
-                        let weights = vec![1u32; routine.len()];
+                        let mut weights = vec![1u32; routine.len()];
+                        if let Some(readout) = readouts.get(&entity_id) {
+                            let bias = readout.autonomy_bias_milli();
+                            let base = (ctx.tick as usize)
+                                .wrapping_add(bias.unsigned_abs() as usize)
+                                % routine.len();
+                            let boost = (bias.unsigned_abs() as u32 / 100).clamp(1, 7);
+                            if bias >= 0 {
+                                weights[base] = weights[base].saturating_add(boost * 2);
+                            } else {
+                                weights[base] = 1;
+                                weights[(base + 1) % routine.len()] =
+                                    weights[(base + 1) % routine.len()].saturating_add(boost);
+                            }
+                        }
                         let idx = science::weighted_pick(&mut rng, &weights).unwrap_or(0);
                         let act = routine[idx].clone();
                         let location = runtime

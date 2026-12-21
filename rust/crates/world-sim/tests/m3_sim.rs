@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use world_core::json::parse_str;
 use world_core::{Json, WorldState};
-use world_rules::npc::register_lore_npcs;
+use world_rules::npc::{CoreReadout, NeuronTier, register_lore_npcs, unregister_lore_npcs};
 use world_rules::perception::{PerceptionFilter, build_player_view, learn_event_from_log};
 use world_rules::system::SystemEntity;
+use world_sim::state::{entity_is_core, entity_neuron_tier};
 use world_sim::{
-    RankCandidate, SimConfig, SimState, SimTickInput, SnnRanker, advance_ticks, catch_up,
-    commit_sim_outcome, load_sim_state, sim_tick,
+    CoreNeuron, CoreNeuronConfig, RankCandidate, SimConfig, SimState, SimTickInput, SnnRanker,
+    advance_ticks, catch_up, commit_sim_outcome, load_sim_state, sim_tick,
 };
 use world_store::SaveStore;
 
@@ -333,4 +334,332 @@ fn system_settlement_dedupe_time_rule_across_ticks() {
     let mut vars = BTreeMap::new();
     vars.insert("x", 1);
     let _ = vars;
+}
+
+#[test]
+fn core_tier_sizes_validation_and_normal_npc_stays_single_neuron() {
+    // 分层枚举：1 / 64 / 128 / 256；core 兼容解析等价 Large(256)。
+    assert_eq!(NeuronTier::Simple.size(), 1);
+    assert_eq!(NeuronTier::Small.size(), 64);
+    assert_eq!(NeuronTier::Medium.size(), 128);
+    assert_eq!(NeuronTier::Large.size(), 256);
+    assert_eq!(NeuronTier::parse("core"), Some(NeuronTier::Large));
+    assert_eq!(NeuronTier::parse("256"), Some(NeuronTier::Large));
+    assert_eq!(NeuronTier::parse("128"), Some(NeuronTier::Medium));
+    assert_eq!(NeuronTier::parse("64"), Some(NeuronTier::Small));
+    assert_eq!(NeuronTier::parse("1"), Some(NeuronTier::Simple));
+    assert!(!NeuronTier::Simple.is_core());
+    assert!(NeuronTier::Small.is_core());
+
+    // 配置校验：允许 64/128/256，拒绝非法值与非 8 维布局。
+    for size in [64usize, 128, 256] {
+        let cfg = CoreNeuronConfig {
+            size,
+            ..CoreNeuronConfig::default()
+        };
+        assert!(cfg.validate().is_ok(), "size={size} 应合法");
+        assert!(!cfg.validate().is_err());
+    }
+    let bad = CoreNeuronConfig {
+        size: 100,
+        ..CoreNeuronConfig::default()
+    };
+    assert!(bad.validate().is_err(), "非法 size 必须被拒绝");
+    let bad_dims = CoreNeuronConfig {
+        dimensions: 7,
+        ..CoreNeuronConfig::default()
+    };
+    assert!(bad_dims.validate().is_err());
+    assert!(
+        SimConfig {
+            core: bad.clone(),
+            ..SimConfig::default()
+        }
+        .validate()
+        .is_err()
+    );
+
+    // 角色卡主角色默认 Large；普通世界书 NPC 默认 Simple；玩家不占神经元。
+    let character = Json::object(vec![("role_type", Json::from("character"))]);
+    let npc = Json::object(vec![("role_type", Json::from("npc"))]);
+    assert_eq!(
+        entity_neuron_tier("npc:main", &character),
+        NeuronTier::Large
+    );
+    assert!(entity_is_core("npc:main", &character));
+    assert_eq!(entity_neuron_tier("npc:plain", &npc), NeuronTier::Simple);
+    assert!(!entity_is_core("npc:plain", &npc));
+    assert_eq!(entity_neuron_tier("player", &character), NeuronTier::Simple);
+
+    // 夹具：林晚声明 large（256），周叔/阿黎仍是普通 NPC（单神经元，不在 core 集合）。
+    let (mut world, mut sim, cfg) = setup("seed-core-tier");
+    let o = sim_tick(&mut world, &mut sim, &cfg, &idle()).expect("tick");
+    assert_eq!(
+        sim.registry.len(),
+        3,
+        "普通 NPC 仍 1 个代理神经元，共 3 个节点"
+    );
+    assert_eq!(sim.core_neurons.len(), 1, "只有显式声明的林晚启用小核心");
+    let core = sim.core_neurons.values().next().unwrap();
+    assert_eq!(core.size, 256);
+    assert_eq!(core.tier, NeuronTier::Large);
+    assert_eq!(core.synapses.len(), 256);
+    assert!(core.synapses.iter().all(|row| row.len() <= cfg.core.fan_in));
+    assert_eq!(core.entity_id, "npc:card:sim-fixture:npc-linwan");
+    assert!(
+        !sim.core_neurons
+            .contains_key("npc:npc:card:sim-fixture:npc-zhoushu")
+    );
+    assert_eq!(o.stats.core_count, 1);
+
+    // 64/128 配置可构建对应神经元数，同 seed 构造逐位一致。
+    for (size, tier) in [(64usize, NeuronTier::Small), (128, NeuronTier::Medium)] {
+        let cfg_tier = CoreNeuronConfig::for_tier(tier);
+        assert_eq!(cfg_tier.size, size);
+        assert!(cfg_tier.validate().is_ok());
+        let a = CoreNeuron::new("world:test", "npc:a", "entity-a", "seed-core", &cfg_tier);
+        let b = CoreNeuron::new("world:test", "npc:a", "entity-a", "seed-core", &cfg_tier);
+        assert_eq!(a, b, "同 seed 初始化权重/读数必须逐位一致");
+        assert_eq!(a.size, size);
+        assert_eq!(a.tier, tier);
+        assert_eq!(a.synapses.len(), size);
+        let c = CoreNeuron::new("world:test", "npc:a", "entity-a", "seed-other", &cfg_tier);
+        assert_ne!(a.synapses, c.synapses, "不同 seed 权重应不同");
+    }
+}
+
+#[test]
+fn core_readout_is_dynamic_reproducible_and_restores_from_state() {
+    let (mut w1, mut s1, cfg) = setup("seed-core-replay");
+    let (mut w2, mut s2, _) = setup("seed-core-replay");
+    let seq = [
+        idle().with_action("help_unload"),
+        idle().with_action("steal_goods"),
+        idle().with_action("help_unload"),
+        idle(),
+    ];
+    let mut snapshots = Vec::new();
+    for input in &seq {
+        let o1 = sim_tick(&mut w1, &mut s1, &cfg, input).expect("tick a");
+        let o2 = sim_tick(&mut w2, &mut s2, &cfg, input).expect("tick b");
+        assert_eq!(o1, o2, "同 seed/同输入 core 更新逐位一致");
+        assert_eq!(o1.core_readouts, o2.core_readouts);
+        assert_eq!(s1.core_neurons, s2.core_neurons);
+        snapshots.push(o1.core_readouts.clone());
+    }
+    let lin = "npc:card:sim-fixture:npc-linwan";
+    assert!(snapshots.iter().all(|r| r.contains_key(lin)));
+    // readout 不是静态常量：连续事件序列后发生变化。
+    assert!(
+        snapshots[0] != snapshots[1]
+            || snapshots[1] != snapshots[2]
+            || snapshots[2] != snapshots[3],
+        "连续事件序列后 readout 必须变化"
+    );
+    // 至少一个标量在序列中变化。
+    let r0 = &snapshots[0][lin];
+    let any_changed = snapshots.iter().any(|r| {
+        let r = &r[lin];
+        r.fear_milli != r0.fear_milli
+            || r.trust_milli != r0.trust_milli
+            || r.hostility_milli != r0.hostility_milli
+            || r.closeness_milli != r0.closeness_milli
+            || r.alertness_milli != r0.alertness_milli
+    });
+    assert!(any_changed, "5 个标量 readout 至少一个随事件变化");
+
+    // 不同事件顺序产生不同 readout（证明不是静态常量）。
+    let (mut wa, mut sa, cfg) = setup("seed-core-order");
+    let (mut wb, mut sb, _) = setup("seed-core-order");
+    sim_tick(&mut wa, &mut sa, &cfg, &idle().with_action("help_unload")).unwrap();
+    let oa = sim_tick(&mut wa, &mut sa, &cfg, &idle().with_action("steal_goods")).unwrap();
+    sim_tick(&mut wb, &mut sb, &cfg, &idle().with_action("steal_goods")).unwrap();
+    let ob = sim_tick(&mut wb, &mut sb, &cfg, &idle().with_action("help_unload")).unwrap();
+    assert_ne!(
+        oa.core_readouts, ob.core_readouts,
+        "不同事件顺序应产生不同 readout"
+    );
+
+    // 存档重开/暂停恢复：SimState JSON 往返后继续推演与不中断一致（含膜电位/权重/readout）。
+    let json = s1.to_json();
+    let restored = SimState::from_json(&json).expect("SimState 往返");
+    assert_eq!(restored, s1);
+    assert_eq!(restored.core_neurons, s1.core_neurons);
+    assert_eq!(restored.core_readouts, s1.core_readouts);
+    let mut wa = w1.clone();
+    let mut sa = s1.clone();
+    let mut wb = w1.clone();
+    let mut sb = restored;
+    let oa = sim_tick(&mut wa, &mut sa, &cfg, &idle().with_action("help_unload")).unwrap();
+    let ob = sim_tick(&mut wb, &mut sb, &cfg, &idle().with_action("help_unload")).unwrap();
+    assert_eq!(oa, ob);
+    assert_eq!(sa.core_neurons, sb.core_neurons);
+    assert_eq!(wa.content_hash(), wb.content_hash());
+
+    // 旧 sim_state 无 core 字段：默认空，不报错、不丢旧字段。
+    let mut legacy = json.as_object().cloned().expect("object");
+    legacy.remove("core_neurons");
+    legacy.remove("core_readouts");
+    let legacy_state = SimState::from_json(&Json::Object(legacy)).expect("旧 sim_state 可加载");
+    assert!(legacy_state.core_neurons.is_empty());
+    assert!(legacy_state.core_readouts.is_empty());
+    assert_eq!(legacy_state.world_id, s1.world_id);
+    assert_eq!(legacy_state.registry.len(), s1.registry.len());
+    assert_eq!(legacy_state.ticks_simulated, s1.ticks_simulated);
+}
+
+#[test]
+fn core_offline_background_and_reentry_are_bounded() {
+    let (mut world, mut sim, cfg) = setup("seed-core-offline");
+    // 把玩家移走并显式把焦点限定为普通 NPC 之外的节点，使核心林晚不在焦点。
+    sim_tick(&mut world, &mut sim, &cfg, &idle()).unwrap();
+    let lin_node = "npc:npc:card:sim-fixture:npc-linwan".to_string();
+    let mut away = idle();
+    away.focus_override = vec!["npc:npc:card:sim-fixture:npc-zhoushu".to_string()];
+    for _ in 0..10 {
+        sim_tick(&mut world, &mut sim, &cfg, &away).unwrap();
+    }
+    let core = sim.core_neurons.get(&lin_node).expect("core 持久存在");
+    assert!(
+        core.pending_catch_up_ticks <= cfg.core.max_offline_catch_up_ticks,
+        "离线补算必须由上限约束"
+    );
+    // 重入焦点：有界补算并继续推演。
+    let o = sim_tick(&mut world, &mut sim, &cfg, &idle()).unwrap();
+    assert!(o.stats.core_catch_up_steps <= cfg.core.max_offline_catch_up_ticks);
+    assert!(o.stats.core_focused >= 1);
+    let core = sim.core_neurons.get(&lin_node).unwrap();
+    assert_eq!(core.pending_catch_up_ticks, 0);
+    assert_eq!(core.membrane_milli.len(), 256);
+}
+
+#[test]
+fn core_cleanup_on_unregister_and_reimport_is_fresh() {
+    let (mut world, mut sim, cfg) = setup("seed-core-cleanup");
+    sim_tick(
+        &mut world,
+        &mut sim,
+        &cfg,
+        &idle().with_action("help_unload"),
+    )
+    .unwrap();
+    assert_eq!(sim.core_neurons.len(), 1);
+    assert_eq!(sim.core_readouts.len(), 1);
+
+    let book = world_lore::parse_lorebook(&read_json("npcs.json")).expect("lorebook");
+    let cleanup = unregister_lore_npcs(
+        "card:sim-fixture",
+        Some(&book.lore_id),
+        &mut world,
+        &mut sim.registry,
+    )
+    .expect("卸载");
+    assert_eq!(cleanup.removed_entity_ids.len(), 3);
+    sim.sync_core_neurons(&world, &cfg);
+    assert!(sim.core_neurons.is_empty(), "卸载后小核心必须清理干净");
+    assert!(sim.core_readouts.is_empty(), "卸载后 readout 必须清理干净");
+
+    // 再次导入：小核心按同 seed 重新构造，不复用旧运行态。
+    register_lore_npcs(
+        "card:sim-fixture",
+        &book.lore_id,
+        &book.entries,
+        &mut world,
+        &mut sim.registry,
+    )
+    .expect("再次导入");
+    sim.sync_core_neurons(&world, &cfg);
+    assert_eq!(sim.core_neurons.len(), 1);
+    let reimported = sim.core_neurons.values().next().unwrap().clone();
+    let tier_cfg = cfg.core.with_tier(NeuronTier::Large);
+    let fresh = CoreNeuron::new(
+        &world.world_id,
+        "npc:npc:card:sim-fixture:npc-linwan",
+        "npc:card:sim-fixture:npc-linwan",
+        &world.seed,
+        &tier_cfg,
+    );
+    assert_eq!(reimported.total_spikes, 0);
+    assert_eq!(reimported.pending_catch_up_ticks, 0);
+    assert_eq!(
+        reimported, fresh,
+        "再次导入应为全新确定性小核心，不复用旧状态"
+    );
+    assert!(
+        sim.core_readouts
+            .contains_key("npc:card:sim-fixture:npc-linwan")
+    );
+}
+
+#[test]
+fn core_raw_state_never_enters_player_view_only_coarse_tags_do() {
+    let (mut world, mut sim, cfg) = setup("seed-core-view");
+    sim_tick(
+        &mut world,
+        &mut sim,
+        &cfg,
+        &idle().with_action("steal_goods"),
+    )
+    .unwrap();
+    let filter = PerceptionFilter {
+        player_id: "player".to_string(),
+        location: Some("码头".to_string()),
+        ..PerceptionFilter::default()
+    };
+    let view = build_player_view(&world, &[], &filter);
+    let slice = view.to_state_slice();
+    // 粗粒度情绪标签进入 PlayerView/StateSlice。
+    let tags = view.fields.get("emotion_tags").expect("应有粗粒度情绪标签");
+    assert!(
+        tags.contains("npc:card:sim-fixture:npc-linwan"),
+        "tags={tags}"
+    );
+    assert!(slice.fields.contains_key("emotion_tags"));
+    assert!(slice.text.contains("emotion_tags"));
+    // 原始 256 维状态/膜电位/权重/节点计数绝不能进入切片。
+    for forbidden in [
+        "membrane_milli",
+        "synapses",
+        "spike_trace",
+        "fire_counts",
+        "refractory_until_tick",
+        "last_fired_tick",
+        "pending_catch_up_ticks",
+        "total_spikes",
+        "256",
+    ] {
+        assert!(
+            !slice.text.contains(forbidden),
+            "StateSlice 文本不应包含原始小核心字段 {forbidden}"
+        );
+        let fields_json = Json::Object(
+            slice
+                .fields
+                .iter()
+                .map(|(k, v)| (k.clone(), Json::from(v.clone())))
+                .collect(),
+        )
+        .to_json_string();
+        assert!(
+            !fields_json.contains(forbidden),
+            "StateSlice 字段不应包含 {forbidden}"
+        );
+    }
+    // 核心 readout 仅 5 标量 + 标签摘要，字段名固定且不含权重。
+    let readout: &CoreReadout = sim
+        .core_readouts
+        .get("npc:card:sim-fixture:npc-linwan")
+        .expect("readout");
+    let json = readout.to_json().to_json_string();
+    assert!(json.contains("fear_milli"));
+    assert!(json.contains("labels"));
+    assert!(!json.contains("synapses"));
+    // 邻镇不可见的核心角色不暴露标签。
+    let away = PerceptionFilter {
+        player_id: "player".to_string(),
+        location: Some("西堤".to_string()),
+        ..PerceptionFilter::default()
+    };
+    let away_view = build_player_view(&world, &[], &away);
+    assert!(!away_view.fields.contains_key("emotion_tags"));
 }
