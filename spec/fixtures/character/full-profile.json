@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "persona_id": "persona-full",
+  "card": {
+    "schema_version": 1,
+    "role_type": "player",
+    "identity": {
+      "name": "林夏",
+      "age": 28,
+      "pronouns": "她"
+    },
+    "appearance": {
+      "summary": "细眉，常穿深色外套",
+      "details": "左手腕有一道旧疤"
+    },
+    "physiology": {
+      "summary": "体能中等，睡眠浅"
+    },
+    "capabilities": {
+      "skills": ["观察", "修表"]
+    },
+    "psychology": {
+      "description": "在小城开修表铺，话少但记性好",
+      "personality": "疏离、慢热",
+      "values": "守信"
+    },
+    "social": {
+      "relations": "与码头老周相识多年"
+    },
+    "possessions": {
+      "items": ["旧怀表", "帆布包"]
+    },
+    "knowledge": {
+      "known": "老城区的街巷地图"
+    },
+    "dynamic_state": {
+      "mood": "平静"
+    },
+    "anchor": {
+      "schema_version": 1,
+      "l1_tags": ["薄肌", "精瘦"],
+      "face": {
+        "tags": ["清冷"],
+        "details": "眉骨清晰"
+      },
+      "body": {
+        "details": "腰线利落，肩背薄"
+      },
+      "posture": {
+        "tags": ["松弛"]
+      },
+      "genitals": {
+        "details": "仅本地保存的私密描述"
+      },
+      "tension": {
+        "details": "压得住情绪，紧张时沉默"
+      },
+      "ability": {
+        "details": "耐力好，恢复快"
+      },
+      "kinks": [
+        {
+          "name": "绑缚",
+          "weight": 4,
+          "role": "giver",
+          "notes": "偏好主导"
+        },
+        {
+          "name": "指令",
+          "weight": 3,
+          "role": "switch"
+        }
+      ],
+      "free_text": "自由补充：对气味敏感"
+    },
+    "preferences": {
+      "want_l1": ["薄肌", "肉壮"],
+      "bonus": ["穿刺"],
+      "exclude": ["早泄"],
+      "boundaries": ["不碰触颈部"],
+      "limits": ["全程同意"],
+      "free_text": "偏好安静私密的环境"
+    },
+    "tags": ["玩家", "慢热"],
+    "extra_notes": "自由备注：旧档案里的性取向自述只作文本保留，不参与匹配"
+  },
+  "avatar": "assets/avatar-linxia.png",
+  "meta": {
+    "note": "完整档案样例",
+    "created_at": "2026-12-21T00:00:00Z"
+  },
+  "world_overrides": {
+    "world-a": {
+      "identity": {
+        "age": 30
+      },
+      "appearance": {
+        "details": "世界 A 中的外貌覆盖"
+      }
+    }
+  },
+  "private_fields": [
+    "card.anchor.genitals"
+  ]
+}

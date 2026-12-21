@@ -90,15 +90,15 @@ fn imports_v2_and_persists_across_reopen() {
         assert!(temp.exists("content.db"));
         assert!(temp.exists(&outcome.save_db));
         assert!(temp.exists(&outcome.assets_dir));
-        // 迁移已登记（content.db 版本 1）。
+        // 迁移已登记（content.db 版本 2：M1 v1 + M2 Persona 库 v2）。
         assert_eq!(
             crate::migration::schema_version(store.content.connection()).expect("迁移版本"),
-            1
+            2
         );
         assert_eq!(
             crate::migration::save_migrations().len(),
-            1,
-            "save 迁移链含版本 1"
+            2,
+            "save 迁移链含版本 1 + Persona 快照 v2"
         );
         // 内容库与存档库隔离：存档库在独立文件里。
         assert_ne!(outcome.save_db, "content.db");
@@ -551,4 +551,370 @@ fn validation_and_not_found_errors_are_stable() {
     assert_eq!(io.to_string(), "本地存储读写失败");
     assert!(!io.to_string().contains("secret"));
     assert!(io.detail().contains("secret"));
+}
+
+// ---------- M2：Persona 库与存档快照 ----------
+
+fn m2_persona(persona_id: &str, name: &str, age: u32) -> world_character::Persona {
+    world_character::Persona::new_minimal(persona_id, name, age).expect("最小 Persona")
+}
+
+fn m2_rich_persona() -> world_character::Persona {
+    use world_core::json::parse_str;
+    let mut persona = world_character::Persona::new_minimal("p-linxia", "林夏", 28).unwrap();
+    let card_json = parse_str(
+        r#"{
+            "schema_version":1,
+            "role_type":"player",
+            "identity":{"name":"林夏","age":28},
+            "appearance":{"details":"细眉"},
+            "anchor":{"l1_tags":["薄肌","精瘦"],"genitals":{"details":"仅本地私密"}},
+            "preferences":{"want_l1":["薄肌"],"boundaries":["不碰触颈部"]}
+        }"#,
+    )
+    .unwrap();
+    persona.card = world_character::EntityCard::from_json(&card_json).unwrap();
+    persona.private_fields = vec!["card.anchor.genitals".to_string()];
+    persona.world_overrides.insert(
+        "world-a".to_string(),
+        parse_str(r#"{"identity":{"age":30}}"#).unwrap(),
+    );
+    persona
+        .meta
+        .insert("note".to_string(), Json::from("本地备注"));
+    persona.validate().unwrap();
+    persona
+}
+
+#[test]
+fn persona_library_crud_and_persistence_across_reopen() {
+    let temp = TempDir::new("persona-crud");
+    let persona = m2_rich_persona();
+    {
+        let store = Store::open(temp.path()).expect("store");
+        assert_eq!(store.content().persona_count().unwrap(), 0);
+        assert!(store.load_persona("p-linxia").unwrap().is_none());
+        let created = store.create_persona(&persona).expect("创建 Persona");
+        assert_eq!(created.persona_id(), "p-linxia");
+        assert_eq!(created.name(), "林夏");
+        assert_eq!(created.content_hash, persona.content_hash());
+        // 重复 id → Conflict，不静默覆盖。
+        let err = store.create_persona(&persona).expect_err("重复 id");
+        assert_eq!(err.kind(), "Conflict");
+        assert_eq!(err.code(), "CONFLICT");
+        assert_eq!(store.content().persona_count().unwrap(), 1);
+        // 第二个 Persona。
+        let other = m2_persona("p-a", "旅人", 24);
+        store.create_persona(&other).expect("第二个 Persona");
+        let list = store.list_personas().expect("list");
+        assert_eq!(
+            list.iter().map(|r| r.persona_id()).collect::<Vec<_>>(),
+            vec!["p-a", "p-linxia"]
+        );
+        // 更新。
+        let mut updated = persona.clone();
+        updated.card.tags.push("更新后".to_string());
+        updated
+            .meta
+            .insert("note".to_string(), Json::from("更新备注"));
+        let record = store.update_persona(&updated).expect("更新");
+        assert_ne!(record.content_hash, created.content_hash);
+        assert_eq!(
+            store.load_persona("p-linxia").unwrap().unwrap().persona,
+            updated
+        );
+        // 更新不存在的 Persona → NotFound。
+        let missing = store
+            .update_persona(&m2_persona("p-missing", "不存在", 30))
+            .expect_err("更新不存在");
+        assert_eq!(missing.kind(), "NotFound");
+    }
+    // 重开：数据仍在。
+    {
+        let store = Store::open(temp.path()).expect("reopen");
+        assert_eq!(store.content().persona_count().unwrap(), 2);
+        let loaded = store.load_persona("p-linxia").unwrap().expect("load");
+        assert_eq!(loaded.persona.card.name(), "林夏");
+        assert_eq!(loaded.persona.private_fields, vec!["card.anchor.genitals"]);
+        assert!(loaded.persona.world_overrides.contains_key("world-a"));
+        // 本地库保留 private 字段；云端导出过滤掉。
+        let local_text = loaded.persona.local_json().to_json_string();
+        assert!(local_text.contains("仅本地私密"));
+        let cloud_text = loaded.persona.export_for_cloud().to_json_string();
+        assert!(!cloud_text.contains("仅本地私密"));
+        assert!(cloud_text.contains("薄肌"));
+        // 删除：彻底移除（含 private），无软删。
+        let removed = store.delete_persona("p-linxia").expect("删除");
+        assert_eq!(removed.persona_id(), "p-linxia");
+        assert!(store.load_persona("p-linxia").unwrap().is_none());
+        assert_eq!(store.content().persona_count().unwrap(), 1);
+        let again = store.delete_persona("p-linxia").expect_err("再删");
+        assert_eq!(again.kind(), "NotFound");
+    }
+    // 重开确认删除持久生效。
+    {
+        let store = Store::open(temp.path()).expect("reopen2");
+        assert!(store.load_persona("p-linxia").unwrap().is_none());
+        assert_eq!(store.list_personas().unwrap().len(), 1);
+        assert_eq!(store.content().persona_count().unwrap(), 1);
+        // 删除后重新创建同一 persona_id 可以成功（无软删占位）。
+        let recreated = m2_persona("p-linxia", "新林夏", 30);
+        store.create_persona(&recreated).expect("重建同 id Persona");
+        assert_eq!(
+            store.load_persona("p-linxia").unwrap().unwrap().name(),
+            "新林夏"
+        );
+        assert_eq!(store.content().persona_count().unwrap(), 2);
+    }
+}
+
+#[test]
+fn persona_validation_errors_are_stable_and_tx_failure_leaves_no_half_write() {
+    let temp = TempDir::new("persona-tx");
+    let store = Store::open(temp.path()).expect("store");
+    let persona = m2_rich_persona();
+    store.create_persona(&persona).expect("create");
+
+    // 非法 Persona（空姓名）→ Validation，库内保持原记录。
+    let mut invalid = persona.clone();
+    invalid.card.identity.name = "   ".to_string();
+    let err = store.update_persona(&invalid).expect_err("非法更新");
+    assert_eq!(err.kind(), "Validation");
+    assert_eq!(
+        store.load_persona("p-linxia").unwrap().unwrap().persona,
+        persona
+    );
+    // 非法 private 路径 → Validation。
+    let mut bad_private = m2_persona("p-bad", "甲", 25);
+    bad_private.private_fields = vec!["card..anchor".to_string()];
+    let err = store.create_persona(&bad_private).expect_err("非法路径");
+    assert_eq!(err.kind(), "Validation");
+    assert!(store.load_persona("p-bad").unwrap().is_none());
+    // 重复创建冲突：Display 不泄露路径/SQL。
+    let dup = store.create_persona(&persona).expect_err("重复");
+    let text = dup.to_string();
+    assert!(text.contains("冲突"));
+    assert!(!text.contains("SELECT"));
+    assert!(!text.contains("content.db"));
+    assert!(!text.contains("SQLite"));
+
+    // 事务中途失败回滚：在事务内写入但未提交即 Drop → 无半写。
+    {
+        let conn = store.content().connection();
+        let tx = crate::Tx::begin_immediate(conn).expect("begin");
+        store
+            .content()
+            .insert_persona_tx_for_test(&tx, &m2_persona("p-tx", "半写", 30))
+            .expect("事务内写入");
+        // 不 commit，Drop 自动 ROLLBACK。
+    }
+    assert!(store.load_persona("p-tx").unwrap().is_none());
+    assert_eq!(store.content().persona_count().unwrap(), 1);
+}
+
+#[test]
+fn remove_card_does_not_delete_persona_library() {
+    let temp = TempDir::new("persona-remove-card");
+    let store = Store::open(temp.path()).expect("store");
+    let outcome = store.import_card(&import_v2_json()).expect("import card");
+    let persona = m2_rich_persona();
+    store.create_persona(&persona).expect("create persona");
+    let report = store.remove_card(&outcome.card_id).expect("卸载角色卡");
+    assert!(store.card_stats(&outcome.card_id).unwrap().is_clean());
+    assert!(!report.save_dbs_removed.is_empty());
+    // Persona 库不受卸载卡影响。
+    assert_eq!(store.content().persona_count().unwrap(), 1);
+    let loaded = store
+        .load_persona("p-linxia")
+        .unwrap()
+        .expect("Persona 仍在");
+    assert_eq!(loaded.persona, persona);
+    drop(store);
+    let reopened = Store::open(temp.path()).expect("reopen");
+    assert_eq!(reopened.list_personas().unwrap().len(), 1);
+    assert!(reopened.load_persona("p-linxia").unwrap().is_some());
+}
+
+#[test]
+fn save_persona_snapshot_is_immutable_across_reopen_update_and_delete() {
+    let temp = TempDir::new("persona-snapshot");
+    let store = Store::open(temp.path()).expect("store");
+    let outcome = store.import_card(&import_v2_json()).expect("import card");
+    let persona = m2_rich_persona();
+    store.create_persona(&persona).expect("create persona");
+    let snapshot = world_character::PersonaSnapshot::from_persona(&persona).expect("快照");
+    let snapshot_hash = snapshot.content_hash().to_string();
+    let source_hash = snapshot.source_hash().to_string();
+
+    {
+        let mut save = store.open_save(&outcome.save_id).expect("save");
+        // 未绑定 → None。
+        assert!(save.load_persona_snapshot().unwrap().is_none());
+        assert_eq!(save.persona_snapshot_rows().unwrap(), 0);
+        let bound = save
+            .bind_persona_snapshot(&snapshot, Some("2026-12-21T01:00:00Z"))
+            .expect("绑定快照");
+        assert!(bound.snapshot_id > 0);
+        assert_eq!(bound.bound_at, "2026-12-21T01:00:00Z");
+        assert_eq!(bound.snapshot.content_hash(), snapshot_hash);
+        // 重复绑定 → Conflict（快照不可变；M2 不支持中途更换 Persona）。
+        let dup = save
+            .bind_persona_snapshot(&snapshot, Some("2026-12-21T01:00:01Z"))
+            .expect_err("重复绑定");
+        assert_eq!(dup.kind(), "Conflict");
+        assert_eq!(save.persona_snapshot_rows().unwrap(), 1);
+        let loaded = save.load_persona_snapshot().unwrap().expect("已绑定");
+        assert_eq!(loaded.snapshot.content_hash(), snapshot_hash);
+        assert_eq!(loaded.snapshot.source_hash(), source_hash);
+        assert_eq!(loaded.snapshot.persona(), &persona);
+        assert_eq!(
+            save.meta("persona_id").unwrap().as_deref(),
+            Some("p-linxia")
+        );
+    }
+
+    // 修改全局 Persona：旧存档快照不变。
+    let mut updated = persona.clone();
+    updated.card.identity.name = "林夏（改）".to_string();
+    store.update_persona(&updated).expect("更新全局 Persona");
+    {
+        let save = store.open_save(&outcome.save_id).expect("reopen save");
+        let loaded = save.load_persona_snapshot().unwrap().expect("快照仍在");
+        assert_eq!(loaded.snapshot.content_hash(), snapshot_hash);
+        assert_eq!(loaded.snapshot.card().name(), "林夏");
+        assert_eq!(loaded.snapshot.persona(), &persona);
+    }
+    // 删除全局 Persona：旧存档快照仍完整可读。
+    store.delete_persona("p-linxia").expect("删除全局 Persona");
+    assert!(store.load_persona("p-linxia").unwrap().is_none());
+    drop(store);
+    let reopened = Store::open(temp.path()).expect("reopen store");
+    let save = reopened.open_save(&outcome.save_id).expect("reopen save 2");
+    let loaded = save.load_persona_snapshot().unwrap().expect("快照仍在2");
+    assert_eq!(loaded.snapshot.content_hash(), snapshot_hash);
+    assert_eq!(loaded.snapshot.source_hash(), source_hash);
+    assert_eq!(loaded.snapshot.card().name(), "林夏");
+    assert_eq!(
+        loaded.snapshot.persona().private_fields,
+        vec!["card.anchor.genitals"]
+    );
+    assert_eq!(save.persona_snapshot_rows().unwrap(), 1);
+}
+
+#[test]
+fn persona_snapshot_survives_save_snapshot_and_rollback() {
+    let temp = TempDir::new("persona-rollback");
+    let store = Store::open(temp.path()).expect("store");
+    let outcome = store.import_card(&import_v2_json()).expect("import card");
+    let persona = m2_rich_persona();
+    let snapshot = world_character::PersonaSnapshot::from_persona(&persona).expect("快照");
+    let snapshot_hash = snapshot.content_hash().to_string();
+    let mut save = store.open_save(&outcome.save_id).expect("save");
+    save.bind_persona_snapshot(&snapshot, None).expect("绑定");
+    let initial = save.load_state().unwrap().unwrap();
+
+    // 存档快照（整库 VACUUM INTO）包含 Persona 快照。
+    let snap = save
+        .snapshot("snap-p-1", "2026-12-21T02:00:00Z")
+        .expect("存档快照");
+    assert_eq!(snap.rev, initial.rev);
+
+    let mut state = initial.state.clone();
+    WorldEngine::apply_input(&mut state, "推进一回合");
+    save.save_state(&state).expect("保存世界状态");
+    assert_eq!(save.load_state().unwrap().unwrap().rev, initial.rev + 1);
+
+    let rollback = save.rollback_to_snapshot("snap-p-1").expect("回滚");
+    assert!(rollback.integrity_ok);
+    assert_eq!(save.load_state().unwrap().unwrap().rev, initial.rev);
+    // 回滚后 Persona 快照仍在且内容一致。
+    let loaded = save
+        .load_persona_snapshot()
+        .unwrap()
+        .expect("回滚后快照仍在");
+    assert_eq!(loaded.snapshot.content_hash(), snapshot_hash);
+    assert_eq!(save.persona_snapshot_rows().unwrap(), 1);
+    assert!(save.integrity_check().unwrap());
+}
+
+#[test]
+fn imported_card_entity_json_parses_into_entity_card_losslessly() {
+    let temp = TempDir::new("entity-compat");
+    let store = Store::open(temp.path()).expect("store");
+    let v3 = store.import_card(&import_v3_json()).expect("导入 V3");
+    let v2 = store.import_card(&import_v2_json()).expect("导入 V2");
+    let cards = store.list_cards().expect("list cards");
+    let find_payload = |card_id: &str, field: &str| -> String {
+        let mut stmt = store
+            .content()
+            .connection()
+            .prepare("SELECT payload_json FROM cards WHERE card_id = ?1")
+            .unwrap();
+        stmt.bind_text(1, card_id).unwrap();
+        assert!(stmt.step().unwrap() == crate::sqlite_ffi::Step::Row);
+        let payload = world_core::json::parse_str(&stmt.column_text(0)).unwrap();
+        payload
+            .get(field)
+            .map(|v| v.to_json_string())
+            .unwrap_or_default()
+    };
+    let _ = &cards;
+    // V3（白露，age=24）：解析为 EntityCard，未知字段（static_layer/source/assets）不丢，性格/描述不丢，无 orientation。
+    let v3_payload = find_payload(&v3.card_id, "psychology");
+    let v3_entity_json = world_core::json::parse_str(&format!(
+        r#"{{"schema_version":1,"role_type":"character","identity":{{"name":"白露","age":24}},
+            "psychology":{v3_payload},
+            "static_layer":{{"kept":true}},
+            "source":{{"format":"ccv3","spec_version":"3.0"}},
+            "assets":[{{"name":"char.png","kind":"icon","sha256":"abc","bytes":3}}],
+            "group_only_greetings":["群聊问候"]}}"#
+    ))
+    .unwrap();
+    let parsed_v3 = world_character::EntityCard::from_json(&v3_entity_json).expect("V3 卡片 JSON");
+    assert_eq!(parsed_v3.age(), Some(24));
+    assert_eq!(parsed_v3.name(), "白露");
+    assert!(
+        !parsed_v3
+            .section("psychology")
+            .unwrap()
+            .to_json_string()
+            .is_empty()
+    );
+    let out_v3 = parsed_v3.to_json();
+    assert_eq!(
+        out_v3.get("static_layer"),
+        v3_entity_json.get("static_layer")
+    );
+    assert_eq!(out_v3.get("source"), v3_entity_json.get("source"));
+    assert_eq!(out_v3.get("assets"), v3_entity_json.get("assets"));
+    assert_eq!(
+        out_v3.get("group_only_greetings"),
+        v3_entity_json.get("group_only_greetings")
+    );
+    assert!(out_v3.get("orientation").is_none());
+
+    // V2（沈砚，无 age）：age 为 None，不生成 orientation，未知字段保留。
+    let v2_entity_json = world_core::json::parse_str(
+        r#"{"schema_version":1,"role_type":"character","identity":{"name":"沈砚","age":null},
+            "psychology":{"description":"修表匠","personality":"疏离"},
+            "static_layer":{"preserved":1},"source":{"format":"chara","spec_version":"2"},
+            "assets":[]}"#,
+    )
+    .unwrap();
+    let parsed_v2 = world_character::EntityCard::from_json(&v2_entity_json).expect("V2 卡片 JSON");
+    assert_eq!(parsed_v2.age(), None);
+    assert_eq!(parsed_v2.name(), "沈砚");
+    assert_eq!(
+        parsed_v2
+            .section("psychology")
+            .and_then(|p| p.get("description"))
+            .and_then(Json::as_str),
+        Some("修表匠")
+    );
+    assert_eq!(
+        parsed_v2.to_json().get("static_layer"),
+        v2_entity_json.get("static_layer")
+    );
+    assert!(parsed_v2.to_json().get("orientation").is_none());
+    let _ = v2;
 }

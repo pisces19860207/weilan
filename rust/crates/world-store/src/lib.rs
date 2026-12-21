@@ -10,6 +10,7 @@
 mod content;
 mod error;
 mod migration;
+mod persona;
 mod save;
 mod sqlite_ffi;
 mod sqlite_loader;
@@ -22,6 +23,7 @@ pub use content::{
 };
 pub use error::StoreError;
 pub use migration::Migration;
+pub use persona::{BoundPersonaSnapshot, PersonaRecord};
 pub use save::{RollbackOutcome, SaveCounts, SaveStateRecord, SaveStore, SnapshotInfo};
 pub use sqlite_loader::{SQLITE_LIB_ENV, SqliteRuntimeInfo, sqlite_runtime_info};
 
@@ -208,5 +210,38 @@ impl Store {
         card_id: &str,
     ) -> Result<Vec<(String, world_core::Json)>, StoreError> {
         self.content.load_lorebooks(card_id)
+    }
+
+    // ----- M2：Persona 库（content.db v2），与角色卡/世界卡卸载隔离 -----
+
+    /// 创建 Persona（重复 `persona_id` → Conflict）。
+    pub fn create_persona(
+        &self,
+        persona: &world_character::Persona,
+    ) -> Result<PersonaRecord, StoreError> {
+        self.content.create_persona(persona)
+    }
+
+    /// 更新已存在的 Persona（缺失 → NotFound）。
+    pub fn update_persona(
+        &self,
+        persona: &world_character::Persona,
+    ) -> Result<PersonaRecord, StoreError> {
+        self.content.update_persona(persona)
+    }
+
+    /// 读取 Persona（不存在 → `None`）。
+    pub fn load_persona(&self, persona_id: &str) -> Result<Option<PersonaRecord>, StoreError> {
+        self.content.load_persona(persona_id)
+    }
+
+    /// 列出全部 Persona（按 persona_id 排序）。
+    pub fn list_personas(&self) -> Result<Vec<PersonaRecord>, StoreError> {
+        self.content.list_personas()
+    }
+
+    /// 彻底删除 Persona（含 private 字段；不存在 → NotFound）。
+    pub fn delete_persona(&self, persona_id: &str) -> Result<PersonaRecord, StoreError> {
+        self.content.delete_persona(persona_id)
     }
 }

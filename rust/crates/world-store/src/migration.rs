@@ -13,10 +13,11 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-const CONTENT_MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "content_schema_v1",
-    sql: "
+const CONTENT_MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "content_schema_v1",
+        sql: "
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -112,12 +113,32 @@ CREATE TABLE IF NOT EXISTS recent_cards (
 );
 INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1');
 ",
-}];
+    },
+    Migration {
+        version: 2,
+        name: "content_persona_v2",
+        sql: "
+CREATE TABLE IF NOT EXISTS personas (
+  persona_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  persona_json TEXT NOT NULL,
+  world_overrides_json TEXT NOT NULL,
+  private_fields_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+INSERT INTO meta(key, value) VALUES ('schema_version', '2')
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+",
+    },
+];
 
-const SAVE_MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "save_schema_v1",
-    sql: "
+const SAVE_MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "save_schema_v1",
+        sql: "
 CREATE TABLE IF NOT EXISTS save_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -149,7 +170,24 @@ CREATE TABLE IF NOT EXISTS event_log (
 );
 INSERT OR IGNORE INTO save_meta(key, value) VALUES ('schema_version', '1');
 ",
-}];
+    },
+    Migration {
+        version: 2,
+        name: "save_persona_snapshot_v2",
+        sql: "
+CREATE TABLE IF NOT EXISTS persona_snapshots (
+  snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  persona_id TEXT NOT NULL,
+  source_hash TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  snapshot_json TEXT NOT NULL,
+  bound_at TEXT NOT NULL
+);
+INSERT INTO save_meta(key, value) VALUES ('schema_version', '2')
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+",
+    },
+];
 
 /// content.db 的迁移列表。
 pub(crate) fn content_migrations() -> &'static [Migration] {

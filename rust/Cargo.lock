@@ -31,6 +31,9 @@ dependencies = [
 [[package]]
 name = "world-character"
 version = "0.1.0"
+dependencies = [
+ "world-core",
+]
 
 [[package]]
 name = "world-core"
@@ -68,6 +71,7 @@ name = "world-store"
 version = "0.1.0"
 dependencies = [
  "world-card",
+ "world-character",
  "world-core",
  "world-lore",
 ]

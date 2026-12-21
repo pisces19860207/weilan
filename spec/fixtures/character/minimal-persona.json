@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "persona_id": "persona-minimal",
+  "card": {
+    "schema_version": 1,
+    "role_type": "player",
+    "identity": {
+      "name": "旅人",
+      "age": 24
+    }
+  },
+  "private_fields": []
+}
