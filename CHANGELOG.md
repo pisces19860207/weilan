@@ -13,6 +13,13 @@
 - 测试：新增 16 个（world-rules 8、world-sim 7、world-store v4 1）；门禁 `fmt`/`clippy -D warnings`/`cargo test --workspace --all-features --offline` **147 passed / 0 failed**、`validate-fixtures` PASS 且 M0 报告无 diff、`ci_checks.py`/`check_ledger.py --selftest`/`check_ledger.py` 退出码 0；`rust/Cargo.lock` 仅本地 workspace 包。
 - 新增 [`docs/M3交付.md`](docs/M3交付.md)；同步 `docs/在飞.md`（M3-SIM 已销）、`docs/设计稿索引.md`、`README.md`；设计稿 v1.70 原文未改。
 
+## 2026-12-22 · M3 追加：核心角色分层神经小核心（已交付）
+
+- 用户拍板：玩家 Persona 0 个神经元；普通世界书 NPC 1 个；核心角色按重要程度分 `small=64 / medium=128 / large=256`，`core` 兼容为 `large`；角色卡主角色默认 `large`，世界书 NPC 默认 `simple`；原始神经元状态不进 LLM，readout 只做规则偏置与粗粒度标签。
+- 新增 [`docs/ADR-0004-核心角色分层神经小核心.md`](docs/ADR-0004-核心角色分层神经小核心.md)；`docs/设计稿索引.md` 记录补遗（设计稿 v1.70 原文不改）；`docs/制度总账.md` 新增 T-31；`docs/在飞.md` 的 M3-SIM 租约改为分层小核心 64/128/256。
+- 追加实现：`world-sim` 新增 `CoreNeuronConfig`/`CoreNeuron`/`CoreNeuronRegistry`（默认 256、校验 64/128/256、8 维顺序 `fear/trust/hostility/closeness/alertness/calm/curiosity/stress`、稀疏 fan-in 8、确定性种子、最小 STDP、离线有界补算、焦点预算 `max_active_core_neurons=4096`）；`SimState` 增 `core_neurons`/`core_readouts` 并兼容旧 JSON；`world-rules` 新增 `NeuronTier`（`core` 兼容 `Large`）、`CoreReadout` 五标量粗标签/偏置，NPC 自治/系统结算/关系判定接入偏置入口但不绕过硬规则，`PlayerView` 仅暴露可见实体粗标签；`sim-smoke` 输出 `core_count` 与 `core_readouts`；`world-store` 沿用 v4 无迁移变更。
+- 追加门禁：`fmt` / `clippy -D warnings` / `cargo test --workspace --all-features --offline` **153 passed / 0 failed**（基础 147 + 追加 6），`validate-fixtures` PASS 且 M0 报告无 diff，`ci_checks.py`/`check_ledger.py` 退出码 0，`sim-smoke --ticks 5` 两次输出逐字节一致（`core_count=1`，林晚 `large/256`，`summary_label=平静`，`state_hash=e4b0bb51b14d4f281e00e4da867c9c1f6c3c56ac4031e969f405dcddf31377ca`）。
+
 ## 2026-12-21 · M4 叙事与候选提交（M4-NARRATE）
 
 - `world-core` 新增记录模型与稳定校验码：`PromptProfile`（固定四槽 + `author_note_depth` 0..=4，未知槽位拒绝）、`ConnectionProfile`（拒绝明文 `api_key`/`apiKey`/`password`，`api_base` 只接受 http/https）、`WorldEffect`、`TurnDraft`/`DraftStatus`、`ReplyVariant`/`ParseStatus`、`ChatMessage`/`MessageRole`、`MemorySummary`、`LoreActivation`。

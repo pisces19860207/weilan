@@ -18,6 +18,7 @@
         "residence": "码头",
         "personality": "细心、戒备",
         "speech_style": "慢声细语，喜欢反问",
+        "neuron_tier": "large",
         "location": "码头",
         "relationships": ["周叔：常来喝茶的船工"],
         "secrets": ["替人保管一只旧木匣"],

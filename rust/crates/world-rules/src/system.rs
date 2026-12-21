@@ -1017,11 +1017,23 @@ impl Default for SettlementOutcome {
 }
 
 /// 单个系统实体结算：只在规则显式声明时产生 SystemEvent；重复 dedupe_key 被跳过。
+/// 结算单个系统实体（无核心 readout 偏置）。
 pub fn settle_system(
     entity: &SystemEntity,
     world_state: &mut WorldState,
     ctx: &SettleContext,
     existing_dedupe: &BTreeSet<String>,
+) -> Result<SettlementOutcome, RuleError> {
+    settle_system_with_bias(entity, world_state, ctx, existing_dedupe, 0)
+}
+
+/// 结算单个系统实体，带核心 readout 偏置（只微调随机权重触发概率，不改固定触发/数值/去重/冷却）。
+pub fn settle_system_with_bias(
+    entity: &SystemEntity,
+    world_state: &mut WorldState,
+    ctx: &SettleContext,
+    existing_dedupe: &BTreeSet<String>,
+    readout_bias_milli: i64,
 ) -> Result<SettlementOutcome, RuleError> {
     if !entity.has_settlement_authority() {
         // 未声明规则：按普通剧情角色处理，不自动获得结算权、不改任何状态。
@@ -1068,7 +1080,7 @@ pub fn settle_system(
             }
         }
         // 2) 触发条件
-        if !trigger_matches(rule, &runtime, ctx)? {
+        if !trigger_matches(rule, &runtime, ctx, readout_bias_milli)? {
             continue;
         }
         // 3) dedupe_key：存档内唯一
@@ -1204,6 +1216,7 @@ fn trigger_matches(
     rule: &SystemRule,
     runtime: &SystemRuntime,
     ctx: &SettleContext,
+    readout_bias_milli: i64,
 ) -> Result<bool, RuleError> {
     let trigger = &rule.trigger;
     match trigger.kind {
@@ -1245,7 +1258,10 @@ fn trigger_matches(
                 "system-trigger",
                 &[&rule.rule_id],
             );
-            Ok(science::roll_percent(&mut rng, weight.min(100)))
+            // readout 偏置：±250 千分位 → ±25 个百分点，仅作用于随机权重触发。
+            let percent_bias = (readout_bias_milli / 10).clamp(-25, 25);
+            let effective = (i64::from(weight.min(100)) + percent_bias).clamp(0, 100) as u32;
+            Ok(science::roll_percent(&mut rng, effective))
         }
     }
 }
@@ -1393,9 +1409,26 @@ pub fn settle_all_systems(
     ctx: &SettleContext,
     existing_dedupe: &mut BTreeSet<String>,
 ) -> Result<SettlementBatch, RuleError> {
+    let empty = BTreeMap::new();
+    settle_all_systems_with_readouts(world_state, systems, ctx, existing_dedupe, &empty)
+}
+
+/// 带核心角色 readout 偏置的系统结算：同系统 id 的 readout 作为随机权重触发的偏置输入，
+/// 其余结算语义（固定触发/数值/冷却/上限/dedupe/真实状态与显示分离）保持不变。
+pub fn settle_all_systems_with_readouts(
+    world_state: &mut WorldState,
+    systems: &BTreeMap<String, SystemEntity>,
+    ctx: &SettleContext,
+    existing_dedupe: &mut BTreeSet<String>,
+    readouts: &BTreeMap<String, crate::npc::CoreReadout>,
+) -> Result<SettlementBatch, RuleError> {
     let mut batch = SettlementBatch::default();
     for (system_id, entity) in systems {
-        let outcome = settle_system(entity, world_state, ctx, existing_dedupe)?;
+        let bias = readouts
+            .get(system_id)
+            .map(|r| r.system_bias_milli())
+            .unwrap_or(0);
+        let outcome = settle_system_with_bias(entity, world_state, ctx, existing_dedupe, bias)?;
         for event in &outcome.system_events {
             if let Some(key) = event.get("dedupe_key").and_then(Json::as_str) {
                 existing_dedupe.insert(key.to_string());

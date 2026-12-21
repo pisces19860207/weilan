@@ -272,10 +272,13 @@ pub fn build_player_view(
     }
 
     let mut visible_entities: Vec<Json> = Vec::new();
+    let mut visible_entity_ids: BTreeSet<String> = BTreeSet::new();
+    visible_entity_ids.insert(filter.player_id.clone());
     for (entity_id, entity) in &state.entities {
         if entity_id == &filter.player_id
             || (location.is_some() && entity_location(entity) == location)
         {
+            visible_entity_ids.insert(entity_id.clone());
             visible_entities.push(entity_summary(entity_id, entity));
         }
     }
@@ -316,6 +319,28 @@ pub fn build_player_view(
         }
     }
 
+    // 核心角色粗粒度情绪标签：只暴露当前可见实体（玩家+同地点）的标签，不含原始神经元/256 维/膜电位/权重。
+    let mut emotion_tags: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if let Some(tags_obj) = state
+        .variables
+        .get("sim")
+        .and_then(|s| s.get("core_emotion_tags"))
+        .and_then(Json::as_object)
+    {
+        for entity_id in &visible_entity_ids {
+            if let Some(Json::Array(items)) = tags_obj.get(entity_id) {
+                let tags: Vec<String> = items
+                    .iter()
+                    .filter_map(Json::as_str)
+                    .map(str::to_string)
+                    .collect();
+                if !tags.is_empty() {
+                    emotion_tags.insert(entity_id.clone(), tags);
+                }
+            }
+        }
+    }
+
     let mut fields = BTreeMap::new();
     fields.insert("time".to_string(), time_text.clone());
     if let Some(loc) = &location {
@@ -347,6 +372,15 @@ pub fn build_player_view(
         source_fields.push("relationships[player].stage".to_string());
     }
     source_fields.push("events(visible_only)".to_string());
+    if !emotion_tags.is_empty() {
+        let joined = emotion_tags
+            .iter()
+            .map(|(k, v)| format!("{k}={}", v.join("/")))
+            .collect::<Vec<_>>()
+            .join(",");
+        fields.insert("emotion_tags".to_string(), joined);
+        source_fields.push("variables.sim.core_emotion_tags(visible_only)".to_string());
+    }
     if !system_visible.is_empty() {
         fields.insert(
             "system_notifications".to_string(),
@@ -374,6 +408,9 @@ pub fn build_player_view(
     ));
     if let Some(note) = fields.get("system_notifications") {
         lines.push(format!("system_notifications：{note}"));
+    }
+    if let Some(tags) = fields.get("emotion_tags") {
+        lines.push(format!("emotion_tags：{tags}"));
     }
     let text = lines.join("\n");
 

@@ -49,6 +49,11 @@ pub struct SimConfig {
     pub npc_event_interval_minutes: u64,
     /// 离线补算单次最多推进 tick 数（默认 10_000，防止误调用）。
     pub max_catch_up_ticks: u64,
+    /// 核心角色分层小核心配置（四档 1/64/128/256，默认值见 `CoreNeuronConfig`）。
+    pub core: crate::core::CoreNeuronConfig,
+    /// 焦点集合内同时步进的小核心神经元预算（默认 4096 = 16 个 Large 256）。
+    /// 这是焦点调度预算，不是低端降级开关；超出时按档位从高到低、同档 node_id 升序取舍。
+    pub max_active_core_neurons: usize,
 }
 
 impl Default for SimConfig {
@@ -75,6 +80,8 @@ impl Default for SimConfig {
             base_epoch_secs: 1_767_225_600,
             npc_event_interval_minutes: 60,
             max_catch_up_ticks: 10_000,
+            core: crate::core::CoreNeuronConfig::default(),
+            max_active_core_neurons: 4_096,
         }
     }
 }
@@ -102,6 +109,10 @@ impl SimConfig {
         if self.fan_in_limit == 0 {
             return Err("fan_in_limit 必须 >= 1".to_string());
         }
+        if self.max_active_core_neurons == 0 {
+            return Err("max_active_core_neurons 必须 >= 1".to_string());
+        }
+        self.core.validate()?;
         Ok(())
     }
 
@@ -191,6 +202,11 @@ impl SimConfig {
             "max_catch_up_ticks".to_string(),
             Json::from_u64(self.max_catch_up_ticks),
         );
+        obj.insert(
+            "max_active_core_neurons".to_string(),
+            Json::from_u64(self.max_active_core_neurons as u64),
+        );
+        obj.insert("core".to_string(), self.core.to_json());
         Json::Object(obj)
     }
 
@@ -227,6 +243,13 @@ impl SimConfig {
         cfg.npc_event_interval_minutes =
             u("npc_event_interval_minutes", cfg.npc_event_interval_minutes);
         cfg.max_catch_up_ticks = u("max_catch_up_ticks", cfg.max_catch_up_ticks);
+        cfg.max_active_core_neurons = u(
+            "max_active_core_neurons",
+            cfg.max_active_core_neurons as u64,
+        ) as usize;
+        if let Some(core) = obj.get("core") {
+            cfg.core = crate::core::CoreNeuronConfig::from_json(core);
+        }
         cfg
     }
 }

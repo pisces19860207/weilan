@@ -103,6 +103,32 @@ pub fn evaluate_relationship(
     request: &RelationshipRequest,
     cfg: &MatchConfig,
 ) -> Result<RelationshipOutcome, RuleError> {
+    evaluate_relationship_with_readout(state, request, cfg, None)
+}
+
+/// 带核心角色 readout 偏置的关系判定：readout 只写入 notes 作为输入偏置读数，
+/// 不绕过 M2 状态机任何硬规则（4 不可逆、X→4′ 三条件、触发牌与冷却）。
+pub fn evaluate_relationship_with_readout(
+    state: &mut WorldState,
+    request: &RelationshipRequest,
+    cfg: &MatchConfig,
+    readout: Option<&crate::npc::CoreReadout>,
+) -> Result<RelationshipOutcome, RuleError> {
+    let mut outcome = evaluate_relationship_core(state, request, cfg)?;
+    if let Some(readout) = readout {
+        outcome.notes.push(format!(
+            "core_readout_bias_milli:{}",
+            readout.relationship_bias_milli()
+        ));
+    }
+    Ok(outcome)
+}
+
+fn evaluate_relationship_core(
+    state: &mut WorldState,
+    request: &RelationshipRequest,
+    cfg: &MatchConfig,
+) -> Result<RelationshipOutcome, RuleError> {
     if request.from_id.trim().is_empty() || request.to_id.trim().is_empty() {
         return Err(RuleError::new(
             codes::RELATIONSHIP_ERROR,

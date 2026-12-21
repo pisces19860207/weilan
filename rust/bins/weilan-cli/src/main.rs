@@ -1028,6 +1028,30 @@ fn cmd_sim_smoke(args: &[String]) -> i32 {
         "player_location".to_string(),
         player_location.map(Json::from).unwrap_or(Json::Null),
     );
+    // 核心角色小核心数量与 readout 摘要（只给粗粒度标签与 5 标量，不含 256 维原始状态）。
+    out.insert(
+        "core_count".to_string(),
+        Json::from_u64(sim.core_neurons.len() as u64),
+    );
+    let mut core_summary = Map::new();
+    for (entity_id, readout) in &sim.core_readouts {
+        let core = sim
+            .core_neurons
+            .values()
+            .find(|c| &c.entity_id == entity_id);
+        let mut item = Map::new();
+        if let Some(core) = core {
+            item.insert("tier".to_string(), Json::from(core.tier.as_str()));
+            item.insert("size".to_string(), Json::from_u64(core.size as u64));
+        }
+        item.insert(
+            "summary_label".to_string(),
+            Json::from(readout.summary_label()),
+        );
+        item.insert("readout".to_string(), readout.to_json());
+        core_summary.insert(entity_id.clone(), Json::Object(item));
+    }
+    out.insert("core_readouts".to_string(), Json::Object(core_summary));
     // 让未使用导入保持可读（供后续扩展）。
     let _ = NpcAutonomyContext {
         seed: String::new(),
