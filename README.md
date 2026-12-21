@@ -1,2 +1,54 @@
-# weilan
-微澜 Weilan — Android 互动叙事 App：Rust 世界模型内核（唯一事实权威）+ Kotlin/Jetpack Compose UI + 类酒馆生态兼容层；设计稿 `docs/设计稿索引.md`.
+# 微澜 Weilan
+
+Android 独立互动叙事 App：**Rust 世界模型内核（唯一事实权威）＋ Kotlin / Jetpack Compose UI ＋ 类酒馆生态兼容层**。
+
+- 唯一游玩形态：**一个聊天框的角色扮演**；角色卡、多角色群聊、Persona、多本世界书、可选世界卡都是同一聊天框的挂载能力。
+- 世界模型负责世界状态、时间、事件、NPC 自治、系统结算、回复草稿/提交、分支与随机数；LLM 只叙事、只提议。
+- **无网络或无可达 LLM 后端不能游玩**；LLM 失败保持状态并提示重试，绝不伪造 AI 回复。
+- v1 的 LLM 接入只做 **OpenAI 兼容 Chat Completions**。
+
+## 当前状态
+
+| 项 | 状态 |
+|---|---|
+| 架构与产品规范 | 设计稿 **v1.70** 已定稿（见 [`docs/设计稿索引.md`](docs/设计稿索引.md)） |
+| 代码 | 尚未开工，下一步 **M0 规格冻结** |
+| 建议开工顺序 | `M0 → M1 → M2 → M4 → M3 → M5 → M7`；M6 可在 M1 后并行 |
+
+## 先读这五份
+
+| 想知道 | 读 |
+|---|---|
+| 开工前必须做什么（短入口） | [`AGENTS.md`](AGENTS.md) |
+| 每一步怎么开工、怎么交付 | [`docs/开工纪律.md`](docs/开工纪律.md) |
+| 完整工作纪律与边界 | [`docs/工作纪律.md`](docs/工作纪律.md) |
+| 每条规矩的依据、机制、复核周期 | [`docs/制度总账.md`](docs/制度总账.md) |
+| 现在谁在改哪些文件（文件租约） | [`docs/在飞.md`](docs/在飞.md) |
+
+## 开工唯一入口
+
+```powershell
+cd C:\Users\guoli\AndroidStudioProjects\weilan
+python tools\preflight.py -k <功能关键词> -p <你打算新增或修改的文件>
+```
+
+退出码 `0` 可开工；`1` 有阻塞项，先处理它列出来的内容。首次克隆后先执行：
+
+```powershell
+python tools\preflight.py --install-hooks
+```
+
+## 目标目录（M0 起逐步落地）
+
+```text
+rust/                  # Rust workspace：world-core / world-store / world-card / world-lore /
+                       # world-character / world-sim / world-rules / world-narrate / world-patch / weilan-ffi / weilan-mcp
+app/                   # Android App：Kotlin + Jetpack Compose
+spec/schema/           # JSON Schema 与测试夹具
+docs/                  # 纪律、制度总账、在飞、设计稿索引、版本报告
+tools/                 # 随代码走、要过 review 的工具与钩子
+```
+
+## 一句话纪律
+
+**先同步、先查重、开分支、写租约；世界状态只走 `commit_turn`；交付带证据，收工交清洁回执。**

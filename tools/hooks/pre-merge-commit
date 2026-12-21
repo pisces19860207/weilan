@@ -1,0 +1,14 @@
+#!/bin/sh
+# 微澜 pre-merge-commit：把合并提交转交给 pre-commit 检查（合并提交允许 main）
+# 由 tools/preflight.py --install-hooks 安装。
+
+if [ "${WEILAN_HOOK_BYPASS:-0}" = "1" ]; then
+  echo "[weilan hook] WEILAN_HOOK_BYPASS=1：已跳过 pre-merge-commit 检查"
+  exit 0
+fi
+
+if [ -x .git/hooks/pre-commit ] || [ -x "$(git rev-parse --git-dir)/hooks/pre-commit" ]; then
+  HOOK="$(git rev-parse --git-dir)/hooks/pre-commit"
+  WEILAN_IN_MERGE=1 exec "$HOOK"
+fi
+exit 0

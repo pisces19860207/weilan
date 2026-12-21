@@ -1,0 +1,13 @@
+# 微澜工具目录
+
+- `tools/preflight.py`：开工前唯一检查入口。纯 Python 标准库。
+  - `python tools/preflight.py -k <关键词> -p <路径>`：同步检查 / 分支检查 / 关键词反查 / 禁止入库文件检查。
+  - `python tools/preflight.py --install-hooks`：安装 `tools/hooks/*` 到 `.git/hooks/`。
+  - `python tools/preflight.py doctor`：关键文件、钩子一致性、已跟踪 forbidden 文件体检。
+- `tools/hooks/pre-commit`：拦截 main 直提交、禁止入库文件、明显脚本内容。
+- `tools/hooks/pre-merge-commit`：合并提交转交 pre-commit 检查（放行合并路径）。
+
+规矩：
+
+- 工具跟代码走、要过 review；一次性脚本放临时目录，用完删除或归档，不留根目录。
+- 新造/更新工具必须在本文件或 `docs/制度总账.md` 补一行说明。

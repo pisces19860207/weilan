@@ -1,0 +1,57 @@
+#!/bin/sh
+# 微澜 pre-commit 闸：main 直提交拦截 + 禁止入库文件 + 明显脚本内容提示
+# 由 tools/preflight.py --install-hooks 安装。绕过：WEILAN_HOOK_BYPASS=1（须在提交信息写明原因）
+
+if [ "${WEILAN_HOOK_BYPASS:-0}" = "1" ]; then
+  echo "[weilan hook] WEILAN_HOOK_BYPASS=1：已跳过 pre-commit 检查（请在提交信息写明原因）"
+  exit 0
+fi
+
+STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -z "$STAGED" ] && exit 0
+
+BLOCK=0
+
+# 闸 1：main 上禁止直接提交（合并提交放行）
+if [ -d .git ]; then
+  GIT_DIR_PATH=".git"
+else
+  GIT_DIR_PATH="$(git rev-parse --git-dir 2>/dev/null)"
+fi
+BRANCH=$(git symbolic-ref --short -q HEAD || true)
+if [ "$BRANCH" = "main" ] && [ "${WEILAN_IN_MERGE:-0}" != "1" ] && [ -z "${MERGE_HEAD:-}" ] && [ ! -f "$GIT_DIR_PATH/MERGE_HEAD" ]; then
+  echo "[weilan hook] FAIL：禁止在 main 上直接提交。请开分支/工作树，或用 merge --no-ff。"
+  BLOCK=1
+fi
+
+# 闸 2：禁止入库文件
+for f in $STAGED; do
+  base=$(basename "$f")
+  case "$f" in
+    .env|.env.*|local.properties|secrets/*|saves/*|*.keystore|*.jks|*.p12|*.pem|*.key|*.db|*.sqlite|*.sqlite3|*.zip)
+      echo "[weilan hook] FAIL：禁止入库文件被暂存：$f"
+      BLOCK=1
+      ;;
+    id_rsa*)
+      echo "[weilan hook] FAIL：禁止入库文件被暂存：$f"
+      BLOCK=1
+      ;;
+  esac
+done
+
+# 闸 3：明显脚本型内容提示（允许在文档里说明“禁止”，这里只拦可疑代码/配置文件）
+for f in $STAGED; do
+  case "$f" in
+    tools/*|*.md|*.txt) continue ;;
+  esac
+  if git show ":$f" 2>/dev/null | grep -E -q 'child_process|dangerouslySetInnerHTML|document\.cookie|WScript\.Shell|STscript'; then
+    echo "[weilan hook] FAIL：暂存文件出现可疑脚本内容（微澜不运行任意 JS/STscript）：$f"
+    BLOCK=1
+  fi
+done
+
+if [ "$BLOCK" -ne 0 ]; then
+  echo "[weilan hook] 提交被拦截。规则见 AGENTS.md 与 docs/工作纪律.md。"
+  exit 1
+fi
+exit 0

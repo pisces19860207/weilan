@@ -1,0 +1,85 @@
+# 构建产物
+build/
+**/build/
+target/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+*.so
+*.a
+*.rlib
+*.d
+*.class
+*.dex
+*.bin
+*.profraw
+*.profdata
+
+# 本地配置与密钥（永不入库）
+local.properties
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+*.crt
+id_rsa*
+secrets/
+credentials.json
+service-account*.json
+
+# IDE / 系统
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.bak
+*.tmp
+*.log
+capture/
+.cxx/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 用户数据 / 存档 / 内容素材（不进仓库）
+saves/
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.zip
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.mp3
+*.wav
+*.mp4
+*.webm
+*.ttf
+*.otf
+
+# 允许仓库文档与架构图使用少量图片时，按具体路径取消忽略
+!docs/**/*.png
+!docs/**/*.jpg
+!docs/**/*.jpeg
+!docs/**/*.svg
+
+# 临时与工具
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.o
+*.obj
