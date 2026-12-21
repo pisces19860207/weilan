@@ -7,6 +7,9 @@ publish.workspace = true
 
 [dependencies]
 world-card = { path = "../../crates/world-card" }
+world-character = { path = "../../crates/world-character" }
 world-core = { path = "../../crates/world-core" }
 world-lore = { path = "../../crates/world-lore" }
+world-rules = { path = "../../crates/world-rules" }
+world-sim = { path = "../../crates/world-sim" }
 world-store = { path = "../../crates/world-store" }

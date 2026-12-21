@@ -7,8 +7,11 @@ name = "weilan-cli"
 version = "0.1.0"
 dependencies = [
  "world-card",
+ "world-character",
  "world-core",
  "world-lore",
+ "world-rules",
+ "world-sim",
  "world-store",
 ]
 
@@ -74,10 +77,23 @@ dependencies = [
 [[package]]
 name = "world-rules"
 version = "0.1.0"
+dependencies = [
+ "world-character",
+ "world-core",
+ "world-lore",
+ "world-narrate",
+ "world-patch",
+]
 
 [[package]]
 name = "world-sim"
 version = "0.1.0"
+dependencies = [
+ "world-core",
+ "world-lore",
+ "world-rules",
+ "world-store",
+]
 
 [[package]]
 name = "world-store"

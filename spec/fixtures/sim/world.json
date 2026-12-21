@@ -1,0 +1,41 @@
+{
+  "world_id": "world:sim:weilan-harbor",
+  "seed": "sim-seed-001",
+  "rev": 0,
+  "tick": 0,
+  "clock_minutes": 300,
+  "variables": {
+    "world": {
+      "location": "码头",
+      "time_minutes": 300
+    }
+  },
+  "entities": {
+    "player": {
+      "schema_version": 1,
+      "role_type": "character",
+      "identity": {
+        "name": "沈砚",
+        "age": 24
+      },
+      "dynamic_state": {
+        "location": "码头",
+        "physiology": {
+          "fatigue": 20,
+          "sleepiness": 15,
+          "hunger": 25,
+          "thirst": 20,
+          "pain": 0,
+          "injury": 0,
+          "bleeding": 0,
+          "body_temp_c_x10": 365,
+          "heart_rate": 72,
+          "respiration": 14
+        }
+      }
+    }
+  },
+  "relationships": {},
+  "events": [],
+  "counters": {}
+}

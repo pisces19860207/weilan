@@ -529,6 +529,58 @@ impl SaveStore {
             event_rows: count("SELECT COUNT(*) FROM event_log")?,
         })
     }
+
+    /// 读取 M3 模拟运行态 JSON（未落盘返回 None）。
+    pub fn load_sim_state_json(&self) -> Result<Option<String>, StoreError> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare("SELECT state_json FROM sim_state WHERE id = 1")?;
+        if stmt.step()? == Step::Row {
+            Ok(Some(stmt.column_text(0)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// 读取全部 SystemEvent（按写入顺序 event_id 稳定排序）。
+    pub fn load_system_events(&self) -> Result<Vec<Json>, StoreError> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT payload_json FROM system_events ORDER BY created_at ASC, event_id ASC",
+        )?;
+        let mut out = Vec::new();
+        while stmt.step()? == Step::Row {
+            let raw = stmt.column_text(0);
+            let parsed = parse_str(&raw)
+                .map_err(|err| StoreError::io(format!("SystemEvent JSON 损坏：{err}")))?;
+            out.push(parsed);
+        }
+        Ok(out)
+    }
+
+    /// 读取已落盘的 dedupe_key 集合（存档内唯一）。
+    pub fn system_event_dedupe_keys(
+        &self,
+    ) -> Result<std::collections::BTreeSet<String>, StoreError> {
+        let conn = self.conn()?;
+        let mut stmt =
+            conn.prepare("SELECT dedupe_key FROM system_events WHERE dedupe_key IS NOT NULL")?;
+        let mut out = std::collections::BTreeSet::new();
+        while stmt.step()? == Step::Row {
+            out.insert(stmt.column_text(0));
+        }
+        Ok(out)
+    }
+
+    /// SystemEvent 行数读数。
+    pub fn system_event_count(&self) -> Result<u64, StoreError> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare("SELECT COUNT(*) FROM system_events")?;
+        if stmt.step()? == Step::Row {
+            Ok(stmt.column_i64(0).max(0) as u64)
+        } else {
+            Ok(0)
+        }
+    }
 }
 
 impl<'a> Tx<'a> {
@@ -589,6 +641,105 @@ impl<'a> Tx<'a> {
         )?;
         stmt.bind_text(1, key)?;
         stmt.bind_text(2, value)?;
+        stmt.execute()
+    }
+
+    /// 事务内写入 M3 模拟运行态（单行快照；供快照/回滚/重开复原）。
+    pub fn save_sim_state(
+        &self,
+        world_id: &str,
+        tick: u64,
+        state_json: &str,
+    ) -> Result<(), StoreError> {
+        let mut stmt = self.prepare(
+            "INSERT INTO sim_state(id, world_id, tick, state_json, updated_at) \
+             VALUES(1, ?1, ?2, ?3, ?4) \
+             ON CONFLICT(id) DO UPDATE SET world_id = excluded.world_id, \
+             tick = excluded.tick, state_json = excluded.state_json, updated_at = excluded.updated_at",
+        )?;
+        stmt.bind_text(1, world_id)?;
+        stmt.bind_i64(2, tick as i64)?;
+        stmt.bind_text(3, state_json)?;
+        stmt.bind_text(4, &now_iso8601())?;
+        stmt.execute()
+    }
+
+    /// 事务内写入 SystemEvent（符合 system-event.v1.json；dedupe_key 存档内唯一，重复返回 Conflict）。
+    pub fn insert_system_event(&self, event: &Json, created_at: &str) -> Result<(), StoreError> {
+        let event_id = event
+            .get("event_id")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| StoreError::validation("SystemEvent 缺少 event_id"))?;
+        let system_id = event
+            .get("system_id")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| StoreError::validation("SystemEvent 缺少 system_id"))?;
+        let world_id = event
+            .get("world_id")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| StoreError::validation("SystemEvent 缺少 world_id"))?;
+        let epoch = event
+            .get("epoch")
+            .and_then(Json::as_u64)
+            .filter(|e| *e >= 1)
+            .ok_or_else(|| StoreError::validation("SystemEvent epoch 必须是 >=1 的整数"))?;
+        let event_type = event
+            .get("type")
+            .and_then(Json::as_str)
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "settlement" | "task_update" | "reward" | "penalty" | "alert" | "system"
+                )
+            })
+            .ok_or_else(|| StoreError::validation("SystemEvent type 非法"))?;
+        let title = event
+            .get("title")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| StoreError::validation("SystemEvent 缺少 title"))?;
+        let visibility = event
+            .get("visibility")
+            .and_then(Json::as_str)
+            .filter(|s| matches!(*s, "player" | "character" | "hidden"))
+            .ok_or_else(|| StoreError::validation("SystemEvent visibility 非法"))?;
+        let dedupe_key = event.get("dedupe_key").and_then(Json::as_str);
+        // 应用层先查重，返回稳定 Conflict（不泄露 SQL）。
+        {
+            let mut stmt = self.prepare("SELECT 1 FROM system_events WHERE event_id = ?1")?;
+            stmt.bind_text(1, event_id)?;
+            if stmt.step()? == Step::Row {
+                return Err(StoreError::conflict("SystemEvent event_id 重复"));
+            }
+        }
+        if let Some(key) = dedupe_key {
+            let mut stmt = self.prepare("SELECT 1 FROM system_events WHERE dedupe_key = ?1")?;
+            stmt.bind_text(1, key)?;
+            if stmt.step()? == Step::Row {
+                return Err(StoreError::conflict("SystemEvent dedupe_key 已存在"));
+            }
+        }
+        let mut stmt = self.prepare(
+            "INSERT INTO system_events(event_id, system_id, world_id, epoch, event_type, title, \
+             visibility, dedupe_key, created_at, payload_json) \
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        )?;
+        stmt.bind_text(1, event_id)?;
+        stmt.bind_text(2, system_id)?;
+        stmt.bind_text(3, world_id)?;
+        stmt.bind_i64(4, epoch as i64)?;
+        stmt.bind_text(5, event_type)?;
+        stmt.bind_text(6, title)?;
+        stmt.bind_text(7, visibility)?;
+        match dedupe_key {
+            Some(key) => stmt.bind_text(8, key)?,
+            None => stmt.bind_null(8)?,
+        }
+        stmt.bind_text(9, created_at)?;
+        stmt.bind_text(10, &event.to_json_string())?;
         stmt.execute()
     }
 }

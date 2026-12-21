@@ -272,6 +272,34 @@ INSERT INTO save_meta(key, value) VALUES ('schema_version', '3')
   ON CONFLICT(key) DO UPDATE SET value = excluded.value;
 ",
     },
+    Migration {
+        version: 4,
+        name: "save_sim_rules_v4",
+        sql: "
+CREATE TABLE IF NOT EXISTS sim_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  world_id TEXT NOT NULL,
+  tick INTEGER NOT NULL,
+  state_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS system_events (
+  event_id TEXT PRIMARY KEY,
+  system_id TEXT NOT NULL,
+  world_id TEXT NOT NULL,
+  epoch INTEGER NOT NULL,
+  event_type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  visibility TEXT NOT NULL,
+  dedupe_key TEXT UNIQUE,
+  created_at TEXT NOT NULL,
+  payload_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_system_events_system ON system_events(system_id, dedupe_key);
+INSERT INTO save_meta(key, value) VALUES ('schema_version', '4')
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+",
+    },
 ];
 
 /// content.db 的迁移列表。

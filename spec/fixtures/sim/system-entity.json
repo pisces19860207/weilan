@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "system_id": "sys-harbor",
+  "display_name": "码头行会",
+  "broadcast_format": "【{system}】{title}",
+  "display_hint": "行会账簿上的数字未必及时，但真实奖惩永远按行会记录结算。",
+  "visibility": "player",
+  "initial_state": {
+    "points": 0,
+    "supplies": 10
+  },
+  "rules": [
+    {
+      "rule_id": "daily-stipend",
+      "title": "每日工钱",
+      "event_type": "settlement",
+      "settlement": "daily",
+      "trigger": {"kind": "time", "every_minutes": 1440, "start_minute": 0},
+      "effects": [
+        {"var": "points", "op": "add", "value": 5},
+        {"var": "supplies", "op": "add", "value": 1, "max": 20}
+      ],
+      "reward_label": "工钱 +5",
+      "priority": 10
+    },
+    {
+      "rule_id": "help-dock",
+      "title": "帮忙卸货",
+      "event_type": "reward",
+      "settlement": "after_action",
+      "trigger": {"kind": "action", "action": "help_unload"},
+      "effects": [
+        {"var": "points", "op": "add", "value": 10},
+        {"var": "supplies", "op": "sub", "value": 1, "min": 0}
+      ],
+      "reward_label": "行会记功 +10",
+      "cooldown_minutes": 60,
+      "max_triggers": 3,
+      "priority": 20
+    },
+    {
+      "rule_id": "caught-stealing",
+      "title": "私拿货物",
+      "event_type": "penalty",
+      "settlement": "after_action",
+      "trigger": {"kind": "action", "action": "steal_goods"},
+      "effects": [
+        {"var": "points", "op": "sub", "value": 8, "min": 0}
+      ],
+      "penalty_label": "罚扣 8 点",
+      "reliable_display": false,
+      "display": "账簿上只写了「风大，货物受潮」",
+      "priority": 30
+    },
+    {
+      "rule_id": "supplies-low",
+      "title": "库存告急",
+      "event_type": "alert",
+      "settlement": "tick",
+      "trigger": {"kind": "attribute_threshold", "variable": "supplies", "op": "<=", "value": 5},
+      "effects": [
+        {"var": "points", "op": "sub", "value": 2, "min": 0}
+      ],
+      "penalty_label": "补货支出 2",
+      "cooldown_minutes": 120,
+      "priority": 40
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "relationships": [
+    {
+      "from": "player",
+      "to": "npc:npc-linwan",
+      "stage": 1,
+      "trigger_cards": [],
+      "history": []
+    },
+    {
+      "from": "player",
+      "to": "npc:npc-zhoushu",
+      "stage": 0,
+      "trigger_cards": [],
+      "history": []
+    }
+  ]
+}
