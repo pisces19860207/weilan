@@ -1,7 +1,49 @@
-//! 微澜 现实通用规则、题材模块与系统实体结算（M3 落地）。
+//! 微澜现实通用规则、世界书 NPC 解析/自治、系统实体结算、生理/关系桥接、感知隔离与基础科学最小底座（M3）。
 //!
-//! M0 仅建立 workspace 空壳与公开 crate 名；具体实现留待对应里程碑。
+//! 零第三方依赖（仅依赖 workspace 内 crate），保持 `#![forbid(unsafe_code)]`；
+//! 不写死题材规则、不碰 LLM、不直连 UI；所有推演确定性、由世界模型显式驱动。
 #![forbid(unsafe_code)]
+
+pub mod error;
+pub mod npc;
+pub mod perception;
+pub mod physiology;
+pub mod relationship;
+pub mod rule;
+pub mod science;
+pub mod system;
 
 /// 供 M0 workspace 冒烟测试引用的 crate 标识。
 pub const CRATE_NAME: &str = "world-rules";
+
+pub use error::{RuleError, codes};
+pub use npc::{
+    NeuronSink, NpcAction, NpcAutonomyContext, NpcAutonomyOptions, NpcAutonomyOutcome,
+    NpcCleanupReport, NpcImportOutcome, NpcMappingReport, NpcProfile, NpcScheduleSlot, NpcSource,
+    ParsedNpc, advance_npc_autonomy, is_npc_entry, parse_npc_entry, register_lore_npcs,
+    unregister_lore_npcs,
+};
+pub use perception::{PerceptionFilter, PlayerView, build_player_view, learn_event_from_log};
+pub use physiology::{
+    PhysiologyUpdateContext, PhysiologyUpdateOutcome, PhysiologyUpdateRecord, update_physiology,
+};
+pub use relationship::{
+    RelationshipAction, RelationshipOutcome, RelationshipRequest, evaluate_relationship,
+};
+pub use rule::{RuleCategory, RuleContext, RuleMeta, RuleOutput, RuleRegistry};
+pub use science::{
+    Aabb, Activity, Calendar, Clock, CollisionTier, DayPhase, Direction8, DurationUnit,
+    Environment, FixedClock, FixedPoint, LengthUnit, MassUnit, PhysiologyInputs, PhysiologyOutcome,
+    PhysiologyState, Point2, Precipitation, ScienceReadout, box_volume_cm3,
+    celsius_x10_to_fahrenheit_x10, clamp_i64, clamp_unit, context_rng, convert_duration,
+    convert_length, convert_mass, decay_cooldown, direction8, distance_cm,
+    evaporation_rate_permille, fall_tier, free_fall_speed_cm_s, isqrt_u128, kinematics_1d_cm,
+    lerp_milli, line_of_sight, permille, reachable, roll_percent, segment_intersects_aabb,
+    segments_intersect, step_physiology, weighted_pick, wind_chill_c_x10, within_radius,
+    within_tolerance,
+};
+pub use system::{
+    Effect, EffectOp, SettleContext, SettlementBatch, SettlementOutcome, SettlementTiming,
+    SystemAction, SystemEntity, SystemEventType, SystemRule, SystemRuntime, SystemVisibility,
+    TriggerKind, TriggerSpec, settle_all_systems, settle_system,
+};

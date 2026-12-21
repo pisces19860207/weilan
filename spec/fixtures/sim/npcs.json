@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "lore_id": "lore-sim-harbor",
+  "scope": "world",
+  "entries": [
+    {
+      "id": "npc-linwan",
+      "keys": ["林晚"],
+      "aliases": [],
+      "conditions": {},
+      "priority": 80,
+      "content": "码头茶摊的年轻掌柜，天不亮就开张，记性好，嘴也严。",
+      "npc": {
+        "npc_id": "npc-linwan",
+        "name": "林晚",
+        "age": 23,
+        "occupation": "茶摊掌柜",
+        "residence": "码头",
+        "personality": "细心、戒备",
+        "speech_style": "慢声细语，喜欢反问",
+        "location": "码头",
+        "relationships": ["周叔：常来喝茶的船工"],
+        "secrets": ["替人保管一只旧木匣"],
+        "goals": ["攒钱赎回父亲的船"],
+        "routine": ["清晨烧水", "午后理账"],
+        "schedule": [
+          {"start_minute": 0, "end_minute": 360, "activity": "准备茶摊", "location": "码头"},
+          {"start_minute": 360, "end_minute": 1080, "activity": "看摊", "location": "码头"},
+          {"start_minute": 1080, "end_minute": 1440, "activity": "回家理账", "location": "码头"}
+        ]
+      }
+    },
+    {
+      "id": "npc-zhoushu",
+      "keys": ["周叔"],
+      "aliases": [],
+      "conditions": {},
+      "priority": 70,
+      "content": "老船工，寡言，夜里常去旧灯塔附近收网。",
+      "npc": {
+        "npc_id": "npc-zhoushu",
+        "name": "周叔",
+        "occupation": "船工",
+        "residence": "西堤",
+        "personality": "寡言、固执",
+        "speech_style": "一句话不超过十个字",
+        "location": "西堤",
+        "relationships": ["林晚：像自家侄女"],
+        "goals": ["修好旧渔船"],
+        "routine": ["清晨修船", "夜里收网"],
+        "schedule": [
+          {"start_minute": 0, "end_minute": 300, "activity": "收网", "location": "旧灯塔"},
+          {"start_minute": 300, "end_minute": 1020, "activity": "修船", "location": "西堤"},
+          {"start_minute": 1020, "end_minute": 1440, "activity": "夜间收网", "location": "旧灯塔"}
+        ]
+      }
+    },
+    {
+      "id": "npc-ali",
+      "keys": ["阿黎"],
+      "aliases": [],
+      "conditions": {},
+      "priority": 60,
+      "content": "外来跑腿的年轻人，消息灵通，行踪不定。",
+      "npc": {
+        "npc_id": "npc-ali",
+        "name": "阿黎",
+        "age": 19,
+        "occupation": "跑腿",
+        "residence": "旧码头",
+        "personality": "活泼、嘴快",
+        "speech_style": "语速飞快，爱凑近说话",
+        "location": "旧码头",
+        "goals": ["打听到出港的路"],
+        "schedule": [
+          {"start_minute": 0, "end_minute": 300, "activity": "睡觉", "location": "旧码头"},
+          {"start_minute": 300, "end_minute": 1200, "activity": "替人送信", "location": "集市"},
+          {"start_minute": 1200, "end_minute": 1440, "activity": "串联消息", "location": "旧码头"}
+        ]
+      }
+    }
+  ]
+}

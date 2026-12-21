@@ -3,6 +3,16 @@
 - 初始化微澜仓库：按主仓证道（zhengdao）的纪律建立 `AGENTS.md`、`docs/工作纪律.md`、`docs/开工纪律.md`、`docs/制度总账.md`、`docs/在飞.md`、`docs/设计稿索引.md` 与 `tools/preflight.py`、`tools/hooks/pre-commit`。
 - 设计基线：微澜设计稿 v1.70（SillyTavern 生态对齐与简化边界）。
 
+## 2026-12-22 · M3 世界推演（M3-SIM）
+
+- `world-sim`（零第三方依赖，`#![forbid(unsafe_code)]`）：混合世界模型运行时——`SimConfig`（默认 tick 1 世界分钟、焦点半径 300000cm、焦点上限 8、LIF 阈值/泄漏/不应期 3、fan-in 上限 8、RateField 泄漏/慢自兴奋/延迟 2 tick 等，全部可序列化可调）；`NeuronRegistry`（一个 NPC = 一个居民代理神经元，`BTreeMap` 稳定序，实现 `NeuronSink`）；`RateField` 全量背景（泄漏 + 慢自兴奋带地板 + 延迟自连接）；`SpikeField` 稀疏 LIF 焦点（只更新焦点集合、放电只改激活/排序不改世界事实）；`SnnRanker`（分数降序、同分 `node_id` 升序）；`FocusScheduler`（确定性队列 + 焦点选择，LOD 仅为背景/焦点调度分层，**不做低端关闭 SNN 降级开关**）；`sim_tick` / `advance_ticks` / `catch_up` 离散推进；`commit_sim_outcome` 独立 sim/settlement 单事务；`SimState` 可序列化随存档持久化。
+- `world-rules`（零第三方依赖，`#![forbid(unsafe_code)]`）：`RuleRegistry::default_reality()` 现实通用规则 + `register_themed_rule` 题材规则挂载；世界书 NPC 解析（`parse_npc_entry` / `register_lore_npcs` / `unregister_lore_npcs`，缺字段留白/软设定、映射报告含来源、卸载清理无残留）；NPC 自治（日程/状态/事件写日志，玩家不可见事件不进 `PlayerView`）；SystemEntity 解析与结算（`settle_system` / `settle_all_systems`，Schema 合法 `SystemEvent`、`dedupe_key` 唯一、冷却/上限、真实数值与显示文案分离、未声明规则无结算权）；`update_physiology`（有界、不改静态档案、未填不补造）；`evaluate_relationship`（复用 M2 `RelationshipTrack` 与 `match()`，4 不可逆、X→4′ 三条件）；`PerceptionFilter` / `build_player_view` / `learn_event_from_log`（`PlayerView` 可转 M4 `StateSlice`）；`science` 六类确定性原语（定点/单位、`FixedClock` + 显式 dt、几何、环境、生理读数、`WorldRng` 概率表）。
+- `world-store` v4：`save_<id>.db` 增 `sim_state` 与 `system_events`（`dedupe_key UNIQUE` + 索引）；`Tx::{save_sim_state, insert_system_event}`；`SaveStore::{load_sim_state_json, load_system_events, system_event_dedupe_keys, system_event_count}`；旧 v1/v2/v3 库自动升级；原迁移链长度断言同步改为 4。
+- 夹具：新增 `spec/fixtures/sim/{world.json,npcs.json,system-entity.json,relationships.json}`；未改 M0 manifest。
+- `weilan-cli`：新增 `sim-smoke` 无头验收命令（`--fixture-dir` / `--ticks` / `--seed` / `--no-player-action`），不调 LLM、不联网。
+- 测试：新增 16 个（world-rules 8、world-sim 7、world-store v4 1）；门禁 `fmt`/`clippy -D warnings`/`cargo test --workspace --all-features --offline` **147 passed / 0 failed**、`validate-fixtures` PASS 且 M0 报告无 diff、`ci_checks.py`/`check_ledger.py --selftest`/`check_ledger.py` 退出码 0；`rust/Cargo.lock` 仅本地 workspace 包。
+- 新增 [`docs/M3交付.md`](docs/M3交付.md)；同步 `docs/在飞.md`（M3-SIM 已销）、`docs/设计稿索引.md`、`README.md`；设计稿 v1.70 原文未改。
+
 ## 2026-12-21 · M4 叙事与候选提交（M4-NARRATE）
 
 - `world-core` 新增记录模型与稳定校验码：`PromptProfile`（固定四槽 + `author_note_depth` 0..=4，未知槽位拒绝）、`ConnectionProfile`（拒绝明文 `api_key`/`apiKey`/`password`，`api_base` 只接受 http/https）、`WorldEffect`、`TurnDraft`/`DraftStatus`、`ReplyVariant`/`ParseStatus`、`ChatMessage`/`MessageRole`、`MemorySummary`、`LoreActivation`。

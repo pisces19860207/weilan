@@ -459,7 +459,8 @@ fn render_report(
 }
 
 fn usage() -> &'static str {
-    "用法：\n  weilan-cli validate-fixtures [--report <path>]\n  weilan-cli import-card --store <dir> --file <path> [--report <path>]\n  weilan-cli import-lorebook --store <dir> --file <path> [--card-id <id>]\n  weilan-cli list-cards --store <dir>\n  weilan-cli remove-card --store <dir> --card-id <id>\n  weilan-cli replay-hash --store <dir> --save-id <id> [--seed <seed>] [--steps <n>]\n  weilan-cli sqlite-version"
+    "用法：\n  weilan-cli validate-fixtures [--report <path>]\n  weilan-cli import-card --store <dir> --file <path> [--report <path>]\n  weilan-cli import-lorebook --store <dir> --file <path> [--card-id <id>]\n  weilan-cli list-cards --store <dir>\n  weilan-cli remove-card --store <dir> --card-id <id>\n  weilan-cli replay-hash --store <dir> --save-id <id> [--seed <seed>] [--steps <n>]\n  weilan-cli sqlite-version
+  weilan-cli sim-smoke [--fixture-dir <dir>] [--ticks <n>] [--seed <seed>] [--no-player-action]"
 }
 
 /// 解析 `--flag value` 形式的参数（值缺失或未知参数视为用法错误）。
@@ -798,6 +799,247 @@ fn cmd_sqlite_version(_args: &[String]) -> i32 {
     }
 }
 
+/// 无头世界推演冒烟：固定夹具跑 N tick，输出稳定读数（不调用 LLM、不联网、不伪造回复）。
+fn cmd_sim_smoke(args: &[String]) -> i32 {
+    use std::collections::BTreeMap as Map;
+    use world_core::WorldState;
+    use world_rules::npc::{NpcAutonomyContext, register_lore_npcs};
+    use world_rules::perception::{PerceptionFilter, build_player_view};
+    use world_rules::system::SystemEntity;
+    use world_sim::{SimConfig, SimState, SimTickInput, sim_tick};
+    let mut fixture_dir: Option<PathBuf> = None;
+    let mut ticks: u64 = 10;
+    let mut seed_override: Option<String> = None;
+    let mut no_player_action = false;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--fixture-dir" => match iter.next() {
+                Some(v) => fixture_dir = Some(PathBuf::from(v)),
+                None => {
+                    eprintln!("--fixture-dir 需要一个路径");
+                    return 2;
+                }
+            },
+            "--ticks" => match iter.next().and_then(|v| v.parse::<u64>().ok()) {
+                Some(n) if (1..=10_000).contains(&n) => ticks = n,
+                _ => {
+                    eprintln!("--ticks 需要 1..=10000 的整数");
+                    return 2;
+                }
+            },
+            "--seed" => match iter.next() {
+                Some(v) => seed_override = Some(v.to_string()),
+                None => {
+                    eprintln!("--seed 需要一个值");
+                    return 2;
+                }
+            },
+            "--no-player-action" => no_player_action = true,
+            other => {
+                eprintln!("未知参数：{other}");
+                return 2;
+            }
+        }
+    }
+    let root = repo_root();
+    let dir = fixture_dir.unwrap_or_else(|| root.join("spec/fixtures/sim"));
+    let dir = if dir.is_absolute() {
+        dir
+    } else {
+        root.join(dir)
+    };
+
+    let world_json = match read_json(&dir.join("world.json")) {
+        Ok(v) => v,
+        Err(err) => {
+            eprintln!("读取 world.json 失败：{err}");
+            return 1;
+        }
+    };
+    let mut world = match WorldState::from_json(&world_json) {
+        Ok(w) => w,
+        Err(err) => {
+            eprintln!("world.json 非法：{err}");
+            return 1;
+        }
+    };
+    if let Some(seed) = &seed_override {
+        world.seed = seed.clone();
+    }
+    let npcs_json = match read_json(&dir.join("npcs.json")) {
+        Ok(v) => v,
+        Err(err) => {
+            eprintln!("读取 npcs.json 失败：{err}");
+            return 1;
+        }
+    };
+    let lorebook = match world_lore::parse_lorebook(&npcs_json) {
+        Ok(book) => book,
+        Err(errors) => {
+            eprintln!("npcs.json 非法：{}", errors.join("; "));
+            return 1;
+        }
+    };
+    let cfg = SimConfig::default();
+    let mut sim = SimState::new(world.world_id.clone(), &cfg);
+    let import = match register_lore_npcs(
+        "card:sim-fixture",
+        &lorebook.lore_id,
+        &lorebook.entries,
+        &mut world,
+        &mut sim.registry,
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            eprintln!("NPC 导入失败：{err}");
+            return 1;
+        }
+    };
+    if let Ok(sys_json) = read_json(&dir.join("system-entity.json")) {
+        match SystemEntity::from_json(&sys_json) {
+            Ok(entity) => sim.register_system_entity(entity),
+            Err(err) => {
+                eprintln!("system-entity.json 非法：{err}");
+                return 1;
+            }
+        }
+    }
+    if let Ok(rel_json) = read_json(&dir.join("relationships.json")) {
+        if let Some(Json::Array(items)) = rel_json.get("relationships") {
+            for item in items {
+                if let Some(obj) = item.as_object() {
+                    let from = obj.get("from").and_then(Json::as_str).unwrap_or("player");
+                    let Some(to) = obj.get("to").and_then(Json::as_str) else {
+                        continue;
+                    };
+                    let key = format!("{from}->{to}");
+                    let mut track = BTreeMap::new();
+                    track.insert(
+                        "stage".to_string(),
+                        item.get("stage").cloned().unwrap_or(Json::from(0u64)),
+                    );
+                    track.insert(
+                        "trigger_cards".to_string(),
+                        item.get("trigger_cards")
+                            .cloned()
+                            .unwrap_or(Json::Array(vec![])),
+                    );
+                    track.insert(
+                        "history".to_string(),
+                        item.get("history").cloned().unwrap_or(Json::Array(vec![])),
+                    );
+                    world.relationships.insert(key, Json::Object(track));
+                }
+            }
+        }
+    }
+
+    let mut all_system_events: Vec<Json> = Vec::new();
+    let mut all_new_events: Vec<Json> = Vec::new();
+    let mut last_outcome = None;
+    for index in 1..=ticks {
+        let mut input = SimTickInput::idle();
+        if !no_player_action {
+            if index == 1 {
+                input.player_action = Some("help_unload".to_string());
+            } else if index == 2 {
+                input.player_action = Some("steal_goods".to_string());
+            }
+        }
+        match sim_tick(&mut world, &mut sim, &cfg, &input) {
+            Ok(outcome) => {
+                all_system_events.extend(outcome.system_events.clone());
+                all_new_events.extend(outcome.new_events.clone());
+                last_outcome = Some(outcome);
+            }
+            Err(err) => {
+                eprintln!("sim_tick 失败：{err}");
+                return 1;
+            }
+        }
+    }
+    let Some(last) = last_outcome else {
+        eprintln!("未执行任何 tick");
+        return 1;
+    };
+
+    let player_location = sim.player_location.clone();
+    let filter = PerceptionFilter {
+        player_id: "player".to_string(),
+        location: player_location.clone(),
+        ..PerceptionFilter::default()
+    };
+    let view = build_player_view(&world, &all_system_events, &filter);
+    let visible_events = view.visible_event_count();
+
+    let mut out = Map::new();
+    out.insert("command".to_string(), Json::from("sim-smoke".to_string()));
+    out.insert("seed".to_string(), Json::from(world.seed.clone()));
+    out.insert("ticks".to_string(), Json::from_u64(ticks));
+    out.insert("tick".to_string(), Json::from_u64(last.tick));
+    out.insert(
+        "clock_minutes".to_string(),
+        Json::from_u64(last.clock_minutes),
+    );
+    out.insert("time_text".to_string(), Json::from(last.time_text.clone()));
+    out.insert(
+        "state_hash".to_string(),
+        Json::from(last.state_hash.clone()),
+    );
+    out.insert(
+        "npc_count".to_string(),
+        Json::from_u64(sim.registry.len() as u64),
+    );
+    out.insert(
+        "npc_imported".to_string(),
+        Json::from_u64(import.registered_entity_ids.len() as u64),
+    );
+    out.insert(
+        "event_count".to_string(),
+        Json::from_u64(world.events.len() as u64),
+    );
+    out.insert(
+        "tick_event_count".to_string(),
+        Json::from_u64(all_new_events.len() as u64),
+    );
+    out.insert(
+        "system_event_count".to_string(),
+        Json::from_u64(all_system_events.len() as u64),
+    );
+    out.insert(
+        "player_visible_events".to_string(),
+        Json::from_u64(visible_events as u64),
+    );
+    out.insert(
+        "focus_nodes".to_string(),
+        Json::Array(last.focus_nodes.iter().cloned().map(Json::from).collect()),
+    );
+    out.insert(
+        "spiked_nodes".to_string(),
+        Json::Array(last.spiked_nodes.iter().cloned().map(Json::from).collect()),
+    );
+    out.insert(
+        "ranking".to_string(),
+        Json::Array(last.ranking.iter().map(|r| r.to_json()).collect()),
+    );
+    out.insert("stats".to_string(), last.stats.to_json());
+    out.insert(
+        "player_location".to_string(),
+        player_location.map(Json::from).unwrap_or(Json::Null),
+    );
+    // 让未使用导入保持可读（供后续扩展）。
+    let _ = NpcAutonomyContext {
+        seed: String::new(),
+        world_id: String::new(),
+        tick: 0,
+        clock_minutes: 0,
+        player_location: None,
+    };
+    println!("{}", Json::Object(out).to_json_string());
+    0
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
@@ -841,6 +1083,7 @@ fn main() {
         Some("list-cards") => cmd_list_cards(&args[1..]),
         Some("remove-card") => cmd_remove_card(&args[1..]),
         Some("replay-hash") => cmd_replay_hash(&args[1..]),
+        Some("sim-smoke") => cmd_sim_smoke(&args[1..]),
         Some("sqlite-version") => cmd_sqlite_version(&args[1..]),
         _ => {
             eprintln!("{}", usage());

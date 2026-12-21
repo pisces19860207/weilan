@@ -90,15 +90,15 @@ fn imports_v2_and_persists_across_reopen() {
         assert!(temp.exists("content.db"));
         assert!(temp.exists(&outcome.save_db));
         assert!(temp.exists(&outcome.assets_dir));
-        // 迁移已登记（content.db 版本 3：M1 v1 + M2 Persona 库 v2 + M4 叙事档案 v3）。
+        // 迁移已登记（content.db 版本 3：M1 v1 + M2 Persona 库 v2 + M4 叙事档案 v3；save 在 v3 基础上追加 M3 模拟 v4）。
         assert_eq!(
             crate::migration::schema_version(store.content.connection()).expect("迁移版本"),
             3
         );
         assert_eq!(
             crate::migration::save_migrations().len(),
-            3,
-            "save 迁移链含版本 1 + Persona 快照 v2 + M4 叙事草稿 v3"
+            4,
+            "save 迁移链含版本 1 + Persona 快照 v2 + M4 叙事草稿 v3 + M3 模拟/系统事件 v4"
         );
         // 内容库与存档库隔离：存档库在独立文件里。
         assert_ne!(outcome.save_db, "content.db");
@@ -1038,4 +1038,105 @@ fn v3_migration_upgrades_v2_content_and_save_databases() {
     let save = store.open_save("save-legacy").expect("重开 save db");
     assert!(save.load_draft("draft-000001").unwrap().is_some());
     assert_eq!(save.load_state().unwrap().unwrap().rev, 2);
+}
+
+#[test]
+fn v4_sim_state_and_system_event_dedupe_with_auto_upgrade_from_v3() {
+    use crate::migration::{apply_migrations, save_migrations, schema_version};
+    use crate::save::{SaveStore, save_db_path};
+    use crate::sqlite_ffi::Connection;
+    use world_core::json::parse_str;
+
+    let temp = TempDir::new("sim-v4");
+    let root = temp.path();
+    // 先手工建一个 v3 旧存档库，再用 SaveStore 打开自动升级到 v4。
+    {
+        let conn = Connection::open(&save_db_path(root, "save-v4")).expect("旧 v3 存档");
+        let v3: Vec<_> = save_migrations()
+            .iter()
+            .copied()
+            .filter(|m| m.version <= 3)
+            .collect();
+        assert_eq!(apply_migrations(&conn, &v3).unwrap(), 3);
+        assert_eq!(schema_version(&conn).unwrap(), 3);
+    }
+    let mut save = SaveStore::open(root, "save-v4").expect("自动升级到 v4");
+    let ev1 = parse_str(
+        r#"{"schema_version":1,"event_id":"sysev-v4-1","system_id":"sys-a","world_id":"w1","epoch":1,"type":"reward","title":"奖励","created_at":"2026-01-01T00:00:00Z","visibility":"player","dedupe_key":"dedupe-1"}"#,
+    )
+    .unwrap();
+    let ev1_same_dedupe = parse_str(
+        r#"{"schema_version":1,"event_id":"sysev-v4-2","system_id":"sys-a","world_id":"w1","epoch":1,"type":"reward","title":"奖励","created_at":"2026-01-01T00:00:00Z","visibility":"player","dedupe_key":"dedupe-1"}"#,
+    )
+    .unwrap();
+    let ev_hidden = parse_str(
+        r#"{"schema_version":1,"event_id":"sysev-v4-3","system_id":"sys-b","world_id":"w1","epoch":1,"type":"alert","title":"隐藏","created_at":"2026-01-01T00:00:00Z","visibility":"hidden","dedupe_key":"dedupe-2"}"#,
+    )
+    .unwrap();
+    {
+        let tx = save.begin().unwrap();
+        tx.save_sim_state("w1", 7, r#"{"ticks_simulated":7}"#)
+            .unwrap();
+        tx.insert_system_event(&ev1, "2026-01-01T00:00:00Z")
+            .unwrap();
+        tx.insert_system_event(&ev_hidden, "2026-01-01T00:00:00Z")
+            .unwrap();
+        tx.commit().unwrap();
+    }
+    assert_eq!(
+        save.load_sim_state_json().unwrap().as_deref(),
+        Some(r#"{"ticks_simulated":7}"#)
+    );
+    assert_eq!(save.system_event_count().unwrap(), 2);
+    let dedupe = save.system_event_dedupe_keys().unwrap();
+    assert!(dedupe.contains("dedupe-1"));
+    assert!(dedupe.contains("dedupe-2"));
+    let loaded = save.load_system_events().unwrap();
+    assert_eq!(loaded.len(), 2);
+    assert!(
+        loaded
+            .iter()
+            .any(|e| e.get("event_id").and_then(|v| v.as_str()) == Some("sysev-v4-1"))
+    );
+
+    // 同 dedupe_key 不同 event_id → Conflict。
+    let err = save
+        .begin()
+        .unwrap()
+        .insert_system_event(&ev1_same_dedupe, "2026-01-01T00:00:00Z")
+        .expect_err("dedupe 冲突");
+    assert_eq!(err.kind(), "Conflict");
+    // 同 event_id → Conflict。
+    let err2 = save
+        .begin()
+        .unwrap()
+        .insert_system_event(&ev1, "2026-01-01T00:00:00Z")
+        .expect_err("event_id 冲突");
+    assert_eq!(err2.kind(), "Conflict");
+    // 事务失败回滚：不留下半写。
+    {
+        let tx = save.begin().unwrap();
+        tx.save_sim_state("w1", 99, r#"{"ticks_simulated":99}"#)
+            .unwrap();
+        assert!(
+            tx.insert_system_event(&ev1, "2026-01-01T00:00:00Z")
+                .is_err()
+        );
+        // tx 未 commit，Drop 回滚。
+    }
+    assert_eq!(
+        save.load_sim_state_json().unwrap().as_deref(),
+        Some(r#"{"ticks_simulated":7}"#)
+    );
+    // 非法 SystemEvent 被拒（schema 必填缺失 / visibility 非法）。
+    let bad = parse_str(
+        r#"{"event_id":"sysev-bad","system_id":"sys-a","world_id":"w1","epoch":0,"type":"reward","title":"坏","created_at":"x","visibility":"public"}"#,
+    )
+    .unwrap();
+    let err3 = save
+        .begin()
+        .unwrap()
+        .insert_system_event(&bad, "2026-01-01T00:00:00Z")
+        .expect_err("非法事件");
+    assert_eq!(err3.kind(), "Validation");
 }
