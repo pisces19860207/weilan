@@ -1,0 +1,47 @@
+{
+  "name": "st-tide-book",
+  "entries": {
+    "0": {
+      "uid": 0,
+      "key": [
+        "潮汐",
+        "涨潮"
+      ],
+      "keysecondary": [
+        "月相"
+      ],
+      "comment": "tide-warning",
+      "content": "每逢月相转换，滩涂会在两个时辰内涨潮，低地不可久留。",
+      "order": 60,
+      "constant": false,
+      "disable": false,
+      "position": "before_char",
+      "depth": 4,
+      "probability": 40,
+      "useProbability": true,
+      "sticky": 2,
+      "cooldown": 3,
+      "delay": 0,
+      "group": "tide-group",
+      "exclude_recursion": false,
+      "max_recursion": 2
+    },
+    "1": {
+      "uid": 1,
+      "key": "灯塔,守夜人",
+      "keysecondary": [],
+      "comment": "lighthouse",
+      "content": "灯塔的守夜人只在退潮后点灯；看到潮汐会提前敲钟。",
+      "order": 30,
+      "constant": false,
+      "disable": false,
+      "position": "after_char",
+      "depth": 1,
+      "sticky": 0,
+      "cooldown": 0,
+      "delay": 0,
+      "group": "",
+      "prevent_recursion": true
+    }
+  }
+}

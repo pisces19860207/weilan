@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "lore_id": "lore-m1-tide",
+  "scope": "world",
+  "entries": [
+    {
+      "id": "tide-high",
+      "keys": [
+        "潮汐",
+        "涨潮"
+      ],
+      "aliases": [
+        "大潮"
+      ],
+      "conditions": {
+        "constant": false
+      },
+      "priority": 80,
+      "content": "大潮来临时滩涂低地会被淹没，营地必须后撤到石坡。",
+      "namespace": "m1::tide",
+      "recursion": {
+        "enabled": true,
+        "max_hops": 2
+      },
+      "timed": {
+        "sticky": 1,
+        "cooldown": 2,
+        "delay": 0
+      },
+      "inclusion_group": "tide-warning",
+      "probability": 0.8,
+      "position": "before_char",
+      "depth": 3
+    },
+    {
+      "id": "lighthouse-bell",
+      "keys": [
+        "灯塔",
+        "钟声"
+      ],
+      "aliases": [],
+      "conditions": {},
+      "priority": 40,
+      "content": "退潮后灯塔会传来三声钟响，提醒守夜人换岗。",
+      "namespace": "m1::tide",
+      "recursion": {
+        "enabled": false,
+        "max_hops": 0
+      }
+    }
+  ]
+}

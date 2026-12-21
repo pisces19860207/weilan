@@ -14,8 +14,8 @@ Android 独立互动叙事 App：**Rust 世界模型内核（唯一事实权威�
 | 项 | 状态 |
 |---|---|
 | 架构与产品规范 | 设计稿 **v1.70** 已定稿（见 [`docs/设计稿索引.md`](docs/设计稿索引.md)）；FFI 按 [ADR-0001](docs/ADR-0001-手写FFI边界.md) 不引入 UniFFI；Rust 内核按 [ADR-0002](docs/ADR-0002-全自研零第三方依赖.md) 全自研零第三方依赖 |
-| 代码 | **M0 规格冻结已交付**（2026-12-21）：16 份 JSON Schema、18 个 Schema 夹具 + 3 个导入夹具、手写 FFI 类型草案、零第三方依赖的 Rust workspace 校验闭环；见 [`docs/M0规格冻结.md`](docs/M0规格冻结.md) |
-| 下一步 | **M1 持久层 + 导入**（`world-core` / `world-store` / `world-card` / `world-lore` 最小闭环） |
+| 代码 | **M0 规格冻结已交付**（2026-12-21）：16 份 JSON Schema、18 个 Schema 夹具 + 3 个导入夹具、手写 FFI 类型草案、零第三方依赖的 Rust workspace 校验闭环；见 [`docs/M0规格冻结.md`](docs/M0规格冻结.md)。**M1 持久层 + 导入已交付**（2026-12-21）：`world-core` / `world-store` / `world-card` / `world-lore` 最小闭环，持久层走系统 SQLite 薄 FFI（[ADR-0003](docs/ADR-0003-系统SQLite薄FFI.md)），零第三方 crate；见 [`docs/M1交付.md`](docs/M1交付.md) |
+| 下一步 | **M2 人物与关系**（`world-character`；M6 可在 M1 后并行） |
 | 建议开工顺序 | `M0 → M1 → M2 → M4 → M3 → M5 → M7`；M6 可在 M1 后并行 |
 
 ## 先读这五份
@@ -50,7 +50,16 @@ python tools\check_ledger.py --selftest
 python tools\check_ledger.py
 ```
 
-CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 生效；Rust job 自 M0 起实际运行格式、Clippy、单测与 Schema/夹具校验；Android job 在对应工程建立后自动激活（详见 [`docs/CI.md`](docs/CI.md)）。
+CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 生效；Rust job 自 M0 起实际运行格式、Clippy、单测与 Schema/夹具校验，M1 起额外确认/安装系统 SQLite 并探测运行时版本；Android job 在对应工程建立后自动激活（详见 [`docs/CI.md`](docs/CI.md)）。
+
+M1 无头验收命令（详见 [`docs/M1交付.md`](docs/M1交付.md)）：
+
+```powershell
+cargo run --manifest-path rust/Cargo.toml -q -p weilan-cli -- sqlite-version
+cargo run --manifest-path rust/Cargo.toml -q -p weilan-cli -- import-card --store <dir> --file spec\fixtures\import\st-card-v3.json
+cargo run --manifest-path rust/Cargo.toml -q -p weilan-cli -- list-cards --store <dir>
+cargo run --manifest-path rust/Cargo.toml -q -p weilan-cli -- remove-card --store <dir> --card-id <card_id>
+```
 
 ## 目标目录（M0 起逐步落地）
 

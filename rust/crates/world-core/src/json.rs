@@ -203,6 +203,24 @@ impl Json {
         write_json(self, &mut out);
         out
     }
+
+    /// 由 u64 构造无符号整数 JSON（避免超出 i64 时丢失精度）。
+    pub fn from_u64(value: u64) -> Self {
+        Self::Number(Number::UInt(value))
+    }
+
+    /// 由 f64 构造浮点 JSON；NaN/无穷大拒绝（调用方应保证有限）。
+    pub fn from_f64(value: f64) -> Option<Self> {
+        value
+            .is_finite()
+            .then_some(Self::Number(Number::Float(value)))
+    }
+}
+
+impl From<u64> for Json {
+    fn from(value: u64) -> Self {
+        Self::Number(Number::UInt(value))
+    }
 }
 
 impl From<bool> for Json {
