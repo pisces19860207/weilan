@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "profile_id": "prompt-default",
+  "core_version": "v1",
+  "slots": {
+    "main_prompt": "保持简洁、具体、可感的叙事。",
+    "author_note": "本回合注意潮汐与风向。",
+    "post_history_instructions": null,
+    "group_nudge": null
+  },
+  "author_note_depth": 2
+}

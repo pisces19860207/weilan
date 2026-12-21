@@ -52,7 +52,7 @@ jobs:
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "rust/Cargo.toml 尚未建立（M0 未开工），Rust job 明确跳过。"
+            echo "rust/Cargo.toml 尚未建立，Rust job 明确跳过。"
           fi
 
       - name: 安装 Rust 工具链
@@ -88,6 +88,12 @@ jobs:
         working-directory: rust
         run: cargo test --workspace --all-features
 
+      - name: Rust Schema 与夹具校验（M0 冻结门禁）
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          cargo run --manifest-path rust/Cargo.toml -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md
+          git diff --exit-code -- spec/reports/m0-import-report.md
+
       - name: Rust 未建立时说明
         if: steps.detect.outputs.exists != 'true'
         run: echo "Rust workspace 尚未建立，本 job 只完成检测，不伪造测试结果。"
@@ -107,7 +113,7 @@ jobs:
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "gradlew 尚未建立（M0 未开工），Android job 明确跳过。"
+            echo "gradlew 尚未建立，Android job 明确跳过。"
           fi
 
       - name: 安装 JDK

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "lore_id": "lore-character-shenyan",
+  "scope": "character",
+  "entries": [
+    {
+      "id": "entry-shenyan-camp",
+      "keys": [
+        "沈砚",
+        "营地"
+      ],
+      "content": "沈砚习惯在营地外围先巡一圈，再回火堆旁添柴。",
+      "priority": 60,
+      "namespace": "canglan::shenyan"
+    }
+  ]
+}

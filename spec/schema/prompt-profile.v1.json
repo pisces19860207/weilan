@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/prompt-profile.v1.json",
+  "title": "PromptProfile",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "core_version": {
+      "const": "v1"
+    },
+    "slots": {
+      "type": "object",
+      "properties": {
+        "main_prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "post_history_instructions": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group_nudge": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "author_note_depth": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4
+    }
+  },
+  "required": [
+    "profile_id",
+    "core_version",
+    "slots"
+  ],
+  "additionalProperties": true
+}

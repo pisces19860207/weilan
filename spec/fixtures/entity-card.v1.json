@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "role_type": "player",
+  "identity": {
+    "name": "林夏",
+    "age": 28
+  },
+  "appearance": {
+    "summary": "黑发，常穿旧风衣"
+  },
+  "psychology": {
+    "personality": "谨慎、念旧，遇事先观察"
+  },
+  "dynamic_state": {
+    "health": "good",
+    "location": "滩涂营地"
+  }
+}

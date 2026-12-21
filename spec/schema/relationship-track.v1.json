@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/relationship-track.v1.json",
+  "title": "RelationshipTrack",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "from_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "to_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stage": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        },
+        {
+          "enum": [
+            "X",
+            "4p"
+          ]
+        }
+      ]
+    },
+    "trigger_card": {
+      "type": "string"
+    },
+    "return_conditions": {
+      "type": "object",
+      "minProperties": 3
+    },
+    "cooldown": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "event_history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "at_message_id": {
+            "type": "string"
+          },
+          "from_stage": {},
+          "to_stage": {},
+          "trigger": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "from_id",
+    "to_id",
+    "stage"
+  ],
+  "additionalProperties": true
+}

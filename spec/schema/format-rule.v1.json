@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/format-rule.v1.json",
+  "title": "FormatRule",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "rule_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "scope": {
+      "enum": [
+        "global",
+        "character"
+      ]
+    },
+    "target": {
+      "enum": [
+        "user_input",
+        "ai_response"
+      ]
+    },
+    "pattern": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "replacement": {
+      "type": "string",
+      "maxLength": 8192
+    },
+    "min_depth": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_depth": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "run_on_edit": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "rule_id",
+    "scope",
+    "target",
+    "pattern",
+    "replacement"
+  ],
+  "additionalProperties": true
+}

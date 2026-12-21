@@ -11,6 +11,17 @@
 - 新增 `.github/dependabot.yml`：每周检查 `github-actions` 更新。
 - 同步更新 `AGENTS.md`、`README.md`、`docs/开工纪律.md`、`docs/制度总账.md`、`tools/README.md`。
 
+## 2026-12-21 · M0 规格冻结
+
+- 复制设计稿 v1.70 到 `docs/微澜-设计稿-v1.70.md`（SHA-256 `F42F077247021A180B74B094AB16A1EE41CEB2FD8F21D49085BC993EC4315173`），更新 `docs/设计稿索引.md` 本地路径与 M0 状态。
+- 新增 `spec/schema/` 全部 16 份 JSON Schema（设计稿要求 15 份 + `prompt-profile.v1.json` 补充）。 
+- 新增 `spec/fixtures/`：18 个 Schema 夹具、`manifest.json`、ST V2 角色卡、DOT 示例与兼容世界书夹具。
+- 新增自维护 Draft 2020-12 子集校验器（`world-core`），替代会拉入 `getrandom`/`parking_lot` 的 `jsonschema` crate；当前 registry 依赖缩减为 serde/serde_json/regex 及其轻量传递依赖，全部为宽松许可证（MIT/Apache-2.0/Unlicense/Unicode-3.0 声明，`cargo metadata` 核对）。
+- 按用户 2026-12-21 拍板新增 `docs/ADR-0001-手写FFI边界.md`：**不引入 UniFFI**，改用自维护的手写 C ABI / JNI 薄桥；`world-ffi` 保留冻结类型与错误枚举，无外部依赖；新增 `spec/ffi/ffi-surface.v1.md`。
+- 建立 `rust/` workspace（12 crate + 2 bin）：`world-core` 校验器、`world-card` ST V2 最小映射与 DOT 预览、`world-lore` 兼容映射报告、`world-ffi` 错误模型、`weilan-cli validate-fixtures`、其余 crate 占位。
+- 新增 `spec/reports/m0-import-report.md`：18 个 Schema 夹具 PASS、3 个导入夹具、未解释 warning = 0。
+- CI Rust job 增加 `weilan-cli validate-fixtures` 与报告未过期检查；新增 `docs/M0规格冻结.md`；同步 `README.md`、`docs/CI.md`、`docs/制度总账.md`、`docs/在飞.md`。
+
 ## 2026-12-21 · 账本一致性门禁
 
 - 新增 `tools/check_ledger.py`：制度总账编号/状态/复核周期/引用可达检查，在飞表格式/日期/状态/租约范围检查，`--selftest` 八例正负例。

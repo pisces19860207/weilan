@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "event_id": "evt-20261221-0001",
+  "system_id": "sys-survival",
+  "world_id": "canglan-001",
+  "epoch": 1,
+  "type": "settlement",
+  "title": "清晨潮汐结算",
+  "created_at": "2026-12-21T08:00:00Z",
+  "visibility": "player",
+  "dedupe_key": "canglan-001:epoch1:tide:day1",
+  "payload": {
+    "tide_level": 1,
+    "reward": [
+      "淡水 +1"
+    ]
+  },
+  "actions": [
+    {
+      "action_id": "ack",
+      "label": "知道了"
+    }
+  ]
+}

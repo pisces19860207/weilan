@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "draft_id": "draft-0001",
+  "session_id": "session-0001",
+  "epoch": 1,
+  "base_rev": 7,
+  "player_input": "我先去滩边看看潮位。",
+  "status": "ready",
+  "variants": [
+    {
+      "variant_id": "variant-0001",
+      "text_raw": "你沿滩边走去，潮声比昨日更近。",
+      "text_display": "你沿滩边走去，潮声比昨日更近。",
+      "world_effects": [
+        {
+          "op": "replace",
+          "path": "/world/time",
+          "value": "初春·午前"
+        }
+      ],
+      "parse_status": "ok"
+    }
+  ]
+}

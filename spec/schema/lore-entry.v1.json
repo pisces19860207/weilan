@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weilan.local/schema/lore-entry.v1.json",
+  "title": "LoreEntry",
+  "schema_version": 1,
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "lore_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scope": {
+      "enum": [
+        "global",
+        "world",
+        "character",
+        "persona",
+        "session"
+      ]
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "conditions": {
+            "type": "object"
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": -1000,
+            "maximum": 1000
+          },
+          "content": {
+            "type": "string"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "recursion": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "max_hops": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              }
+            },
+            "additionalProperties": true
+          },
+          "timed": {
+            "type": "object",
+            "properties": {
+              "sticky": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cooldown": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "delay": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": true
+          },
+          "inclusion_group": {
+            "type": "string"
+          },
+          "probability": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "position": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "regex_keys": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "keys",
+          "content"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "lore_id",
+    "scope",
+    "entries"
+  ],
+  "additionalProperties": true
+}

@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/world-core",
+  "crates/world-store",
+  "crates/world-card",
+  "crates/world-lore",
+  "crates/world-character",
+  "crates/world-sim",
+  "crates/world-rules",
+  "crates/world-patch",
+  "crates/world-narrate",
+  "crates/world-theme",
+  "crates/world-ffi",
+  "crates/weilan-mcp",
+  "bins/weilan-cli",
+  "bins/weilan-mcp-bin",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+regex = "1.13"

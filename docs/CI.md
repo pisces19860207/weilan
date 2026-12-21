@@ -46,13 +46,14 @@ python tools\check_ledger.py --selftest
 python tools\check_ledger.py
 ```
 
-### Job 2：Rust 世界模型内核（条件激活）
+### Job 2：Rust 世界模型内核（M0 起生效）
 
 检测 `rust/Cargo.toml`：
 
-- 不存在：打印「尚未建立（M0 未开工），Rust job 明确跳过」，job 绿色但**不声称跑过测试**；
+- 不存在：打印「rust/Cargo.toml 尚未建立，Rust job 明确跳过」，job 绿色但**不声称跑过测试**；
 - 存在：安装 stable 工具链（含 `rustfmt`、`clippy`）+ Cargo 缓存，运行
-  `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`。
+  `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run --manifest-path rust/Cargo.toml -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`，并用 `git diff --exit-code -- spec/reports/m0-import-report.md` 确认 M0 导入报告未过期。
+- M0 已落地 `rust/` workspace（12 crate + 2 bin）、16 份 Schema、夹具与最小校验 CLI；详见 [`M0规格冻结.md`](M0规格冻结.md)。
 
 ### Job 3：Android App（条件激活）
 
@@ -80,6 +81,6 @@ python tools\check_ledger.py
 ## 门禁口径
 
 - **CI 红就是红**：不用「让 CI 变绿」当需求去改业务规则；禁止复活设计稿 §11.63.9 明确不做的项。
-- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；有 Rust/Android 工程后再加对应本地构建/测试。
+- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；Rust 工程已在 M0 建立，再加 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`（均在 `rust/` 下执行）。
 - CI 读数报告：带 commit 短号 + run 编号/时间 + 失败步骤；缺任一项按传闻处理。
 - CI 通过不等于验收通过：功能判据仍按 `docs/开工纪律.md` 的 `DONE(证据)` 对照。
