@@ -6,7 +6,7 @@
 - 库四段与世界页：`LibraryScreens.kt` 对齐角色卡/世界书/提示词/人物四段、就地展开编辑与卸载确认弹层；`WorldScreen.kt` 补齐维护说明、时间/地点、Canvas 地图占位、在场/系统事件/关系，移除原始 `time:/location:` 调试输出并修正「主视角」判定；不出现「世界模型」。
 - 设置与许可：`SettingsScreens.kt` 按模型连接/阅读外观/数据/系统与关于分组卡片；修复许可与声明子页读取路径（`assets/licenses/$name`），真机许可正文正常显示。
 - 体验修复：`WeilanState.kt` 启动时恢复 `list_sessions.current` 当前故事；`WeilanWidget.kt` 浮窗默认锚定右下角，避免遮挡状态栏与页面标题。
-- 验证：`:app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug` 通过；`ci_checks.py`、`check_first_party_headers.py`、`check_license_registry.py`、`check_license_assets.py`、`check_ledger.py` 全部通过；真机 `AD3J023824001723`（1312×2848）逐屏截图归档于 `docs/M5.1-screenshots/`，明细与未验证项见 [`docs/M5.1交付.md`](docs/M5.1交付.md)。
+- 验证：`:app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug` 通过；`ci_checks.py`、`check_first_party_headers.py`、`check_license_registry.py`、`check_license_assets.py`、`check_ledger.py` 全部通过；真机 `AD3J023824001723`（1312×2848）逐屏截图归档于 `docs/M5.1-screenshots/`，明细与未验证项见 [`docs/M5.1交付.md`](docs/M5.1交付.md)。遗留视觉差距与未验证项已登记到 [`docs/待做.md`](docs/待做.md)（`UI-POLISH-01` ~ `UI-POLISH-08`）。
 
 ## 2026-12-22 · UI/UX v2 真机复验与三处回归修复
 
