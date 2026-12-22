@@ -322,7 +322,7 @@ private fun ConnectionsScreen(state: WeilanState, onBack: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         WeilanField(base, { base = it }, "api_base（云端必须 https；本地回环可 http）", singleLine = true)
         Spacer(Modifier.height(8.dp))
-        WeilanField(model, { model = it }, "model", singleLine = true, placeholder = "例如 deepseek-chat")
+        WeilanField(model, { model = it }, "model", singleLine = true, placeholder = "例如 deepseek-flash")
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WeilanField(ctx, { ctx = it }, "context_window", Modifier.weight(1f), singleLine = true)
