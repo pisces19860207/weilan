@@ -5,3 +5,9 @@
 *.bin binary
 # shell 钩子没有扩展名，*.sh 规则匹配不到；必须是 LF，否则 Git for Windows 下 `#!/bin/sh` 解析失败
 tools/hooks/* text eol=lf
+# 许可正文与声明固定 LF，保证 licenses/README.md 的字节数与 SHA256 跨平台可核
+LICENSE text eol=lf
+CLA.md text eol=lf
+THIRD-PARTY-LICENSES.md text eol=lf
+licenses/*.txt text eol=lf
+licenses/*.md text eol=lf

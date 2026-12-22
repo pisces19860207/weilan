@@ -1,3 +1,11 @@
+## 2026-12-22 · 许可证与第三方声明（第一方收紧为保留所有权利）
+
+- 根 `LICENSE`：第一方代码（`app/**`、`rust/**`、`spec/**`、`tools/**`、`.github/**`、`docs/**` 与仓内配置、第一方图标/文案）明确为「保留所有权利」；未经书面许可不得复制、修改、再分发、再许可、出租、出售或商用；允许 GitHub 浏览、本地克隆阅读检索、在本人设备安装官方包；不得自行从源码构建/反向工程（法律强制允许除外）。
+- 新增 `CLA.md`：外部贡献须签个人版 CLA（版权许可 + 再许可/relicense + 专利许可）；新增 `THIRD-PARTY-LICENSES.md` 与 `licenses/Apache-2.0.txt`、`licenses/README.md`：登记 AndroidX / Compose / Kotlin / Gradle Wrapper（Apache-2.0）、Rust 标准库（MIT OR Apache-2.0，选用 Apache 正文）、JUnit（EPL-1.0，仅测试期不随包）、系统 SQLite（Public Domain 平台库）；`rust/Cargo.lock` 仍仅 14 个本地包、无第三方 crate。
+- `app/build.gradle.kts` 新增 `syncLicenseAssets`（`preBuild` 触发），把 `LICENSE`（改名 `LICENSE-weilan.txt`）、`THIRD-PARTY-LICENSES.md`、`licenses/*.txt` 同步到 `assets/licenses/` 随 APK 打包；M5 尚未加应用内阅读页，待 UI/UX v2 定稿接「设置 → 关于 → 开源许可」。
+- `tools/ci_checks.py` 新增「许可口径」门禁：校验 `LICENSE` 的保留所有权利/CLA 指引、`CLA.md` 再许可条款、`THIRD-PARTY-LICENSES.md` 的随包名与 Apache 申明、`Apache-2.0.txt` SHA256、`app/build.gradle.kts` 的许可资产装配；`docs/制度总账.md` 新增 T-38；`.gitattributes` 固定许可文件 LF 换行。
+- 验证：`tools/ci_checks.py`、`tools/check_ledger.py --selftest`、`tools/check_ledger.py`、`assembleDebug` 与 APK 内 `assets/licenses/` 清点（见本轮交付记录）；未新增、未改动任何第三方依赖。
+
 ## 2026-12-22 · M5 Android Compose 客户端与手写 FFI 接入（M5-UI，已实现待真机验收）
 
 - Android 工程：根 Gradle 9.6.0 / AGP 9.4.0 / Kotlin Compose 2.2.10；`app/`（`compileSdk=37`、`targetSdk=37`、`minSdk=28`、`abiFilters=["arm64-v8a"]`、`versionName=0.1.0`）；`cargoBuildAndroid` + `syncNativeLib` 用 NDK 27 交叉编译 `world-ffi` 为 `libworld_ffi.so`，固定 16KB 页对齐链接参数。

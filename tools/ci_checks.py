@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -32,6 +33,11 @@ REQUIRED = [
     "docs/在飞.md",
     "docs/设计稿索引.md",
     "docs/CI.md",
+    "LICENSE",
+    "CLA.md",
+    "THIRD-PARTY-LICENSES.md",
+    "licenses/Apache-2.0.txt",
+    "licenses/README.md",
     "tools/preflight.py",
     "tools/ci_checks.py",
     "tools/check_ledger.py",
@@ -240,6 +246,44 @@ def check_markdown_links(tracked: list[str]) -> list[str]:
     return errs
 
 
+APACHE_2_0_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+
+
+def check_license_policy() -> list[str]:
+    """许可口径门禁：第一方专有声明、CLA、第三方正文与 APK 装配任务都不能丢。"""
+    errs = []
+    license_text = read_text(ROOT / "LICENSE")
+    for needle, label in (
+        ("保留所有权利", "第一方「保留所有权利」声明"),
+        ("All rights reserved", "英文 All rights reserved"),
+        ("CLA.md", "CLA 指引"),
+    ):
+        if needle not in license_text:
+            errs.append(f"LICENSE 缺少{label}")
+    cla = read_text(ROOT / "CLA.md")
+    for needle, label in (("relicense", "再许可条款"), ("Weilan individual CLA", "微澜 CLA 签署名")):
+        if needle not in cla:
+            errs.append(f"CLA.md 缺少{label}")
+    notices = read_text(ROOT / "THIRD-PARTY-LICENSES.md")
+    for needle, label in (("LICENSE-weilan.txt", "第一方许可随包名"), ("Apache-2.0", "Apache-2.0 声明")):
+        if needle not in notices:
+            errs.append(f"THIRD-PARTY-LICENSES.md 缺少{label}")
+    apache_path = ROOT / "licenses" / "Apache-2.0.txt"
+    actual = hashlib.sha256(apache_path.read_bytes()).hexdigest()
+    if actual != APACHE_2_0_SHA256:
+        errs.append(f"licenses/Apache-2.0.txt 摘要漂移：{actual}")
+    gradle = read_text(ROOT / "app" / "build.gradle.kts")
+    for needle, label in (
+        ("syncLicenseAssets", "许可资产同步任务"),
+        ("generated/licenseAssets", "许可资产输出目录"),
+        ("assets.srcDir(generatedLicenseAssetsDir)", "许可资产接入 sourceSets"),
+    ):
+        if needle not in gradle:
+            errs.append(f"app/build.gradle.kts 缺少{label}")
+    print(f"[{'FAIL' if errs else ' OK '}] 许可口径（第一方专有 + CLA + 第三方正文 + APK 装配）")
+    return errs
+
+
 def check_large_files(tracked: list[str]) -> list[str]:
     errs = []
     for rel in tracked:
@@ -263,6 +307,7 @@ def main() -> int:
         lambda: check_json(tracked),
         check_workflows,
         lambda: check_markdown_links(tracked),
+        check_license_policy,
         lambda: check_large_files(tracked),
     ):
         errors.extend(fn())

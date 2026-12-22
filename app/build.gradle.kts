@@ -13,6 +13,7 @@ val ndkDir = file("$sdkRoot/ndk/$ndkVersionValue")
 val rustWorkspace = rootProject.file("rust")
 val cargoTargetDir = layout.buildDirectory.dir("rust-target").get().asFile
 val generatedJniDir = layout.buildDirectory.dir("generated/jniLibs").get().asFile
+val generatedLicenseAssetsDir = layout.buildDirectory.dir("generated/licenseAssets").get().asFile
 val androidApiLevel = 28
 val hostTag = if (System.getProperty("os.name").lowercase().contains("windows")) "windows-x86_64" else if (System.getProperty("os.name").lowercase().contains("mac")) "darwin-x86_64" else "linux-x86_64"
 val clangSuffix = if (System.getProperty("os.name").lowercase().contains("windows")) ".cmd" else ""
@@ -40,6 +41,7 @@ android {
         compose = true
     }
     sourceSets["main"].jniLibs.srcDir(generatedJniDir)
+    sourceSets["main"].assets.srcDir(generatedLicenseAssetsDir)
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -70,8 +72,20 @@ val syncNativeLib by tasks.registering(Sync::class) {
     into(file("$generatedJniDir/arm64-v8a"))
 }
 
+val syncLicenseAssets by tasks.registering(Sync::class) {
+    description = "把第一方许可与第三方许可正文同步进 APK assets/licenses"
+    from(rootProject.file("LICENSE")) {
+        rename { "LICENSE-weilan.txt" }
+    }
+    from(rootProject.file("THIRD-PARTY-LICENSES.md"))
+    from(rootProject.file("licenses")) {
+        include("*.txt")
+    }
+    into(file("$generatedLicenseAssetsDir/licenses"))
+}
+
 tasks.named("preBuild") {
-    dependsOn(syncNativeLib)
+    dependsOn(syncNativeLib, syncLicenseAssets)
 }
 
 dependencies {

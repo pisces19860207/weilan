@@ -17,7 +17,8 @@
 
 检查项：
 
-- 关键文件齐全（AGENTS / 纪律 / 制度总账 / 在飞 / 设计稿索引 / 钩子 / workflow 等）；
+- 关键文件齐全（AGENTS / 纪律 / 制度总账 / 在飞 / 设计稿索引 / 钩子 / workflow / `LICENSE`、`CLA.md`、`THIRD-PARTY-LICENSES.md`、`licenses/` 等）；
+- 许可口径（T-38）：`LICENSE` 的保留所有权利与 CLA 指引、`CLA.md` 再许可条款、`THIRD-PARTY-LICENSES.md` 随包名与 Apache-2.0 声明、`licenses/Apache-2.0.txt` SHA256、`app/build.gradle.kts` 的 `syncLicenseAssets` 与 assets 接线；
 - 已跟踪文件未命中禁止入库规则（密钥、keystore、`.env`、`local.properties`、数据库、存档、构建包等）；
 - 高信号秘密扫描（GitHub PAT、AWS key、`sk-`、Slack token、私钥块）；
 - `tools/**/*.py` Python 语法；

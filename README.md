@@ -76,6 +76,12 @@ docs/                  # 纪律、制度总账、在飞、设计稿索引、ADR�
 tools/                 # 随代码走、要过 review 的工具与钩子
 ```
 
+## 许可与第三方
+
+- **第一方代码**采用「保留所有权利」（专有，不是开源）：见 [`LICENSE`](LICENSE)。未经项目所有者事先书面许可，不得复制、修改、再分发或商用；外部贡献须先签署 [`CLA.md`](CLA.md)。
+- **第三方组件**各自沿用原许可证：AndroidX / Jetpack Compose / Kotlin / Gradle Wrapper 等为 Apache-2.0；Rust 标准库为 MIT OR Apache-2.0（仓内无第三方 Rust crate）；JUnit 仅测试期使用。逐项清单与义务见 [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md)，许可证正文见 [`licenses/`](licenses/README.md)。
+- 许可文本随 APK 打包到 `assets/licenses/`（`LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt`）；应用内阅读页将在 UI/UX v2 定稿后接入「设置 → 关于 → 开源许可」。
+
 ## 一句话纪律
 
 **先同步、先查重、开分支、写租约；世界状态只走 `commit_turn`；交付带证据，收工交清洁回执。**
