@@ -9,8 +9,12 @@
 //! - `list-cards --store <dir>`：列出内容库卡片与当前世界指针；
 //! - `remove-card --store <dir> --card-id <id>`：级联卸载并输出清理报告；
 //! - `replay-hash --store <dir> --save-id <id> [--seed <seed>] [--steps <n>]`：确定性回放哈希；
+//! - `m7-params [--recommended] [--check <path>]`：输出 / 校验 M7 §15.5 性能参数目录；
+//! - ench-lore / ench-sim / ench-store / llm-drill：M7 可复现压测与网络故障演练（读数见 docs/M7性能基线与参数.md）；
 //! - `sqlite-version`：打印动态加载的系统 SQLite 版本与来源。
 #![forbid(unsafe_code)]
+
+mod m7_bench;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -1111,6 +1115,14 @@ fn main() {
         Some("replay-hash") => cmd_replay_hash(&args[1..]),
         Some("sim-smoke") => cmd_sim_smoke(&args[1..]),
         Some("sqlite-version") => cmd_sqlite_version(&args[1..]),
+        Some(cmd)
+            if matches!(
+                cmd,
+                "m7-params" | "bench-lore" | "bench-sim" | "bench-store" | "llm-drill"
+            ) =>
+        {
+            m7_bench::dispatch(cmd, &args[1..]).unwrap_or(2)
+        }
         _ => {
             eprintln!("{}", usage());
             2

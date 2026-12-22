@@ -834,6 +834,15 @@ pub fn register_lore_npcs(
         registered_entity_ids: Vec::new(),
         skipped_entry_ids: Vec::new(),
     };
+    // M7 性能修复（仅内部写法，不改结果）：npc_bindings 原先在循环内逐条整表克隆再写回，
+    // 大世界书（10^5 NPC）下是 O(N²)；改为循环外读一次、循环内只 insert、有变更才写回。
+    let mut bindings = state
+        .variables
+        .get("npc_bindings")
+        .and_then(Json::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut bindings_changed = false;
     for entry in ordered {
         if !is_npc_entry(entry) {
             outcome.skipped_entry_ids.push(entry.id.clone());
@@ -844,12 +853,6 @@ pub fn register_lore_npcs(
         state
             .entities
             .insert(entity_id.clone(), parsed.card.to_json());
-        let mut bindings = state
-            .variables
-            .get("npc_bindings")
-            .and_then(Json::as_object)
-            .cloned()
-            .unwrap_or_default();
         bindings.insert(
             entity_id.clone(),
             Json::object(vec![
@@ -859,9 +862,7 @@ pub fn register_lore_npcs(
                 ("npc_id", Json::from(parsed.profile.npc_id.clone())),
             ]),
         );
-        state
-            .variables
-            .insert("npc_bindings".to_string(), Json::Object(bindings));
+        bindings_changed = true;
         if !sink.has_neuron(&entity_id) {
             sink.register_npc_neuron(
                 &entity_id,
@@ -872,6 +873,11 @@ pub fn register_lore_npcs(
         outcome.reports.push(parsed.report.to_json());
         outcome.registered_entity_ids.push(entity_id);
         outcome.parsed.push(parsed);
+    }
+    if bindings_changed {
+        state
+            .variables
+            .insert("npc_bindings".to_string(), Json::Object(bindings));
     }
     Ok(outcome)
 }

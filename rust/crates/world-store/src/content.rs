@@ -1365,28 +1365,26 @@ impl ContentStore {
 
         if let Err(err) = stage_result {
             restore_staged(&staged);
-            let _ = fs::remove_dir_all(&trash_dir);
+            let _ = remove_dir_best_effort(&trash_dir);
             let _ = fs::remove_dir(&trash_parent);
             return Err(err);
         }
         if fault == FaultPoint::BeforeCommit {
             restore_staged(&staged);
-            let _ = fs::remove_dir_all(&trash_dir);
+            let _ = remove_dir_best_effort(&trash_dir);
             let _ = fs::remove_dir(&trash_parent);
             return Err(StoreError::io("故障注入：事务提交前失败"));
         }
         if let Err(err) = tx.commit() {
             restore_staged(&staged);
-            let _ = fs::remove_dir_all(&trash_dir);
+            let _ = remove_dir_best_effort(&trash_dir);
             let _ = fs::remove_dir(&trash_parent);
             return Err(err);
         }
 
         // 提交后再清理回收站；失败则标记延后（原路径已全部移走，不属于半删）。
         let mut trash_cleanup_deferred = false;
-        if fault == FaultPoint::AfterCommit {
-            trash_cleanup_deferred = true;
-        } else if let Err(_err) = fs::remove_dir_all(&trash_dir) {
+        if fault == FaultPoint::AfterCommit || !remove_dir_best_effort(&trash_dir) {
             trash_cleanup_deferred = true;
         }
         if !trash_cleanup_deferred {
@@ -1471,8 +1469,8 @@ impl ContentStore {
             Ok(())
         })();
         if let Err(err) = stage_result {
-            let _ = fs::remove_dir_all(&staging);
-            let _ = fs::remove_dir_all(&target_assets);
+            let _ = remove_dir_best_effort(&staging);
+            let _ = remove_dir_best_effort(&target_assets);
             return Err(err);
         }
 
@@ -1592,7 +1590,7 @@ impl ContentStore {
         match write_result {
             Ok(counts) => Ok(counts),
             Err(err) => {
-                let _ = fs::remove_dir_all(&target_assets);
+                let _ = remove_dir_best_effort(&target_assets);
                 let _ = fs::remove_dir(self.root.join(".staging"));
                 Err(err)
             }
@@ -1713,9 +1711,8 @@ fn remove_stale_save(root: &Path, save_id: &str) -> Result<(), StoreError> {
         }
     }
     let snap_dir = snapshots_dir(root, save_id);
-    if snap_dir.exists() {
-        fs::remove_dir_all(&snap_dir)
-            .map_err(|err| StoreError::io(format!("清理旧快照失败：{err}")))?;
+    if snap_dir.exists() && !remove_dir_best_effort(&snap_dir) {
+        return Err(StoreError::io("清理旧快照失败"));
     }
     Ok(())
 }
@@ -1934,6 +1931,45 @@ fn stage_item(
     Ok(())
 }
 
+/// 尽力递归删除目录：Windows 上 `fs::remove_dir_all` 在文件句柄尚未释放时可能卡住/失败，
+/// 改为逐项删除文件再删目录，返回是否彻底清空。
+pub(crate) fn remove_dir_best_effort(path: &Path) -> bool {
+    fn remove(path: &Path) -> bool {
+        if !path.exists() {
+            return true;
+        }
+        if path.is_dir() {
+            let mut ok = true;
+            if let Ok(entries) = fs::read_dir(path) {
+                let children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+                for child in children {
+                    ok &= remove(&child);
+                }
+            }
+            for attempt in 0..5 {
+                if fs::remove_dir(path).is_ok() && !path.exists() {
+                    return ok;
+                }
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+                }
+            }
+            false
+        } else {
+            for attempt in 0..5 {
+                let _ = fs::remove_file(path);
+                if !path.exists() {
+                    return true;
+                }
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+                }
+            }
+            false
+        }
+    }
+    remove(path)
+}
 fn restore_staged(staged: &[(PathBuf, PathBuf)]) {
     for (from, to) in staged.iter().rev() {
         if to.exists() {

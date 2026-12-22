@@ -12,7 +12,7 @@
 //! - `position` / `depth` 忽略并保留在映射记录/导入报告中；不执行任何脚本或变量宏。
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use world_core::{Json, WorldRng};
 
 /// 世界书默认递归上限（设计稿 §11.63.5）。
@@ -774,34 +774,67 @@ pub fn query_lore(
     }
     order.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
-    let find_entry = |source_index: usize, entry_id: &str| -> Option<&LoreEntry> {
-        sources[source_index]
-            .book
-            .entries
-            .iter()
-            .find(|entry| entry.id == entry_id)
-    };
-
-    let match_keys = |entry: &LoreEntry, text: &str, raw: &str| -> Vec<String> {
-        let mut matched = Vec::new();
-        for key in entry.keys.iter().chain(entry.aliases.iter()) {
-            if key.is_empty() {
+    // M7 性能修复（仅内部索引，不改语义）：按 source 建 id→条目 与 id→(原键, 小写键) 索引，
+    // 避免每次查找都线性扫描整本书；结果与逐条 `entries.iter().find(...)` 完全一致（重复 id 取首个）。
+    let mut index: Vec<HashMap<&str, &LoreEntry>> = Vec::with_capacity(sources.len());
+    let mut lowered_keys: Vec<HashMap<&str, Vec<(String, String)>>> =
+        Vec::with_capacity(sources.len());
+    for source in sources {
+        let mut by_id: HashMap<&str, &LoreEntry> = HashMap::new();
+        let mut keys_by_id: HashMap<&str, Vec<(String, String)>> = HashMap::new();
+        for entry in &source.book.entries {
+            by_id.entry(entry.id.as_str()).or_insert(entry);
+            if keys_by_id.contains_key(entry.id.as_str()) {
+                // 重复 id：与 `find(...)` 一致，只认书内首个同名条目。
                 continue;
             }
-            let found = if query.case_sensitive {
-                text.contains(key.as_str())
-            } else {
+            let pairs = keys_by_id.entry(entry.id.as_str()).or_default();
+            for key in entry.keys.iter().chain(entry.aliases.iter()) {
+                if key.is_empty() {
+                    continue;
+                }
                 let lowered = key.to_lowercase();
-                !lowered.is_empty() && raw.contains(&lowered)
+                if !lowered.is_empty() && !pairs.iter().any(|(orig, _)| orig == key) {
+                    pairs.push((key.clone(), lowered));
+                }
+            }
+        }
+        index.push(by_id);
+        lowered_keys.push(keys_by_id);
+    }
+
+    let find_entry = |source_index: usize, entry_id: &str| -> Option<&LoreEntry> {
+        index
+            .get(source_index)
+            .and_then(|map| map.get(entry_id))
+            .copied()
+    };
+
+    // 等价于逐键 `key.is_empty()` / `text.contains(key)` / `raw.contains(&key.to_lowercase())`。
+    let match_keys = |source_index: usize, entry_id: &str, text: &str, raw: &str| -> Vec<String> {
+        let Some(pairs) = lowered_keys
+            .get(source_index)
+            .and_then(|map| map.get(entry_id))
+        else {
+            return Vec::new();
+        };
+        let mut matched = Vec::new();
+        for (original, lowered) in pairs {
+            let found = if query.case_sensitive {
+                text.contains(original.as_str())
+            } else {
+                raw.contains(lowered.as_str())
             };
-            if found && !matched.contains(key) {
-                matched.push(key.clone());
+            if found && !matched.contains(original) {
+                matched.push(original.clone());
             }
         }
         matched
     };
 
     let mut activated: BTreeMap<(String, String, String), Candidate> = BTreeMap::new();
+    // 与 `activated` 同步的轻量集合：避免递归内层每对 (父候选, 条目) 都分配三元组 String。
+    let mut activated_ids: HashSet<(usize, &str)> = HashSet::new();
 
     // 第 0 跳：关键词命中 / Constant / Sticky 继续生效。
     for (card_id, entry_id, source_index) in &order {
@@ -818,7 +851,7 @@ pub fn query_lore(
             });
             continue;
         }
-        let matched_keys = match_keys(entry, &query.text, &haystack);
+        let matched_keys = match_keys(*source_index, entry_id, &query.text, &haystack);
         let constant = entry.is_constant();
         let window = state.and_then(|s| s.window(card_id, &source.book.lore_id, entry_id));
         let sticky_auto = window.is_some_and(|w| w.active_until >= query.message_index)
@@ -842,6 +875,7 @@ pub fn query_lore(
                 probability: None,
                 reason: reasoned.to_string(),
             });
+            activated_ids.insert((*source_index, entry_id.as_str()));
             activated.insert(
                 (
                     card_id.clone(),
@@ -889,13 +923,10 @@ pub fn query_lore(
             if !allowed {
                 continue;
             }
+            // M7 性能修复：父条目内容的小写化提到内层循环之外（原先对每个候选条目重算一次）。
+            let parent_lower = parent.entry.content.to_lowercase();
             for (card_id, entry_id, source_index) in &order {
-                let key = (
-                    card_id.clone(),
-                    sources[*source_index].book.lore_id.clone(),
-                    entry_id.clone(),
-                );
-                if activated.contains_key(&key) {
+                if activated_ids.contains(&(*source_index, entry_id.as_str())) {
                     continue;
                 }
                 let Some(entry) = find_entry(*source_index, entry_id) else {
@@ -905,9 +936,10 @@ pub fn query_lore(
                     continue;
                 }
                 let matched = match_keys(
-                    entry,
+                    *source_index,
+                    entry_id,
                     &parent.entry.content,
-                    &parent.entry.content.to_lowercase(),
+                    &parent_lower,
                 );
                 if matched.is_empty() {
                     continue;
@@ -922,6 +954,12 @@ pub fn query_lore(
                     probability: None,
                     reason: format!("recursion_from:{}", parent.entry.id),
                 });
+                activated_ids.insert((*source_index, entry_id.as_str()));
+                let key = (
+                    card_id.clone(),
+                    sources[*source_index].book.lore_id.clone(),
+                    entry_id.clone(),
+                );
                 activated.insert(
                     key,
                     Candidate {
@@ -937,7 +975,6 @@ pub fn query_lore(
                         probability_roll: None,
                     },
                 );
-                let _ = source_index;
             }
         }
     }

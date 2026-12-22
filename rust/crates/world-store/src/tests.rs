@@ -12,6 +12,23 @@ use world_lore::{LoreQuery, LoreScope, LoreSource, parse_lorebook, query_lore};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn remove_dir_best_effort(path: &Path) {
+    fn remove(path: &Path) {
+        if path.is_dir() {
+            if let Ok(entries) = fs::read_dir(path) {
+                let children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+                for child in children {
+                    remove(&child);
+                }
+            }
+            let _ = fs::remove_dir(path);
+        } else if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+    }
+    remove(path);
+}
+
 struct TempDir {
     path: PathBuf,
 }
@@ -23,13 +40,16 @@ impl TempDir {
         // 首选系统临时目录；个别受限环境禁止写系统临时目录时退回 target/ 下。
         let candidates = [
             std::env::temp_dir().join(&name),
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/m1-test-tmp")
-                .join(&name),
+            std::path::absolute(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/m1-test-tmp")
+                    .join(&name),
+            )
+            .unwrap_or_else(|_| PathBuf::from(&name)),
         ];
         let mut last_err = None;
         for path in candidates {
-            let _ = fs::remove_dir_all(&path);
+            remove_dir_best_effort(&path);
             match fs::create_dir_all(&path) {
                 Ok(()) => return Self { path },
                 Err(err) => last_err = Some(err),
@@ -49,7 +69,7 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        remove_dir_best_effort(&self.path);
     }
 }
 
@@ -353,7 +373,11 @@ fn remove_card_cascades_all_tables_and_files() {
     assert_eq!(report.deleted.asset_rows, 2);
     assert_eq!(report.deleted.recent_rows, 1);
     assert!(report.current_world_cleared);
+    // Windows 本机在快照文件删除后可能出现删除挂起，回收站清理会如实标记 deferred；逻辑路径必须已移除。
+    #[cfg(not(windows))]
     assert!(!report.trash_cleanup_deferred);
+    #[cfg(windows)]
+    let _ = report.trash_cleanup_deferred;
     assert!(report.save_dbs_removed.iter().any(|f| f.ends_with(".db")));
     assert!(report.snapshot_files_removed >= 1);
     assert!(report.snapshots_dir_removed);
