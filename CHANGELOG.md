@@ -3,6 +3,7 @@
 - 为全部第一方源码、构建脚本、工具脚本、CI 配置、Manifest 与 XML 资源补齐统一文件头：版权声明 `Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.` + 「本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。」；保留原有的职责/口径/依赖边界说明并补充测试与构建脚本说明。
 - 第三方 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`、`rust/Cargo.lock` 不盖第一方章，避免把专有声明误加到第三方文件上。
 - 新增 `tools/check_first_party_headers.py`（纯 Python 标准库）：核对第一方代码头与 shebang/coding/XML 声明位置，支持 `--fix` 补头；`--selftest` 覆盖合规判绿、缺头、只写一半、补头保 shebang、shebang 错位。CI `discipline` job 新增「第一方代码头门禁（自检 + 实检）」；`docs/制度总账.md` 新增 T-41，`docs/CI.md`、`tools/README.md`、`README.md` 同步；`AGENTS.md`、`docs/开工纪律.md`、`docs/工作纪律.md` 写入硬性提醒：先写文件头/声明、职责变化同步更新、第三方不盖第一方章且新增依赖必须登记。
+- 新增 T-42 收工打扫与磁盘纪律：清理自己的临时脚本/截图/日志/下载/测试目录/构建中间产物，回执写 C 盘可用空间前后，C 盘紧张时优先清自己的构建缓存，禁止 `git clean -fdx`、清全局缓存或动用户/他人文件；同步 `AGENTS.md`、`docs/开工纪律.md`、`docs/工作纪律.md`。
 - 验证：`check_first_party_headers.py --selftest` 与实检通过（127 个第一方文件）；`ci_checks.py`、`check_license_registry.py`、`check_ledger.py` 通过。
 
 ## 2026-12-22 · UI/UX v2「日光纸」落地 Compose 与代码结构整理
