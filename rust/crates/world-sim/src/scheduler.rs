@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 微澜 焦点调度器：背景粗步进 / 焦点细步进的 LOD 分层 + 离散事件队列（确定性优先队列）。
 //!
 //! 说明：LOD 只表示"背景 RateField 全量粗步进 vs 焦点稀疏 SNN 细步进"的调度分层，

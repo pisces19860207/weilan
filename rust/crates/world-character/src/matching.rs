@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 基础喜欢值、双线行为与双向匹配（设计稿 §11.60–11.61）。
 //!
 //! 所有公式常量、阈值、离散枚举分值表集中在 [`MatchConfig`]，可调、可序列化。

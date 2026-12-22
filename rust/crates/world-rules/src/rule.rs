@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 确定性规则注册表（现实通用规则 + 题材模块可选挂载）。
 //!
 //! 核心不写死题材词：`RuleRegistry::default_reality()` 只注册现实通用规则；

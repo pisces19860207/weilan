@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 实体档案 `EntityCard`：对应 `spec/schema/entity-card.v1.json` 的三类实体同构档案。
 //!
 //! - 最小必填：姓名 + 角色类型；`age` 可为 `None`（兼容历史导入卡与默认 Player）；

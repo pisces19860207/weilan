@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 自研 Base64 解码/编码（标准字母表，std-only，零第三方依赖）。
 //!
 //! 用于解析 PNG `tEXt` 中的 `chara` / `ccv3` 文本块与 V3 资产 `data:*;base64,...`。

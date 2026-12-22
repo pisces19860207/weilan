@@ -41,6 +41,17 @@ python3 tools/check_license_registry.py
 - 动态/非字面量依赖（变量或 `gradle/libs.versions.toml`）无法核对，直接判红，防绕过登记；
 - `--selftest` 用合成正负例先证明：已登记判绿、新依赖/新许可证/第三方 Rust crate/新插件均判红。
 
+随后运行第一方代码头门禁（T-41）：
+
+```bash
+python3 tools/check_first_party_headers.py --selftest
+python3 tools/check_first_party_headers.py
+```
+
+- 第一方源码、构建脚本、工具脚本、CI 配置、Manifest 与 XML 资源开头必须带版权声明与「第一方代码」声明；缺失、只写一半或把 shebang / coding / XML 声明挤错位置都判红；
+- 第三方 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`、`rust/Cargo.lock` 不盖第一方章，避免把专有声明误加到第三方文件上；
+- `--selftest` 用合成正负例先证明：合规判绿、缺头判红、只写一半判红、`--fix` 补齐且不挤走 shebang、错位判红。
+
 随后运行账本一致性门禁（T-27）：
 
 ```bash
@@ -58,6 +69,8 @@ python tools/check_ledger.py
 python tools\ci_checks.py
 python tools\check_license_registry.py --selftest
 python tools\check_license_registry.py
+python tools\check_first_party_headers.py --selftest
+python tools\check_first_party_headers.py
 python tools\check_ledger.py --selftest
 python tools\check_ledger.py
 ```

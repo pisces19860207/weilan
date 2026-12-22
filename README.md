@@ -83,7 +83,7 @@ tools/                 # 随代码走、要过 review 的工具与钩子
 
 ## 许可与第三方
 
-- **第一方代码**采用「保留所有权利」（专有，不是开源）：见 [`LICENSE`](LICENSE)。未经项目所有者事先书面许可，不得复制、修改、再分发或商用；外部贡献须先签署 [`CLA.md`](CLA.md)。
+- **第一方代码**采用「保留所有权利」（专有，不是开源）：见 [`LICENSE`](LICENSE)。未经项目所有者事先书面许可，不得复制、修改、再分发或商用；外部贡献须先签署 [`CLA.md`](CLA.md)。全部第一方源码、构建脚本、工具脚本、CI 配置、Manifest 与 XML 资源开头均带版权声明与第一方声明（由 [`tools/check_first_party_headers.py`](tools/check_first_party_headers.py) 在 CI 校验，T-41）；第三方 wrapper 文件不加第一方章。
 - **第三方组件**各自沿用原许可证：AndroidX / Jetpack Compose / Kotlin / Gradle Wrapper 等为 Apache-2.0；Rust 标准库为 MIT OR Apache-2.0（仓内无第三方 Rust crate）；JUnit 仅测试期使用。逐项清单与义务见 [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md)，许可证正文见 [`licenses/`](licenses/README.md)。
 - **新增依赖必须登记，尽量不用第三方**：机器可读登记表见 [`licenses/dependencies.json`](licenses/dependencies.json)（当前 10 个 Gradle 依赖、2 个构建插件、0 个第三方 Rust crate）。任何新增/替换/升级依赖、构建插件或新增 `licenses/*.txt` 许可证正文，必须先登记到 `dependencies.json` 并同步 [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md) 与 [`licenses/README.md`](licenses/README.md)；未登记、摘要漂移、动态依赖或第三方 Rust crate 都会被 [`tools/check_license_registry.py`](tools/check_license_registry.py) 在 CI 直接判红（T-40）。
 - **许可文本随包门禁**：APK 内的 `assets/licenses/` 必须与仓库真源逐字节一致（`LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt`），由 [`tools/check_license_assets.py`](tools/check_license_assets.py) 在 Android job 中校验（T-39）；应用内可在「设置 → 系统与关于 → 查看开源许可与声明」直接阅读这三份文本。

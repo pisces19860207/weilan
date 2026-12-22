@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 // 微澜（Weilan / ZG Kernel）第一方代码
 // 本文件：Android 平台 SQLite 薄桥（AndroidSqliteBridge，ADR-0006），把 Rust world-store 的 SQLite C ABI 调用转到系统 SQLiteDatabase。
 // 口径：不做业务裁决、不保存第二份世界状态，只转发 SQL 与结果；错误文本不返回数据库绝对路径。

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 变量注册表与 JSON Pointer 解析：决定哪些路径可写、值的类型与范围。
 //!
 //! 所有校验/预览/应用/commit_turn 共用同一注册表与校验器，不存在第二套逻辑。

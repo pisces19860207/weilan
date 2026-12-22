@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! `commit_turn`：玩家回合唯一写入口。
 //!
 //! 单事务内完成：world_state（rev+1、tick+1、事件入状态）、event_log、

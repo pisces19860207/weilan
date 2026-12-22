@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 // 微澜（Weilan / ZG Kernel）第一方代码
 // 本文件：跨页面复用的 Compose 基础组件与 JSON 读取小工具。
 // 口径：组件只负责「好读、好点、点开即改」的呈现，不承载业务裁决；业务状态统一由 WeilanState 持有。

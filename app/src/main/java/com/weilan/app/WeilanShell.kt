@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 // 微澜（Weilan / ZG Kernel）第一方代码
 // 本文件：App 外壳——四底栏「故事 / 世界 / 库 / 设置」与全屏阅读页路由。
 // 口径：阅读时收起底栏，只留返回与当前故事；世界页、库、设置不抢故事的主线阅读。

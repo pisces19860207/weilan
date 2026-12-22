@@ -1,3 +1,5 @@
+# Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+# 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 name: CI
 
 on:
@@ -36,6 +38,11 @@ jobs:
         run: |
           python3 tools/check_license_registry.py --selftest
           python3 tools/check_license_registry.py
+
+      - name: 第一方代码头门禁（自检 + 实检）
+        run: |
+          python3 tools/check_first_party_headers.py --selftest
+          python3 tools/check_first_party_headers.py
 
       - name: 账本一致性门禁（自检 + 实检）
         run: |

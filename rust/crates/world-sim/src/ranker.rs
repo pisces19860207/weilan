@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 微澜 焦点候选确定性排序器：分数降序、同分按稳定 node_id 升序，取 top-k。
 //!
 //! 输出供事件推演/提示词候选使用，不裁决任务、物品、关系硬规则。

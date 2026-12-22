@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+# 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 """微澜 CI 纪律与仓库卫生检查（纯 Python 标准库）。
 
 在 CI 与本地都可直接运行：
@@ -41,6 +43,8 @@ REQUIRED = [
     "tools/preflight.py",
     "tools/ci_checks.py",
     "tools/check_ledger.py",
+    "tools/check_first_party_headers.py",
+    "licenses/dependencies.json",
     "tools/hooks/pre-commit",
     "tools/hooks/pre-merge-commit",
     ".github/workflows/ci.yml",

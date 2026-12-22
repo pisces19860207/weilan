@@ -1,3 +1,6 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
+// 本文件：world-patch 集成测试——校验/预览/提交单事务以及非法效果全量回滚。
 mod common;
 
 use common::{TempDir, fixture_context, fixture_json, rich_state, setup_save};

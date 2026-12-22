@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 // 微澜（Weilan / ZG Kernel）第一方代码
 // 本文件：Android 端「日光纸」视觉令牌与 Material 主题装配。
 // 口径：默认亮底高对比，优先保证户外阳光下的正文可读性；夜读配色交给主题包，不在第一方硬编码深色。

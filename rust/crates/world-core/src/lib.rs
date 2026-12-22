@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 微澜内核（ZG Kernel）：微澜的世界模型确定性内核，代码落点 `world-core`（全自研零第三方依赖）。
 //!
 //! 最纯内核为 `state / rng / sha256 / json`：规范化状态、内容哈希、快照、确定性 RNG 与可复现回放；

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 内容库 `content.db`：卡片/实体/世界/事件/世界书/索引/缓存/资产/最近使用，以及卸载级联清理。
 //! 不实现业务规则；所有写入在 `BEGIN IMMEDIATE` 事务内完成。
 #![forbid(unsafe_code)]

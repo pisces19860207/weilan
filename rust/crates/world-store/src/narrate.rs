@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! M4 持久化：草稿/候选/消息/摘要/档案（content.db v3 与 save_<id>.db v3）。
 //!
 //! 全部走类型化接口；`commit_turn` 所需的写操作都在 [`Tx`] 上提供，保证单事务提交。

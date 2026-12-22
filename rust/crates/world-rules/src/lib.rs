@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 微澜现实通用规则、世界书 NPC 解析/自治、系统实体结算、生理/关系桥接、感知隔离与基础科学最小底座（M3）。
 //!
 //! 零第三方依赖（仅依赖 workspace 内 crate），保持 `#![forbid(unsafe_code)]`；

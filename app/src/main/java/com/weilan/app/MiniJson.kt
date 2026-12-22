@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 // 微澜（Weilan / ZG Kernel）第一方代码
 // 本文件：零第三方依赖的最小 JSON 模型与编解码（J / JJson 与 jObj/jStr 等工厂）。
 // 口径：只服务手写 FFI 信封、网络请求与界面表单；不承担业务校验（合法性由微澜内核裁决）。
