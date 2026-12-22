@@ -2,7 +2,9 @@
 
 [![CI](https://github.com/pisces19860207/weilan/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pisces19860207/weilan/actions/workflows/ci.yml)
 
-Android 独立互动叙事 App：**Rust 世界模型内核（唯一事实权威）＋ Kotlin / Jetpack Compose UI ＋ 类酒馆生态兼容层**。
+Android 独立互动叙事 App：**微澜内核（ZG Kernel，Rust 世界模型内核，唯一事实权威）＋ Kotlin / Jetpack Compose UI ＋ 类酒馆生态兼容层**。
+
+> 内核命名：中文名 **微澜内核**，英文名 **ZG Kernel**，中文简称 **ZG 内核**；代码落点 `world-core`（最纯内核为 `state / rng / sha256 / json` 的确定性状态底座，暂不重命名 crate）。
 
 - 唯一游玩形态：**一个聊天框的角色扮演**；角色卡、多角色群聊、Persona、多本世界书、可选世界卡都是同一聊天框的挂载能力。
 - 世界模型负责世界状态、时间、事件、NPC 自治、系统结算、回复草稿/提交、分支与随机数；LLM 只叙事、只提议。
@@ -15,7 +17,8 @@ Android 独立互动叙事 App：**Rust 世界模型内核（唯一事实权威�
 |---|---|
 | 架构与产品规范 | 设计稿 **v1.70** 已定稿（见 [`docs/设计稿索引.md`](docs/设计稿索引.md)）；FFI 按 [ADR-0001](docs/ADR-0001-手写FFI边界.md) 不引入 UniFFI；Rust 内核按 [ADR-0002](docs/ADR-0002-全自研零第三方依赖.md) 全自研零第三方依赖；核心角色神经小核心按 [ADR-0004](docs/ADR-0004-核心角色分层神经小核心.md) 分 `1/64/128/256` 四档 |
 | 代码 | **M0 规格冻结已交付**（2026-12-21）：16 份 JSON Schema、18 个 Schema 夹具 + 3 个导入夹具、手写 FFI 类型草案、零第三方依赖的 Rust workspace 校验闭环；见 [`docs/M0规格冻结.md`](docs/M0规格冻结.md)。**M1 持久层 + 导入已交付**（2026-12-21）：`world-core` / `world-store` / `world-card` / `world-lore` 最小闭环，持久层走系统 SQLite 薄 FFI（[ADR-0003](docs/ADR-0003-系统SQLite薄FFI.md)），零第三方 crate；见 [`docs/M1交付.md`](docs/M1交付.md)。**M2 人物与关系已交付**（2026-12-21）：`world-character` 实现 EntityCard / AnchorProfile 七维 + 15 个 L1 标签 / Preferences / Persona 与不可变快照 / 基础喜欢值双线公式与双向匹配 / RelationshipTrack 状态机；`world-store` 扩展 Persona 库与存档快照 v2；见 [`docs/M2交付.md`](docs/M2交付.md)。**M4 叙事与候选提交已交付**（2026-12-21）：`world-narrate` 固定核心 + 4 可选槽位提示词装配与确定性预算/压缩最小闭环、OpenAI 兼容 Chat（HTTP 传输抽象，本地 `http://` 已验，`https://` 返回 `UnsupportedScheme` 待平台传输层）、候选草稿/Swipe/Continue/Impersonate、`<world_effects>` 解析；`world-patch` 变量注册表/校验/预览/apply 与 `commit_turn` 单事务提交；`world-store` v3 持久化；**M3 世界推演已交付**（2026-12-22）：`world-sim` 混合世界模型运行时（RateField 全量背景 + 稀疏 LIF SNN 焦点 + SnnRanker + FocusScheduler + 自主 tick/离线补算 + 可序列化持久化，不提供低端关闭 SNN 降级）；`world-rules` 现实通用规则/NPC 自治/系统实体结算/生理/关系桥接/感知隔离/`science` 基础科学最小底座；`world-store` v4（`sim_state`、`system_events` dedupe）；`weilan-cli sim-smoke`；核心角色分层小核心（Simple=1 / Small=64 / Medium=128 / Large=256，默认 Large=256，`core` 兼容 Large）已追加交付：`CoreNeuronConfig`/`CoreNeuron`/`CoreReadout`、只读偏置与粗标签、离线有界补算、旧 `sim_state` 兼容；见 [`docs/M3交付.md`](docs/M3交付.md)。**M5 Android UI 已实现、待真机验收**（2026-12-22）：Jetpack Compose 5 页签客户端 + 手写 C ABI/JNI 薄桥（[ADR-0005](docs/ADR-0005-手写FFI薄桥unsafe边界.md)）+ Android `SQLiteDatabase` 薄桥（[ADR-0006](docs/ADR-0006-Android系统SQLite薄桥.md)）+ `world-theme` 最小实现 + 16KB 页对齐 CI；Rust 157 tests、Android JVM 单测/lint/assembleDebug 通过，**真机全链路按用户要求暂缓验证**；见 [`docs/M5交付.md`](docs/M5交付.md) |
-| 下一步 | M5 真机验收（角色卡聊天 + 世界卡探索）与收尾合并；M7 性能与打磨；M6 可在 M1 后并行 |
+| 下一步 | M5 真机验收（角色卡聊天 + 世界卡探索）与收尾合并；按 UI/UX v2「日光纸」设计稿落地四底栏与高频微调交互；M7 性能与打磨；M6 可在 M1 后并行 |
+| UI/UX 设计稿 | v2「日光纸」已定稿：四底栏「故事 / 世界 / 库 / 设置」、角色卡/世界书/提示词/Persona 点开即改、保存后下一回合生效、卸载即彻底删除；Compose 落地进行中 |
 | 建议开工顺序 | `M0 → M1 → M2 → M4 → M3 → M5 → M7`；M6 可在 M1 后并行 |
 
 ## 先读这五份
@@ -46,11 +49,13 @@ python tools\preflight.py --install-hooks
 
 ```powershell
 python tools\ci_checks.py
+python tools\check_license_registry.py --selftest
+python tools\check_license_registry.py
 python tools\check_ledger.py --selftest
 python tools\check_ledger.py
 ```
 
-CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 生效；Rust job 自 M0 起实际运行格式、Clippy、单测与 Schema/夹具校验，M1 起额外确认/安装系统 SQLite 并探测运行时版本；Android job 在对应工程建立后自动激活（详见 [`docs/CI.md`](docs/CI.md)）。
+CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 生效，含许可口径（T-38）、许可证与第三方依赖登记（T-40）与账本一致性（T-27）门禁；Rust job 自 M0 起实际运行格式、Clippy、单测与 Schema/夹具校验，M1 起额外确认/安装系统 SQLite 并探测运行时版本；Android job 在对应工程建立后自动激活，并在 `assembleDebug` 后校验 16KB 页对齐（T-33）与 APK 许可文本随包（T-39）；详见 [`docs/CI.md`](docs/CI.md)。
 
 M1 无头验收命令（详见 [`docs/M1交付.md`](docs/M1交付.md)）：
 
@@ -80,7 +85,8 @@ tools/                 # 随代码走、要过 review 的工具与钩子
 
 - **第一方代码**采用「保留所有权利」（专有，不是开源）：见 [`LICENSE`](LICENSE)。未经项目所有者事先书面许可，不得复制、修改、再分发或商用；外部贡献须先签署 [`CLA.md`](CLA.md)。
 - **第三方组件**各自沿用原许可证：AndroidX / Jetpack Compose / Kotlin / Gradle Wrapper 等为 Apache-2.0；Rust 标准库为 MIT OR Apache-2.0（仓内无第三方 Rust crate）；JUnit 仅测试期使用。逐项清单与义务见 [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md)，许可证正文见 [`licenses/`](licenses/README.md)。
-- 许可文本随 APK 打包到 `assets/licenses/`（`LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt`）；应用内阅读页将在 UI/UX v2 定稿后接入「设置 → 关于 → 开源许可」。
+- **新增依赖必须登记，尽量不用第三方**：机器可读登记表见 [`licenses/dependencies.json`](licenses/dependencies.json)（当前 10 个 Gradle 依赖、2 个构建插件、0 个第三方 Rust crate）。任何新增/替换/升级依赖、构建插件或新增 `licenses/*.txt` 许可证正文，必须先登记到 `dependencies.json` 并同步 [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md) 与 [`licenses/README.md`](licenses/README.md)；未登记、摘要漂移、动态依赖或第三方 Rust crate 都会被 [`tools/check_license_registry.py`](tools/check_license_registry.py) 在 CI 直接判红（T-40）。
+- **许可文本随包门禁**：APK 内的 `assets/licenses/` 必须与仓库真源逐字节一致（`LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt`），由 [`tools/check_license_assets.py`](tools/check_license_assets.py) 在 Android job 中校验（T-39）；应用内阅读页将在 UI/UX v2 落地后接入「设置 → 关于 → 开源许可」。
 
 ## 一句话纪律
 
