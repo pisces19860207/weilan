@@ -110,6 +110,8 @@ pub struct PlayerView {
     pub clock_minutes: u64,
     pub time_text: String,
     pub location: Option<String>,
+    /// 玩家可见天气（来自 `variables.world.weather`；世界卡初始状态会写入）。
+    pub weather: Option<String>,
     pub visible_events: Vec<Json>,
     pub visible_entities: Vec<Json>,
     pub system_events: Vec<Json>,
@@ -160,6 +162,12 @@ impl PlayerView {
             (
                 "location",
                 self.location
+                    .as_ref()
+                    .map_or(Json::Null, |v| Json::from(v.clone())),
+            ),
+            (
+                "weather",
+                self.weather
                     .as_ref()
                     .map_or(Json::Null, |v| Json::from(v.clone())),
             ),
@@ -222,6 +230,12 @@ pub fn build_player_view(
             .and_then(Json::as_str)
             .map(str::to_string)
     });
+    let weather = state
+        .variables
+        .get("world")
+        .and_then(|w| w.get("weather"))
+        .and_then(Json::as_str)
+        .map(str::to_string);
     let time_text = state
         .variables
         .get("world")
@@ -423,6 +437,7 @@ pub fn build_player_view(
         clock_minutes: state.clock_minutes,
         time_text,
         location,
+        weather,
         visible_events,
         visible_entities,
         system_events: system_visible,

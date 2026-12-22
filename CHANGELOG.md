@@ -1,3 +1,14 @@
+## 2026-12-22 · M7 收口：世界卡通道 / 候选上限 / 自动摘要 / 递归无损优化 / 存档级联清理
+
+- 世界卡（`M7-PERF-08`）：`world-card` 识别 `type:"world"`（或 `schema_version=1 + world_id`）并校验导入，`card_id=world:<world_id>`、`kind=world`、`format_version=world-card-v1`；`world-ffi::create_world` 从卡详情推导 `sim_enabled/system_enabled` 并写入 `initial_state`（时间/地点/天气）；`catch_up` 用 `SimTickInput::idle()`、注册 `system_entities`（`rules` 数组或 `system_rules` 扩展）并合并多 tick 事件一次提交；`PlayerView` 输出 `weather`。高档 Honor PGT-AN10 真机已验证：世界卡导入 `warnings=0`、建会话、离线补算 60 分钟（`tick=60`、`rev 0→60`）、系统事件 3 条、挂件角标 3 与弹出面板、完整世界页。
+- 角色卡补算（`M7-PERF-09`）：`WorldScreen` 仅 `simEnabled` 会话显示「离线补算」；`WeilanState.catchUp` 与 FFI `catch_up` 对未启用 sim 的会话返回 `SIM_DISABLED`。真机确认角色卡世界页仅剩「刷新」、`rev` 保持 61。
+- 候选与摘要（`M7-PERF-03`）：`generate_variant` 按 `PerfParams.max_variants_per_draft=5` 返回 `VARIANT_LIMIT`（真机 1/1→5/5，第 6 次提示「候选已达上限（单草稿最多 5 个）…」并保持 5/5）；`commit_turn` 在非系统消息 >30 时自动调用 `try_update_summary`（保留 12 条，失败不阻塞）。
+- 卸载卡级联（`M7-PERF-02`）：`world-store::remove_save_files` 删除 `save_<id>.db`/`-wal`/`-shm` 与 `snapshots/<id>/`；FFI `remove_card` 清理被卸载会话独占存档并返回 `session_save_ids_removed` / `session_save_files_removed` / `session_save_cleanup_errors`；`bench-store` 复测 `leftover_save_dbs=0`、`save_s_w1.db` 已删。
+- 大世界书（`M7-PERF-04`）：`query_lore` 递归阶段跳过同父正文的后续父条目（结果集/顺序/轨迹/预算/概率/时效语义不变）；`weilan-mcp::lint_worldbook` 新增 `HOT_KEY` warning（单关键词命中 ≥2 条且 ≥10% 条目）；复测 10,000 条 P95 3,758→约 192–322 ms（12–20×），4,000 条约 61–115 ms。
+- Android 错误提示：`KernelException.detailCode` 改取 `detail_code`，`WeilanState.errText` 用 `ErrorText` 映射 `VARIANT_LIMIT` / `SIM_DISABLED`；`WorldScreen` 显示来自世界卡 `initial_state` 的天气与地点。
+- 文档与边界：新增 `docs/M7性能基线与参数.md` §7、`docs/M7交付.md` §7；同步 `docs/待做.md`（`M7-PERF-02/03/04/08/09` 关闭，`05/06/07` 保留）、`docs/代码结构.md`、`README.md`；设计稿 v1.70 未改；零第三方 Rust/Gradle/Python 依赖；不改 Rust 内核契约/FFI 方法表/SQLite Schema/世界书 `value`；**未打 tag、未发 v0.1.0**。
+- 验证：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --offline -- -D warnings`、`cargo test --workspace --all-features --offline`（189 passed / 0 failed，WMI 无沙盒进程）、`validate-fixtures`、Gradle `:app:testDebugUnitTest :app:lint :app:assembleDebug`、Python 门禁全部通过（详见 `docs/M7交付.md` §7）。
+
 ## 2026-12-22 · M7 真机补测（Honor PGT-AN10：关键路径 / 1000 条世界书 / 多候选 / 断网重试）
 
 - 真机环境：Honor PGT-AN10（`AD3J023824001723`，Android 17，1312×2848），`com.weilan.app` `0.1.0 DEBUG`（debug APK 34,292,227 B，20:18:36 `adb install -r` 安装）；连接为本机回环 Mock（`adb reverse tcp:18080 tcp:18080` → `http://127.0.0.1:18080/v1`，固定非流式回复，**非真实 HTTPS**）；帧统计用 `adb shell dumpsys gfxinfo com.weilan.app`，会话 DB 经 `run-as ... cat` 拉回主机 Python `sqlite3` 只读核对。

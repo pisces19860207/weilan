@@ -93,8 +93,10 @@ internal fun WorldScreen(state: WeilanState, onGoLibrary: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SmallButton("刷新") { state.refreshCurrent() }
-            SmallButton("离线补算 60 分钟") { state.catchUp(60) }
-            SmallButton("离线补算 360 分钟") { state.catchUp(360) }
+            if (state.simEnabled) {
+                SmallButton("离线补算 60 分钟") { state.catchUp(60) }
+                SmallButton("离线补算 360 分钟") { state.catchUp(360) }
+            }
         }
         if (state.catchupText.isNotBlank()) {
             Text(

@@ -169,6 +169,12 @@ impl Store {
         self.execute_remove_card(plan)
     }
 
+    /// 清理某个会话动态存档（`save_<save_id>.db*` 与快照目录），返回已删文件相对路径。
+    /// 供上层在卸载卡、删除会话时回收会话存档；不触碰 `content.db` / `sessions.json`。
+    pub fn remove_save_files(&self, save_id: &str) -> Result<Vec<String>, StoreError> {
+        crate::content::remove_save_artifacts(&self.root, save_id)
+    }
+
     /// 当前世界指针（`meta.current_world`）。
     pub fn current_world(&self) -> Result<Option<String>, StoreError> {
         self.content.get_meta("current_world")

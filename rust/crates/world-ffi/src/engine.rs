@@ -617,6 +617,55 @@ impl Engine {
         }
     }
 
+    fn card_payload(&self, card_id: &str) -> Option<Json> {
+        if card_id.is_empty() {
+            return None;
+        }
+        self.store()
+            .ok()?
+            .content()
+            .load_card_detail(card_id)
+            .ok()?
+            .get("payload")
+            .cloned()
+    }
+
+    /// 从微澜世界卡读取可运行系统实体：保留 `rules` 对象（规则模块声明）时，
+    /// 允许用扩展字段 `system_rules` 提供 `world-rules` 规则数组；无法解析的条目跳过。
+    fn world_card_system_entities(&self, card_id: &str) -> Vec<world_rules::SystemEntity> {
+        let Some(payload) = self.card_payload(card_id) else {
+            return Vec::new();
+        };
+        let Some(items) = payload.get("system_entities").and_then(Json::as_array) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for item in items {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let mut candidate = obj.clone();
+            if !matches!(candidate.get("rules"), Some(Json::Array(_))) {
+                if let Some(raw) = candidate.remove("system_rules") {
+                    if matches!(raw, Json::Array(_)) {
+                        candidate.insert("rules".to_string(), raw);
+                    }
+                }
+            }
+            if !candidate.contains_key("display_name") {
+                if let Some(name) = candidate.get("name").and_then(Json::as_str) {
+                    if !name.trim().is_empty() {
+                        candidate.insert("display_name".to_string(), Json::from(name.to_string()));
+                    }
+                }
+            }
+            if let Ok(entity) = world_rules::SystemEntity::from_json(&Json::Object(candidate)) {
+                out.push(entity);
+            }
+        }
+        out
+    }
+
     fn create_world(&mut self, req: &Json) -> Result<Json, FfiError> {
         let world_id = req_str(req, "world_id")?.to_string();
         safe_id(&world_id)?;
@@ -633,7 +682,26 @@ impl Engine {
         let seed = opt_str(req, "seed").unwrap_or("weilan-seed").to_string();
         let title = opt_str(req, "title").unwrap_or("新会话").to_string();
         let card_id = opt_str(req, "card_id").unwrap_or("").to_string();
-        let card_kind = opt_str(req, "card_kind").unwrap_or("character").to_string();
+        let card_detail = if card_id.is_empty() {
+            None
+        } else {
+            self.store()
+                .ok()
+                .and_then(|store| store.content().load_card_detail(&card_id).ok())
+        };
+        let card_payload = card_detail
+            .as_ref()
+            .and_then(|detail| detail.get("payload"))
+            .cloned();
+        let mut card_kind = opt_str(req, "card_kind").unwrap_or("").to_string();
+        if card_kind.is_empty() {
+            card_kind = card_detail
+                .as_ref()
+                .and_then(|detail| detail.get("kind"))
+                .and_then(Json::as_str)
+                .unwrap_or("character")
+                .to_string();
+        }
         let persona_id = opt_str(req, "persona_id").unwrap_or("").to_string();
         let lorebooks: Vec<String> = req
             .get("lorebooks")
@@ -661,15 +729,42 @@ impl Engine {
             .and_then(Json::as_bool)
             .unwrap_or(false);
         let mut variables = BTreeMap::new();
+        let world_initial = if card_kind == "world" {
+            card_payload
+                .as_ref()
+                .and_then(|payload| payload.get("initial_state"))
+                .and_then(Json::as_object)
+        } else {
+            None
+        };
+        let initial_location = opt_str(req, "location")
+            .map(str::to_string)
+            .or_else(|| {
+                world_initial
+                    .and_then(|map| map.get("location").or_else(|| map.get("place")))
+                    .and_then(Json::as_str)
+                    .filter(|text| !text.trim().is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "起点".to_string());
+        let initial_time = world_initial
+            .and_then(|map| map.get("time"))
+            .and_then(Json::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(now_iso8601);
+        let initial_weather = world_initial
+            .and_then(|map| map.get("weather"))
+            .and_then(Json::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| "晴".to_string());
         variables.insert(
             "world".to_string(),
             Json::object(vec![
-                (
-                    "location",
-                    Json::from(opt_str(req, "location").unwrap_or("起点").to_string()),
-                ),
-                ("time", Json::from(now_iso8601())),
-                ("weather", Json::from("晴")),
+                ("location", Json::from(initial_location)),
+                ("time", Json::from(initial_time)),
+                ("weather", Json::from(initial_weather)),
             ]),
         );
         variables.insert(
@@ -1007,6 +1102,17 @@ impl Engine {
         if draft.session_id != chat_session {
             return Err(FfiError::Conflict("草稿不属于当前会话".into()));
         }
+        let params = world_sim::PerfParams::default();
+        let existing_variants = save.list_variants(&draft_id).map_err(store_err)?;
+        if existing_variants.len() >= params.max_variants_per_draft {
+            return Err(verr(
+                "VARIANT_LIMIT",
+                format!(
+                    "单草稿最多保留 {} 个候选，请先采用或放弃当前草稿",
+                    params.max_variants_per_draft
+                ),
+            ));
+        }
         let card = self.card_static(&s, &save)?;
         let store = self.store()?;
         let prompt = self.prompt_profile(&store, s.prompt_profile_id.as_deref())?;
@@ -1034,6 +1140,38 @@ impl Engine {
         let variant_id = req_str(req, "variant_id")?;
         let mut save = self.save_of(&s)?;
         let res = world_patch::commit_turn(&mut save, draft_id, variant_id).map_err(patch_err)?;
+        // M7-PERF-03：提交后按 §15.5 的 30 条阈值自动更新确定性摘要；任何摘要失败都不阻塞回合。
+        let params = world_sim::PerfParams::default();
+        let usable_messages = save
+            .list_messages(&s.session_id)
+            .map(|messages| {
+                messages
+                    .into_iter()
+                    .filter(|m| {
+                        m.included_in_context && m.role != world_core::records::MessageRole::System
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        let summary_status = if usable_messages > params.summary_trigger_messages {
+            let compactor = world_narrate::DeterministicCompactor::default();
+            match world_narrate::try_update_summary(
+                &mut save,
+                &compactor,
+                &s.session_id,
+                res.new_rev,
+                params.summary_keep_recent,
+            ) {
+                world_narrate::SummaryUpdateOutcome::Updated(_) => "updated",
+                world_narrate::SummaryUpdateOutcome::Skipped(reason) => {
+                    let _ = reason;
+                    "skipped"
+                }
+                world_narrate::SummaryUpdateOutcome::Failed(_) => "failed",
+            }
+        } else {
+            "not_due"
+        };
         Ok(Json::object(vec![
             ("world_id", Json::from(s.world_id)),
             ("session_id", Json::from(s.session_id)),
@@ -1049,6 +1187,7 @@ impl Engine {
             ),
             ("parse_status", Json::from(res.parse_status.as_str())),
             ("effects_applied", Json::from(res.effects_applied as u64)),
+            ("summary_status", Json::from(summary_status)),
         ]))
     }
 
@@ -1158,6 +1297,9 @@ impl Engine {
 
     fn catch_up(&mut self, req: &Json) -> Result<Json, FfiError> {
         let s = self.session(req)?;
+        if !s.sim_enabled {
+            return Err(verr("SIM_DISABLED", "当前会话未启用世界模拟，无法离线补算"));
+        }
         self.check_epoch(&s, req)?;
         let minutes = req
             .get("elapsed_minutes")
@@ -1175,12 +1317,28 @@ impl Engine {
             .unwrap_or_else(|| {
                 world_sim::SimState::new(world.world_id.clone(), &world_sim::SimConfig::default())
             });
+        if sim.system_entities.is_empty() {
+            for entity in self.world_card_system_entities(&s.card_id) {
+                sim.register_system_entity(entity);
+            }
+        }
         let cfg = world_sim::SimConfig::default();
-        let input = world_sim::SimTickInput::default();
+        // 离线补算启用空闲推演：NPC 自治、系统结算、生理更新都参与（Default 全为 false 只适合裸步进）。
+        let input = world_sim::SimTickInput::idle();
         let outcomes = world_sim::catch_up(&mut world, &mut sim, &cfg, minutes, &input)
             .map_err(|e| verr(e.code(), e.message()))?;
         if let Some(last) = outcomes.last() {
-            world_sim::commit_sim_outcome(&mut save, &world, &sim, last)
+            // 离线补算可能横跨多个 tick；汇总整段的事件，避免只落最后一个 tick 的系统事件。
+            let mut merged = last.clone();
+            merged.new_events = outcomes
+                .iter()
+                .flat_map(|outcome| outcome.new_events.iter().cloned())
+                .collect();
+            merged.system_events = outcomes
+                .iter()
+                .flat_map(|outcome| outcome.system_events.iter().cloned())
+                .collect();
+            world_sim::commit_sim_outcome(&mut save, &world, &sim, &merged)
                 .map_err(|e| verr(e.code(), e.message()))?;
         }
         let core_count = sim.core_neurons.len();
@@ -1658,6 +1816,12 @@ impl Engine {
             .filter(|s| s.card_id == card_id)
             .map(|s| s.world_id.clone())
             .collect();
+        let removed_save_ids: Vec<String> = self
+            .sessions
+            .values()
+            .filter(|s| s.card_id == card_id || removed_worlds.contains(&s.world_id))
+            .map(|s| s.save_id.clone())
+            .collect();
         self.sessions
             .retain(|_, s| s.card_id != card_id && !removed_worlds.contains(&s.world_id));
         self.branches
@@ -1668,7 +1832,48 @@ impl Engine {
             }
         }
         self.save_index()?;
-        Ok(report.to_json())
+
+        // M7-PERF-02：同时回收被卸载会话的动态存档文件，保留仍被其他会话引用的存档。
+        let mut removed_save_ids = removed_save_ids;
+        removed_save_ids.sort();
+        removed_save_ids.dedup();
+        let still_used: BTreeSet<&str> =
+            self.sessions.values().map(|s| s.save_id.as_str()).collect();
+        let mut removed_session_save_ids = Vec::new();
+        let mut removed_session_save_files = Vec::new();
+        let mut cleanup_errors = Vec::new();
+        for save_id in removed_save_ids {
+            if still_used.contains(save_id.as_str()) {
+                continue;
+            }
+            match store.remove_save_files(&save_id) {
+                Ok(files) => {
+                    removed_session_save_ids.push(Json::from(save_id));
+                    removed_session_save_files.extend(files.into_iter().map(Json::from));
+                }
+                Err(err) => {
+                    cleanup_errors.push(Json::from(format!("{save_id}:{}", err.code())));
+                }
+            }
+        }
+
+        let mut out = match report.to_json() {
+            Json::Object(map) => map,
+            _ => BTreeMap::new(),
+        };
+        out.insert(
+            "session_save_ids_removed".to_string(),
+            Json::Array(removed_session_save_ids),
+        );
+        out.insert(
+            "session_save_files_removed".to_string(),
+            Json::Array(removed_session_save_files),
+        );
+        out.insert(
+            "session_save_cleanup_errors".to_string(),
+            Json::Array(cleanup_errors),
+        );
+        Ok(Json::Object(out))
     }
 
     fn list_cards(&mut self) -> Result<Json, FfiError> {

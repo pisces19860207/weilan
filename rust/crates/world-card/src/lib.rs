@@ -378,6 +378,10 @@ fn import_card_value(
     source_block: Option<String>,
     base_dir: Option<&Path>,
 ) -> Result<ImportedPackage, CardError> {
+    // 微澜世界卡（`type: world`）与角色卡共用同一个导入入口，由内核按顶层字段分流。
+    if is_world_card(value) {
+        return import_world_card_value(value, source, source_block);
+    }
     let spec = value.get("spec").and_then(Json::as_str);
     let (version, card_kind) = match spec {
         Some("chara_card_v2") => ("v2", "character_card_v2"),
@@ -403,6 +407,218 @@ fn import_card_value(
         }
     };
     normalize_card(value, version, card_kind, source, source_block, base_dir)
+}
+
+/// 微澜世界卡识别：显式声明 `type: "world"`，或 `schema_version: 1` + `world_id` 且没有角色卡 `spec` / 世界书 `lore_id`。
+fn is_world_card(value: &Json) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if obj.get("spec").is_some() || obj.get("lore_id").is_some() {
+        return false;
+    }
+    if obj.get("type").and_then(Json::as_str) == Some("world") {
+        return true;
+    }
+    obj.get("schema_version").and_then(Json::as_u64) == Some(1)
+        && obj.get("world_id").and_then(Json::as_str).is_some()
+}
+
+/// 导入 `type: world` 世界卡：按 `spec/schema/world-card.v1.json` 做字段校验，
+/// 归一化出 `identity.name` 供内容库落库；不改写原始字段，不伪造角色卡字段。
+fn import_world_card_value(
+    value: &Json,
+    source: &str,
+    source_block: Option<String>,
+) -> Result<ImportedPackage, CardError> {
+    let Some(obj) = value.as_object() else {
+        return Err(CardError::Validation(
+            "世界卡顶层必须是 JSON 对象".to_string(),
+        ));
+    };
+    let mut errors = Vec::new();
+    if let Some(version) = obj.get("schema_version") {
+        if version.as_u64() != Some(1) {
+            errors.push("schema_version 必须为 1".to_string());
+        }
+    }
+    if let Some(kind) = obj.get("type") {
+        if kind.as_str() != Some("world") {
+            errors.push("type 必须为 world".to_string());
+        }
+    }
+    let world_id = obj
+        .get("world_id")
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if world_id.is_none() {
+        errors.push("缺少非空 world_id".to_string());
+    }
+    let name = obj
+        .get("name")
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if name.is_none() {
+        errors.push("缺少非空 name".to_string());
+    }
+    match obj.get("mode").and_then(Json::as_str) {
+        Some("modern" | "fictional" | "custom") => {}
+        Some(other) => errors.push(format!(
+            "mode 非法：{other}（仅支持 modern/fictional/custom）"
+        )),
+        None => errors.push("缺少 mode".to_string()),
+    }
+    match obj.get("ruleset") {
+        Some(Json::String(s)) if !s.trim().is_empty() => {}
+        Some(Json::Object(map)) => {
+            let module_ok = map
+                .get("module_id")
+                .and_then(Json::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            if !module_ok {
+                errors.push("ruleset.module_id 不能为空".to_string());
+            }
+            if let Some(params) = map.get("params") {
+                if !matches!(params, Json::Object(_)) {
+                    errors.push("ruleset.params 必须是对象".to_string());
+                }
+            }
+        }
+        _ => errors.push("ruleset 必须是非空字符串或含 module_id 的对象".to_string()),
+    }
+    if !matches!(obj.get("initial_state"), Some(Json::Object(_))) {
+        errors.push("initial_state 必须是对象".to_string());
+    }
+    if let Some(tick) = obj.get("tick_config") {
+        match tick.as_object() {
+            None => errors.push("tick_config 必须是对象".to_string()),
+            Some(map) => {
+                if let Some(unit) = map.get("tick_unit") {
+                    if !unit.is_string() {
+                        errors.push("tick_config.tick_unit 必须是字符串".to_string());
+                    }
+                }
+                if let Some(every) = map.get("background_every_n_ticks") {
+                    if every.as_u64().is_none_or(|n| n == 0) {
+                        errors.push(
+                            "tick_config.background_every_n_ticks 必须是 >= 1 的整数".to_string(),
+                        );
+                    }
+                }
+                if let Some(radius) = map.get("focus_radius") {
+                    if radius.as_i64().is_none_or(|n| n < 0) {
+                        errors.push("tick_config.focus_radius 必须是非负整数".to_string());
+                    }
+                }
+            }
+        }
+    }
+    let mut system_count = 0u32;
+    if let Some(systems) = obj.get("system_entities") {
+        match systems.as_array() {
+            None => errors.push("system_entities 必须是数组".to_string()),
+            Some(items) => {
+                let mut seen = BTreeSet::new();
+                for (index, item) in items.iter().enumerate() {
+                    let Some(sys) = item.as_object() else {
+                        errors.push(format!("system_entities[{index}] 必须是对象"));
+                        continue;
+                    };
+                    let sys_id = sys
+                        .get("system_id")
+                        .and_then(Json::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    match sys_id {
+                        None => errors.push(format!("system_entities[{index}].system_id 不能为空")),
+                        Some(id) => {
+                            if !seen.insert(id.to_string()) {
+                                errors
+                                    .push(format!("system_entities[{index}].system_id 重复：{id}"));
+                            }
+                        }
+                    }
+                    if let Some(name) = sys.get("name") {
+                        if !name.is_string() {
+                            errors.push(format!("system_entities[{index}].name 必须是字符串"));
+                        }
+                    }
+                    if let Some(rules) = sys.get("rules") {
+                        if !matches!(rules, Json::Object(_) | Json::Array(_)) {
+                            errors.push(format!(
+                                "system_entities[{index}].rules 必须是对象或规则数组"
+                            ));
+                        }
+                    }
+                    system_count = system_count.saturating_add(1);
+                }
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(CardError::Validation(errors.join("；")));
+    }
+    let world_id = world_id.unwrap_or_default();
+    let name = name.unwrap_or_default();
+    let card_id = format!("world:{world_id}");
+    let mut normalized = obj.clone();
+    normalized.insert(
+        "identity".to_string(),
+        Json::object(vec![("name", Json::from(name.clone()))]),
+    );
+    normalized
+        .entry("role_type".to_string())
+        .or_insert_with(|| Json::from("world"));
+    let mapped_fields: Vec<String> = [
+        "world_id",
+        "name",
+        "mode",
+        "ruleset",
+        "initial_state",
+        "tick_config",
+        "system_entities",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let report = ImportReport {
+        card_id: card_id.clone(),
+        kind: "world".to_string(),
+        format_version: "world-card-v1".to_string(),
+        source: source.to_string(),
+        source_block: source_block.clone(),
+        warnings: Vec::new(),
+        extracted_entities: system_count,
+        lore_count: 0,
+        requires_confirm: false,
+        mapped_fields,
+        mapped_entities: if system_count > 0 {
+            vec!["system_entities".to_string()]
+        } else {
+            Vec::new()
+        },
+        ignored_fields: Vec::new(),
+        converted_rules: Vec::new(),
+        skipped_items: Vec::new(),
+        conflicts: Vec::new(),
+        missing_initial_values: Vec::new(),
+        resources: Vec::new(),
+    };
+    Ok(ImportedPackage {
+        card_id,
+        kind: "world".to_string(),
+        format_version: "world-card-v1".to_string(),
+        source: source.to_string(),
+        source_block,
+        card: Json::Object(normalized),
+        lorebooks: Vec::new(),
+        assets: Vec::new(),
+        report,
+    })
 }
 
 /// 旧版 V1 角色卡识别：显式声明 `spec: "chara_card_v1"`，或没有 `spec` / `data`、
@@ -1880,5 +2096,45 @@ mod tests {
         assert_eq!(pkg.format_version, "lore-entry-v1");
         assert_eq!(pkg.card_id, "lorebook:lore-m1-tide");
         assert_eq!(pkg.report.unexplained_warnings(), 0);
+    }
+
+    #[test]
+    fn world_card_fixture_imports_as_world_kind() {
+        let pkg = import_package(include_bytes!(
+            "../../../../spec/fixtures/world-card.v1.json"
+        ))
+        .expect("微澜世界卡");
+        assert_eq!(pkg.kind, "world");
+        assert_eq!(pkg.card_id, "world:canglan-001");
+        assert_eq!(pkg.format_version, "world-card-v1");
+        assert!(pkg.lorebooks.is_empty());
+        assert_eq!(pkg.report.kind, "world");
+        assert_eq!(pkg.report.extracted_entities, 1);
+        assert_eq!(pkg.report.unexplained_warnings(), 0);
+        assert_eq!(
+            pkg.card
+                .get("identity")
+                .and_then(|v| v.get("name"))
+                .and_then(Json::as_str),
+            Some("苍蓝大陆·落难滩")
+        );
+        assert_eq!(
+            pkg.card.get("world_id").and_then(Json::as_str),
+            Some("canglan-001")
+        );
+        assert_eq!(
+            pkg.card.get("role_type").and_then(Json::as_str),
+            Some("world")
+        );
+    }
+
+    #[test]
+    fn world_card_validation_reports_missing_fields() {
+        let err = import_package(r#"{"type":"world","name":"缺字段"}"#.as_bytes()).unwrap_err();
+        assert!(matches!(err, CardError::Validation(_)), "{err:?}");
+        let text = err.to_string();
+        for field in ["world_id", "mode", "ruleset", "initial_state"] {
+            assert!(text.contains(field), "缺少字段提示：{field} / {text}");
+        }
     }
 }

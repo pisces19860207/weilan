@@ -835,6 +835,9 @@ pub fn query_lore(
     let mut activated: BTreeMap<(String, String, String), Candidate> = BTreeMap::new();
     // 与 `activated` 同步的轻量集合：避免递归内层每对 (父候选, 条目) 都分配三元组 String。
     let mut activated_ids: HashSet<(usize, &str)> = HashSet::new();
+    // M7-PERF-04（无损优化）：相同正文的父条目在递归中命中的候选集合完全一致；
+    // 首个父条目已将全部命中激活，后续同正文父条目不可能再新增激活，跳过不改变结果与轨迹。
+    let mut recursed_parent_contents: HashSet<String> = HashSet::new();
 
     // 第 0 跳：关键词命中 / Constant / Sticky 继续生效。
     for (card_id, entry_id, source_index) in &order {
@@ -921,6 +924,9 @@ pub fn query_lore(
                 None => true,
             };
             if !allowed {
+                continue;
+            }
+            if !recursed_parent_contents.insert(parent.entry.content.clone()) {
                 continue;
             }
             // M7 性能修复：父条目内容的小写化提到内层循环之外（原先对每个候选条目重算一次）。
@@ -1414,6 +1420,38 @@ mod tests {
         assert!(!other.hits.iter().any(|h| h.entry_id == "p0"));
         // 同输入同 seed/turn 可复现。
         assert_eq!(other, query_lore(&sources, &other_turn, None));
+    }
+
+    #[test]
+    fn duplicate_parent_content_recursion_is_lossless() {
+        // 两条同正文父条目都会递归命中同一批子条目；第 2 条父条目不应重复产生激活或轨迹。
+        let a = book(
+            r#"{"lore_id":"lore-dup-parent","scope":"session","entries":[
+              {"id":"p1","keys":["潮汐"],"content":"同文","priority":10,"recursion":{"enabled":true,"max_hops":2}},
+              {"id":"p2","keys":["潮汐"],"content":"同文","priority":10,"recursion":{"enabled":true,"max_hops":2}},
+              {"id":"c1","keys":["同文"],"content":"子条目","priority":1}
+            ]}"#,
+        );
+        let sources = vec![LoreSource {
+            card_id: "card-dup".to_string(),
+            book: a,
+        }];
+        let query = LoreQuery {
+            text: "潮汐".to_string(),
+            seed: "seed".to_string(),
+            turn_id: "turn-1".to_string(),
+            ..LoreQuery::default()
+        };
+        let slice = query_lore(&sources, &query, None);
+        let ids: Vec<&str> = slice.hits.iter().map(|h| h.entry_id.as_str()).collect();
+        assert_eq!(ids, vec!["p1", "p2", "c1"]);
+        let recursion_traces: Vec<&LoreTrace> = slice
+            .trace
+            .iter()
+            .filter(|t| t.stage == "recursion" && t.entry_id == "c1")
+            .collect();
+        assert_eq!(recursion_traces.len(), 1);
+        assert_eq!(recursion_traces[0].reason, "recursion_from:p1");
     }
 
     #[test]

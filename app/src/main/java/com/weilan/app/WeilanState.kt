@@ -101,7 +101,10 @@ class WeilanState(val client: KernelClient) {
     private fun ui(block: () -> Unit) { main.post { block() } }
 
     private fun errText(e: Throwable): String = when (e) {
-        is KernelException -> e.message ?: "内核调用失败"
+        is KernelException -> {
+            val key = e.detailCode?.takeIf { e.code == "VALIDATION" && it.isNotEmpty() }
+            if (key != null) ErrorText.friendly(key, e.message ?: "内核调用失败") else e.message ?: "内核调用失败"
+        }
         else -> e.message ?: "操作失败"
     }
 
@@ -380,7 +383,11 @@ class WeilanState(val client: KernelClient) {
             openSessionSync(sid)
             ui {
                 statusText = "已按《$cardName》开始新故事"
-                info = "已带入当前提示词预设与角色绑定世界书；角色卡开场白已作为第一条消息"
+                info = if (card.str("kind") == "world") {
+                    "已启用世界页与离线补算；采纳候选后更新时间、地点与系统事件"
+                } else {
+                    "已带入当前提示词预设与角色绑定世界书；角色卡开场白已作为第一条消息"
+                }
                 onCreated?.invoke()
             }
         }
@@ -747,6 +754,7 @@ class WeilanState(val client: KernelClient) {
 
     fun catchUp(minutes: Long) {
         val sid = currentSessionId ?: return
+        if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补算"; return }
         clearMessage()
         runBg {
             val res = client.call("catch_up", jObj("session_id" to jStr(sid), "epoch" to jLong(epoch), "elapsed_minutes" to jLong(minutes))) as J.O
@@ -1010,6 +1018,8 @@ object ErrorText {
         "CANCELLED" -> "操作已取消"
         "BUDGET_EXCEEDED" -> "超出当前预算限制"
         "UNSUPPORTED_FORMAT" -> "暂不支持该格式"
+        "VARIANT_LIMIT" -> "候选已达上限（单草稿最多 5 个），请先采用或放弃当前草稿"
+        "SIM_DISABLED" -> "当前故事未启用世界模拟"
         "IO" -> "本地存储读写失败"
         else -> fallback
     }
