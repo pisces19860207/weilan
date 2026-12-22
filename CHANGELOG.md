@@ -1,3 +1,10 @@
+## 2026-12-22 · M6 作者侧工具链（weilan-mcp / weilan-mcp-bin / 无头 CLI）
+
+- 新增 `weilan-mcp` crate：JSON-RPC 2.0 / MCP 协议面（`initialize`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/templates/list`、`resources/read`、`prompts/list`）；`McpServer` / `ToolRouter` / `Transport` 抽象 / `AuditLog`；13 条 `weilan://spec/...` 只读规格；38 个作者工具覆盖内容包、卡（V2/V3/PNG `chara`/`ccv3`）、世界书 lint/classify/query、关系图 DOT 与 upsert、`preview_patch`/`apply_patch`/`diff_pack`、`run_scenario`/`simulate_tick`/`import_report`、主题 token/资源/预览/Silly CSS 变量转换/bundle/export/挂接/删除与 `audit_tail`。
+- 安全与复用：工作区发现 `save_*.db` 直接拒绝；相对路径白名单拒绝绝对路径、`..`、隐藏段、`.db`、`save_*` 与符号链接逃逸；不提供裸 SQL、不执行外部 CSS/JS/STscript、不调用 LLM；校验复用 `world-card` / `world-lore` / `world-sim` / `world-theme`；非法 patch 拒绝且不落库并写 `audit/audit.jsonl`；apply 支持 `base_sha256` 冲突拒绝、dry-run、备份与 applied 归档。
+- 新增 `weilan-mcp-bin` 启动器：默认 stdio（无监听端口、stdout 仅协议、日志 stderr）；回环 HTTP（`--http 127.0.0.1:<port>` / `::1`，token + Host/Origin 校验，无 CORS 通配，端口文件不含 token）；局域网/远程 HTTP 默认关闭、需 `--allow-lan` + `--allow-origin`，明确未内置 TLS 并建议反向代理/Tailscale/SSH 隧道；`--headless` 跑通「读规格 → 校验 V2/V3 卡 → 重新提议/拒绝非法补丁 → preview/apply → 推演 3 回合 → 导出卡」。
+- 零第三方依赖：仅 std + workspace 路径 crate；未新增 Gradle/第三方依赖。新增 `rust/bins/weilan-mcp-bin/tests/cli.rs` 真实子进程测试 4 项通过，`weilan-mcp` 单测 17 项通过；新增 `docs/M6交付.md`，同步 README、`docs/代码结构.md`、`docs/设计稿索引.md` 与私有账本在飞行。
+- 验证：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --offline -- -D warnings`、`cargo test -p weilan-mcp -p weilan-mcp-bin --offline`、`validate-fixtures`、`ci_checks.py`、`check_first_party_headers.py --selftest/实检`、`check_license_registry.py --selftest/实检`、`check_license_assets.py --selftest --artifact`、`check_ledger.py --selftest/实检` 通过。`cargo test --workspace --all-features --offline --no-fail-fast` 仍因既有环境问题在 `world-ffi`/`world-narrate`/`world-patch`/`world-sim`/`world-store` 失败（临时目录 PermissionDenied / SQLite 动态加载），未伪造全 workspace 全绿。未做 TLS、未接入真实 Claude Code/Codex/Cursor 客户端端到端挂载。
 ## 2026-12-22 · 账本私有化（T-43）
 
 - 制度总账与在飞表实际内容移入同级私有侧 `..\_weilan-private\docs\`（本机 `C:\Users\guoli\AndroidStudioProjects\_weilan-private`），公开仓同名文件改为占位并注明去向，禁止再往占位文件里补 T-xx 条目或任务行。

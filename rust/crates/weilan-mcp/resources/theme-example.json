@@ -1,0 +1,15 @@
+{
+  "theme_id": "paper-warm",
+  "name": "暖纸示例",
+  "version": "1.0.0",
+  "tokens": {
+    "app": {"color": "#F7F3EA", "opacity": 1000},
+    "chat": {"background_color": "#FFFDF8", "opacity": 950, "blur": 0},
+    "topbar": {"background_color": "#F7F3EA", "color": "#142022"},
+    "input": {"background_color": "#FFFDF8", "radius": 12},
+    "bubble_user": {"background_color": "#DCEEE9", "color": "#084744", "radius": 16},
+    "bubble_ai": {"background_color": "#FFFDF8", "color": "#142022", "radius": 16},
+    "button": {"background_color": "#0B5F5B", "color": "#FFFFFF", "radius": 14}
+  },
+  "assets": []
+}

@@ -1,0 +1,8 @@
+digraph relationship {
+  rankdir=LR;
+  stranger -> acquaintance [label="共同经历"];
+  acquaintance -> friend [label="信任建立"];
+  friend -> brother [label="触发牌: 共渡危机"];
+  friend -> broken [label="条件: 背叛"];
+  acquaintance -> stranger [label="条件: 疏远"];
+}

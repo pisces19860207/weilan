@@ -1,8 +1,15 @@
 # Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
 # 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
+# 本文件职责：weilan-mcp-bin 作者侧 MCP 启动器包清单；提供 stdio / HTTP 传输与无头验收入口。
+# 口径：全自研零第三方；stdio 默认不监听端口，HTTP 仅显式开启。
+# 依赖边界：只依赖 std、weilan-mcp 库与 workspace 内 world-core（JSON 输出）。
 [package]
 name = "weilan-mcp-bin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[dependencies]
+weilan-mcp = { path = "../../crates/weilan-mcp" }
+world-core = { path = "../../crates/world-core" }

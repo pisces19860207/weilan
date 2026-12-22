@@ -1,0 +1,2109 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
+//! 微澜作者 MCP 的工具路由与实现。
+//!
+//! 本文件职责：`ToolRouter` 暴露 tools/list 与 tools/call，实现卡、世界书、关系图、补丁、验证、导入报告工具；
+//! 主题工具委托 `theme_tools`；每次调用记录审计日志。
+//! 口径：校验复用 world-card / world-lore / world-sim / 本地 patch 校验（不另写假校验）；
+//! 内容包 / 主题 JSON 写入走「先提议后应用」patch；不提供裸 SQL、不直连玩家存档、不执行外部 CSS/JS/SillyTavern 脚本。
+//! 依赖边界：std + world-core + world-card + world-lore + world-sim + 本 crate 其他模块。
+
+use crate::McpError;
+use crate::audit::{AuditEntry, AuditLog};
+use crate::graph;
+use crate::patch::{self, apply_patch, propose_patch};
+use crate::theme_tools;
+use crate::transport::RequestContext;
+use crate::util::{
+    error_result, json_f64, json_sha256, obj_insert, opt_bool, opt_str, opt_u64, parse_json_arg,
+    req_str, write_json_atomic,
+};
+use crate::workspace::{ALLOWED_READ_PREFIXES, ALLOWED_WRITE_PREFIXES, Workspace};
+use std::collections::{BTreeMap, BTreeSet};
+use world_core::{Json, sha256_hex};
+use world_lore::{LoreBook, LoreQuery, LoreScope, LoreSource};
+
+#[derive(Debug, Clone)]
+pub struct ToolRouter {
+    workspace: Workspace,
+    audit: AuditLog,
+}
+
+impl ToolRouter {
+    pub fn new(workspace: Workspace) -> Self {
+        let audit = AuditLog::at(&workspace);
+        Self { workspace, audit }
+    }
+
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+
+    pub fn audit_log(&self) -> &AuditLog {
+        &self.audit
+    }
+
+    pub fn call(&self, name: &str, args: &Json, ctx: &RequestContext) -> Result<Json, McpError> {
+        if !args.is_object() && !args.is_null() {
+            let err = McpError::invalid_params("工具 arguments 必须是对象");
+            self.record(ctx, name, &Err(err.clone()));
+            return Err(err);
+        }
+        let empty = Json::object(Vec::new());
+        let effective = if args.is_null() { &empty } else { args };
+        let result = match name {
+            // 内容包与卡
+            "create_pack" => self.create_pack(effective),
+            "list_packs" => self.list_packs(),
+            "get_pack" => self.get_pack(effective),
+            "validate_card" => self.validate_card(effective),
+            "parse_card" => self.parse_card(effective),
+            "extract_png_card" => self.extract_png_card(effective),
+            "normalize_card" => self.normalize_card(effective),
+            "export_card" => self.export_card(effective),
+            // 世界书
+            "lint_worldbook" => self.lint_worldbook(effective),
+            "classify_entries" => self.classify_entries(effective),
+            "query_lore" => self.query_lore(effective),
+            // 关系图
+            "parse_dot" => self.tool_parse_dot(effective),
+            "validate_graph" => self.tool_validate_graph(effective),
+            "export_dot" => self.tool_export_dot(effective),
+            "upsert_node" => self.tool_upsert_node(effective),
+            "upsert_edge" => self.tool_upsert_edge(effective),
+            "propose_condition" => self.tool_propose_condition(effective),
+            // 补丁
+            "preview_patch" => self.tool_preview_patch(effective),
+            "apply_patch" => self.tool_apply_patch(effective),
+            "diff_pack" => self.tool_diff_pack(effective),
+            // 验证
+            "run_scenario" => self.run_scenario(effective),
+            "simulate_tick" => self.simulate_tick(effective),
+            "import_report" => self.import_report(effective),
+            // 主题（委托 theme_tools）
+            "create_theme"
+            | "validate_theme"
+            | "read_theme"
+            | "upsert_theme_tokens"
+            | "set_theme_asset"
+            | "remove_theme_asset"
+            | "preview_theme"
+            | "convert_silly_theme"
+            | "diff_theme"
+            | "bundle_theme"
+            | "export_theme"
+            | "attach_theme_to_pack"
+            | "detach_theme_from_pack"
+            | "delete_theme" => theme_tools::call(&self.workspace, name, effective),
+            // 审计查询
+            "audit_tail" => self.audit_tail(effective),
+            _ => Err(McpError::new("UNKNOWN_TOOL", format!("未知工具：{name}"))),
+        };
+        self.record(ctx, name, &result);
+        result
+    }
+
+    fn record(&self, ctx: &RequestContext, name: &str, result: &Result<Json, McpError>) {
+        let mut patch_id = None;
+        let mut detail = String::new();
+        let (outcome, code) = match result {
+            Ok(value) => {
+                patch_id = value
+                    .get("patch_id")
+                    .and_then(Json::as_str)
+                    .map(str::to_string);
+                if let Some(ok) = value.get("ok").and_then(Json::as_bool) {
+                    if !ok {
+                        detail = "tool returned ok=false".to_string();
+                    }
+                }
+                ("ok", "OK")
+            }
+            Err(err) => {
+                detail = err.message.chars().take(240).collect();
+                ("error", err.code.as_str())
+            }
+        };
+        self.audit.record(&AuditEntry {
+            transport: ctx.transport.clone(),
+            peer: ctx.peer.clone(),
+            origin: ctx.origin.clone(),
+            action: format!("tool:{name}"),
+            patch_id,
+            outcome: outcome.to_string(),
+            code: code.to_string(),
+            detail,
+        });
+    }
+
+    pub fn list_tools(&self) -> Json {
+        let t = |name: &str, description: &str, props: Vec<(&str, &str)>, required: Vec<&str>| {
+            Json::object(vec![
+                ("name", Json::from(name)),
+                ("description", Json::from(description)),
+                ("inputSchema", schema_object(&props, &required)),
+            ])
+        };
+        let mut tools = vec![
+            t(
+                "create_pack",
+                "从 V2/V3 角色卡（JSON 对象/字符串或工作区 inbox 下的 JSON/PNG 路径）创建作者内容包；本地校验后落 packs/<id>/pack.json。",
+                vec![
+                    ("pack_id", "string"),
+                    ("title", "string"),
+                    ("card", "json"),
+                    ("path", "string"),
+                    ("lorebooks", "json"),
+                    ("themes", "array"),
+                ],
+                vec!["pack_id"],
+            ),
+            t("list_packs", "列出工作区内内容包摘要。", vec![], vec![]),
+            t(
+                "get_pack",
+                "读取指定内容包（含修订号与校验预览）。",
+                vec![("pack_id", "string")],
+                vec!["pack_id"],
+            ),
+            t(
+                "validate_card",
+                "用 world-card 校验 V2/V3 角色卡（JSON 或 inbox 内 JSON/PNG 路径），返回导入报告与归一化卡。",
+                vec![("card", "json"), ("path", "string")],
+                vec![],
+            ),
+            t(
+                "parse_card",
+                "解析角色卡为微澜归一化中间表示（identity / psychology / static_layer / lorebooks）。",
+                vec![("card", "json"), ("path", "string")],
+                vec![],
+            ),
+            t(
+                "extract_png_card",
+                "读取 inbox 内 PNG 角色卡的 chara / ccv3 文本块；两者同时存在时优先 ccv3 并给 warning，返回原图资产信息。",
+                vec![("path", "string")],
+                vec!["path"],
+            ),
+            t(
+                "normalize_card",
+                "把 V2/V3 卡归一化为标准微澜中间格式（不写库）。",
+                vec![("card", "json"), ("path", "string")],
+                vec![],
+            ),
+            t(
+                "export_card",
+                "从内容包（或 inline card）导出 V2/V3 角色卡到 exports/，可指定格式与输出相对路径。",
+                vec![
+                    ("pack_id", "string"),
+                    ("card", "json"),
+                    ("format", "string"),
+                    ("out", "string"),
+                    ("name", "string"),
+                ],
+                vec![],
+            ),
+            t(
+                "lint_worldbook",
+                "对世界书（inline 或 pack_id）运行 world_lore 解析与作者侧 lint，返回稳定 code 列表。",
+                vec![("lorebook", "json"), ("pack_id", "string")],
+                vec![],
+            ),
+            t(
+                "classify_entries",
+                "按世界书分类规范为条目给出确定性分类（静态设定 / 实体档案 / 规则约束 / 特殊节点 / 氛围描写）。",
+                vec![("lorebook", "json"), ("pack_id", "string")],
+                vec![],
+            ),
+            t(
+                "query_lore",
+                "用 world-lore 引擎执行确定性关键词检索（复用递归、概率、预算、包含组与时间窗口）。",
+                vec![
+                    ("lorebook", "json"),
+                    ("pack_id", "string"),
+                    ("text", "string"),
+                    ("seed", "string"),
+                    ("turn_id", "string"),
+                    ("max_hops", "number"),
+                    ("budget_chars", "number"),
+                    ("scan_messages", "number"),
+                    ("case_sensitive", "boolean"),
+                    ("message_index", "number"),
+                ],
+                vec!["text"],
+            ),
+            t(
+                "parse_dot",
+                "复用 world-card preview_dot 解析 DOT 关系图文本（或 inbox 下 .dot 文件），返回预览与未提交图对象。",
+                vec![("dot", "string"), ("path", "string")],
+                vec![],
+            ),
+            t(
+                "validate_graph",
+                "校验图对象（或 pack_id 当前图）：节点唯一、边端点存在、无条件边不成环，条件边可成环。",
+                vec![("graph", "json"), ("pack_id", "string")],
+                vec![],
+            ),
+            t(
+                "export_dot",
+                "把已校验的图导出为 DOT 文本（可写到 exports/ 文件）。",
+                vec![("graph", "json"), ("pack_id", "string"), ("out", "string")],
+                vec![],
+            ),
+            t(
+                "upsert_node",
+                "新增或更新图节点；inline 返回新图，带 pack_id 时生成 /graph 的 pending patch（不直接落库）。",
+                vec![
+                    ("graph", "json"),
+                    ("pack_id", "string"),
+                    ("node", "json"),
+                    ("id", "string"),
+                    ("label", "string"),
+                    ("summary", "string"),
+                ],
+                vec![],
+            ),
+            t(
+                "upsert_edge",
+                "新增或更新图边（支持 condition）；inline 返回新图，带 pack_id 时生成 pending patch。",
+                vec![
+                    ("graph", "json"),
+                    ("pack_id", "string"),
+                    ("edge", "json"),
+                    ("from", "string"),
+                    ("to", "string"),
+                    ("label", "string"),
+                    ("condition", "string"),
+                ],
+                vec![],
+            ),
+            t(
+                "propose_condition",
+                "为已有边提议条件（不改写无条件边为默认）；inline 返回建议图，带 pack_id 时生成 pending patch。",
+                vec![
+                    ("graph", "json"),
+                    ("pack_id", "string"),
+                    ("from", "string"),
+                    ("to", "string"),
+                    ("edge_id", "string"),
+                    ("condition", "string"),
+                ],
+                vec!["condition"],
+            ),
+            t(
+                "preview_patch",
+                "先提议后应用：对内容包/主题包应用 JSON 补丁 op 得候选，复用本地校验并输出逐路径 diff 与 patch_id（不落库）。",
+                vec![
+                    ("target_type", "string"),
+                    ("target_id", "string"),
+                    ("pack_id", "string"),
+                    ("theme_id", "string"),
+                    ("ops", "json"),
+                    ("summary", "string"),
+                ],
+                vec!["ops"],
+            ),
+            t(
+                "apply_patch",
+                "凭 patch_id 应用已提议补丁：校验基线 sha 与本地校验、支持 dry_run 与备份；非法/过期补丁拒绝且不落库并写审计。",
+                vec![
+                    ("patch_id", "string"),
+                    ("dry_run", "boolean"),
+                    ("backup", "boolean"),
+                ],
+                vec!["patch_id"],
+            ),
+            t(
+                "diff_pack",
+                "对比内容包/主题包当前状态与 pending patch（不指定 patch_id 时列出全部 pending diff）。",
+                vec![
+                    ("target_type", "string"),
+                    ("target_id", "string"),
+                    ("pack_id", "string"),
+                    ("theme_id", "string"),
+                    ("patch_id", "string"),
+                ],
+                vec![],
+            ),
+            t(
+                "run_scenario",
+                "无头推演场景：在内存沙盒初始化世界，按回合执行 apply_input + sim_tick，返回确定性 outcome 列表（不写存档）。",
+                vec![
+                    ("pack_id", "string"),
+                    ("seed", "string"),
+                    ("turns", "number"),
+                    ("input", "string"),
+                ],
+                vec![],
+            ),
+            t(
+                "simulate_tick",
+                "无头推演 N 个 tick（默认 1，上限 100），返回 SimOutcome 与状态哈希；纯内存、不触碰玩家存档。",
+                vec![
+                    ("seed", "string"),
+                    ("world_id", "string"),
+                    ("ticks", "number"),
+                    ("tick_minutes", "number"),
+                    ("player_location", "string"),
+                    ("action", "string"),
+                ],
+                vec![],
+            ),
+            t(
+                "import_report",
+                "返回一张卡/世界书的 world-card ImportReport（来自 inline、inbox 路径或 pack_id）。",
+                vec![("card", "json"), ("path", "string"), ("pack_id", "string")],
+                vec![],
+            ),
+            t(
+                "create_theme",
+                "创建主题包 themes/<id>/theme.json（若不存在）；随后可 set_theme_asset / upsert_theme_tokens。",
+                vec![
+                    ("theme_id", "string"),
+                    ("name", "string"),
+                    ("version", "string"),
+                    ("extends", "string"),
+                    ("tokens", "json"),
+                ],
+                vec!["theme_id", "name"],
+            ),
+            t(
+                "validate_theme",
+                "复用 world-theme ThemePack::from_json + validate 校验主题包，并核对资源文件存在、字节数、sha256 与体积上限。",
+                vec![("theme_id", "string"), ("theme", "json")],
+                vec![],
+            ),
+            t(
+                "read_theme",
+                "读取主题包 JSON、资源列表、解析后的 token（含 extends）与工作区引用计数。",
+                vec![("theme_id", "string")],
+                vec!["theme_id"],
+            ),
+            t(
+                "upsert_theme_tokens",
+                "更新主题 token（按 world-theme 分区校验）；默认生成 pending patch，apply=true 时自动应用。",
+                vec![
+                    ("theme_id", "string"),
+                    ("tokens", "json"),
+                    ("apply", "boolean"),
+                    ("summary", "string"),
+                ],
+                vec!["theme_id", "tokens"],
+            ),
+            t(
+                "set_theme_asset",
+                "登记主题资源：来源为 inbox 相对路径或 data_base64；校验扩展名白名单与大小上限，默认生成 pending patch 登记资源，apply=true 时应用。",
+                vec![
+                    ("theme_id", "string"),
+                    ("name", "string"),
+                    ("source_path", "string"),
+                    ("data_base64", "string"),
+                    ("apply", "boolean"),
+                ],
+                vec!["theme_id", "name"],
+            ),
+            t(
+                "remove_theme_asset",
+                "从主题包移除资源声明（默认 pending patch；apply=true 时应用并删除资产文件）。",
+                vec![
+                    ("theme_id", "string"),
+                    ("name", "string"),
+                    ("apply", "boolean"),
+                ],
+                vec!["theme_id", "name"],
+            ),
+            t(
+                "preview_theme",
+                "解析主题包（或 pack_id 绑定的全部主题）的最终 token 与警告；不写文件。",
+                vec![("theme_id", "string"), ("pack_id", "string")],
+                vec![],
+            ),
+            t(
+                "convert_silly_theme",
+                "从 SillyTavern 风格 CSS 变量文本确定性提取可映射 token；不支持项列入 unsupported，不执行任何 CSS/JS。",
+                vec![
+                    ("css", "string"),
+                    ("path", "string"),
+                    ("theme_id", "string"),
+                    ("name", "string"),
+                ],
+                vec![],
+            ),
+            t(
+                "diff_theme",
+                "对比主题包当前与 pending patch，或对比两个主题包 JSON 的差异。",
+                vec![
+                    ("theme_id", "string"),
+                    ("other_theme_id", "string"),
+                    ("patch_id", "string"),
+                ],
+                vec![],
+            ),
+            t(
+                "bundle_theme",
+                "把主题包与其已声明资源打包为单文件 JSON（exports/），含校验与 sha256。",
+                vec![("theme_id", "string"), ("out", "string")],
+                vec!["theme_id"],
+            ),
+            t(
+                "export_theme",
+                "把主题包 theme.json 与已声明资源导出到 exports/ 目录。",
+                vec![("theme_id", "string"), ("out_dir", "string")],
+                vec!["theme_id"],
+            ),
+            t(
+                "attach_theme_to_pack",
+                "把主题包绑定到内容包 themes 数组（默认 pending patch；apply=true 时应用；随后需重新校验 pack）。",
+                vec![
+                    ("pack_id", "string"),
+                    ("theme_id", "string"),
+                    ("apply", "boolean"),
+                ],
+                vec!["pack_id", "theme_id"],
+            ),
+            t(
+                "detach_theme_from_pack",
+                "从内容包解除主题绑定并返回剩余引用计数（默认 pending patch；apply=true 时应用）。",
+                vec![
+                    ("pack_id", "string"),
+                    ("theme_id", "string"),
+                    ("apply", "boolean"),
+                ],
+                vec!["pack_id", "theme_id"],
+            ),
+            t(
+                "delete_theme",
+                "仅在无内容包引用（引用计数 0）时删除主题包目录与资产；被引用时拒绝并列出 owners。",
+                vec![("theme_id", "string")],
+                vec!["theme_id"],
+            ),
+            t(
+                "audit_tail",
+                "读取最近 N 条审计日志（默认 20，上限 200）。",
+                vec![("limit", "number")],
+                vec![],
+            ),
+        ];
+        tools.sort_by_key(|tool| {
+            tool.get("name")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string()
+        });
+        Json::Array(tools)
+    }
+
+    // ---------- pack & card ----------
+
+    fn create_pack(&self, args: &Json) -> Result<Json, McpError> {
+        let pack_id = req_str(args, "pack_id")?;
+        if !Workspace::valid_id(&pack_id) {
+            return Err(McpError::invalid_params(format!("非法 pack_id：{pack_id}")));
+        }
+        if self.workspace.pack_exists(&pack_id) {
+            return Err(McpError::conflict(format!("内容包已存在：{pack_id}")));
+        }
+        let asset_meta = |assets: &[world_card::AssetPayload]| -> Vec<Json> {
+            assets
+                .iter()
+                .map(|asset| {
+                    Json::object(vec![
+                        ("name", Json::from(asset.name.clone())),
+                        ("kind", Json::from(asset.kind.clone())),
+                        ("sha256", Json::from(asset.sha256.clone())),
+                        ("bytes", Json::from(asset.bytes.len() as u64)),
+                    ])
+                })
+                .collect()
+        };
+        let (card_raw, import_report, imported_lorebooks, imported_assets) = if let Some(path) =
+            opt_str(args, "path")
+        {
+            let resolved = self.workspace.resolve_read(&path, ALLOWED_READ_PREFIXES)?;
+            let bytes = std::fs::read(&resolved)?;
+            let imported = world_card::import_package(&bytes)
+                .map_err(|err| McpError::new(err.code(), format!("角色卡导入失败：{err}")))?;
+            let report = imported.report.to_json();
+            let lorebooks = imported.lorebooks.clone();
+            let assets = asset_meta(&imported.assets);
+            // PNG 的归一化卡没有原始 chara/ccv3 文本，回写为 V3 包装；JSON 卡直接保留原对象。
+            let is_png =
+                bytes.len() >= 8 && bytes[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            let card = if is_png {
+                let name_hint = imported
+                    .card
+                    .get("identity")
+                    .and_then(|v| v.get("name"))
+                    .and_then(Json::as_str)
+                    .unwrap_or("未命名角色");
+                normalized_to_v3(&imported.card, name_hint)
+            } else {
+                world_core::json::parse_str(&String::from_utf8_lossy(&bytes))
+                    .map_err(|err| McpError::validation(format!("角色卡 JSON 解析失败：{err}")))?
+            };
+            (card, report, lorebooks, assets)
+        } else {
+            let card = parse_json_arg(args, "card")?;
+            let imported = world_card::import_package(card.to_json_string().as_bytes())
+                .map_err(|err| McpError::new(err.code(), format!("角色卡校验失败：{err}")))?;
+            let report = imported.report.to_json();
+            let lorebooks = imported.lorebooks.clone();
+            let assets = asset_meta(&imported.assets);
+            (card, report, lorebooks, assets)
+        };
+        let lorebooks = if args.get("lorebooks").is_some() {
+            let value = parse_json_arg(args, "lorebooks")?;
+            let Some(items) = value.as_array() else {
+                return Err(McpError::invalid_params("lorebooks 必须是数组"));
+            };
+            for (index, book) in items.iter().enumerate() {
+                world_lore::parse_lorebook(book).map_err(|errors| {
+                    McpError::validation(format!(
+                        "lorebooks[{index}] 校验失败：{}",
+                        errors.join("；")
+                    ))
+                })?;
+            }
+            items.clone()
+        } else {
+            imported_lorebooks
+        };
+        let themes = match args.get("themes") {
+            Some(Json::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .map(|s| {
+                            if !self.workspace.theme_exists(s) {
+                                Err(McpError::validation(format!(
+                                    "themes 引用了不存在的主题包：{s}"
+                                )))
+                            } else {
+                                Ok(Json::from(s))
+                            }
+                        })
+                        .unwrap_or_else(|| Err(McpError::invalid_params("themes 元素必须是字符串")))
+                })
+                .collect::<Result<Vec<Json>, McpError>>()?,
+            _ => Vec::new(),
+        };
+        let title = opt_str(args, "title").unwrap_or_else(|| pack_id.clone());
+        let pack = Json::object(vec![
+            ("pack_id", Json::from(pack_id.clone())),
+            ("title", Json::from(title)),
+            ("version", Json::from("0.1.0")),
+            ("revision", Json::from(0u64)),
+            ("created_at", Json::from(world_core::now_iso8601())),
+            ("card", card_raw),
+            ("lorebooks", Json::Array(lorebooks)),
+            ("graph", graph::normalize_graph(&empty_graph())?),
+            ("themes", Json::Array(themes)),
+            ("assets", Json::Array(imported_assets)),
+        ]);
+        let validation = patch::validate_pack(&self.workspace, &pack_id, &pack)?;
+        self.workspace.write_pack(&pack_id, &pack)?;
+        Ok(Json::object(vec![
+            ("pack_id", Json::from(pack_id)),
+            ("revision", Json::from(0u64)),
+            ("created", Json::from(true)),
+            ("validation", validation),
+            ("import_report", import_report),
+        ]))
+    }
+
+    fn list_packs(&self) -> Result<Json, McpError> {
+        let mut packs = Vec::new();
+        for id in self.workspace.list_pack_ids()? {
+            if let Ok(pack) = self.workspace.read_pack(&id) {
+                packs.push(pack_summary(&pack, &id));
+            }
+        }
+        Ok(Json::object(vec![
+            ("count", Json::from(packs.len() as u64)),
+            ("packs", Json::Array(packs)),
+        ]))
+    }
+
+    fn get_pack(&self, args: &Json) -> Result<Json, McpError> {
+        let pack_id = req_str(args, "pack_id")?;
+        let pack = self.workspace.read_pack(&pack_id)?;
+        let validation = patch::validate_pack(&self.workspace, &pack_id, &pack)?;
+        Ok(Json::object(vec![
+            ("pack", pack),
+            ("validation", validation),
+        ]))
+    }
+
+    fn validate_card(&self, args: &Json) -> Result<Json, McpError> {
+        let (bytes, source) = self.card_bytes_from_args(args)?;
+        let imported = world_card::import_package(&bytes)
+            .map_err(|err| McpError::new(err.code(), format!("角色卡校验失败：{err}")))?;
+        Ok(Json::object(vec![
+            ("ok", Json::from(true)),
+            ("source", Json::from(source)),
+            ("kind", Json::from(imported.kind.clone())),
+            (
+                "format_version",
+                Json::from(imported.format_version.clone()),
+            ),
+            ("card_id", Json::from(imported.card_id.clone())),
+            ("report", imported.report.to_json()),
+            ("normalized_card", imported.card),
+            (
+                "lorebook_count",
+                Json::from(imported.lorebooks.len() as u64),
+            ),
+        ]))
+    }
+
+    fn parse_card(&self, args: &Json) -> Result<Json, McpError> {
+        let (bytes, source) = self.card_bytes_from_args(args)?;
+        let imported = world_card::import_package(&bytes)
+            .map_err(|err| McpError::new(err.code(), format!("角色卡解析失败：{err}")))?;
+        let assets: Vec<Json> = imported
+            .assets
+            .iter()
+            .map(|asset| {
+                Json::object(vec![
+                    ("name", Json::from(asset.name.clone())),
+                    ("kind", Json::from(asset.kind.clone())),
+                    ("sha256", Json::from(asset.sha256.clone())),
+                    ("bytes", Json::from(asset.bytes.len() as u64)),
+                    ("source", Json::from(asset.source.clone())),
+                ])
+            })
+            .collect();
+        Ok(Json::object(vec![
+            ("source", Json::from(source)),
+            ("card_id", Json::from(imported.card_id.clone())),
+            ("kind", Json::from(imported.kind.clone())),
+            (
+                "format_version",
+                Json::from(imported.format_version.clone()),
+            ),
+            ("card", imported.card),
+            ("lorebooks", Json::Array(imported.lorebooks)),
+            ("assets", Json::Array(assets)),
+            ("report", imported.report.to_json()),
+        ]))
+    }
+
+    fn extract_png_card(&self, args: &Json) -> Result<Json, McpError> {
+        let path = req_str(args, "path")?;
+        if !path.to_ascii_lowercase().ends_with(".png") {
+            return Err(McpError::invalid_params(
+                "extract_png_card 只接受 .png 路径",
+            ));
+        }
+        let resolved = self.workspace.resolve_read(&path, ALLOWED_READ_PREFIXES)?;
+        let bytes = std::fs::read(&resolved)?;
+        let info = world_card::parse_png(&bytes)
+            .map_err(|err| McpError::new("PNG_INVALID", format!("PNG 解析失败：{err}")))?;
+        let keywords: Vec<String> = info.text_blocks.iter().map(|b| b.keyword.clone()).collect();
+        let has_chara = keywords.iter().any(|k| k.eq_ignore_ascii_case("chara"));
+        let has_ccv3 = keywords.iter().any(|k| k.eq_ignore_ascii_case("ccv3"));
+        let mut blocks = BTreeMap::new();
+        for keyword in ["chara", "ccv3"] {
+            if let Some(block) = world_card::find_text_block(&info, keyword) {
+                if let Ok(text) = world_card::decode_text_block_json(block) {
+                    if let Ok(value) = world_core::json::parse_str(&text) {
+                        blocks.insert(keyword.to_string(), value);
+                    }
+                }
+            }
+        }
+        let preferred = if has_ccv3 {
+            Some("ccv3")
+        } else if has_chara {
+            Some("chara")
+        } else {
+            None
+        };
+        let mut warnings = Vec::new();
+        if has_chara && has_ccv3 {
+            warnings.push(Json::from(
+                "PNG_CHARA_SUPERSEDED_BY_CCV3：同时存在 chara 与 ccv3 时优先 ccv3",
+            ));
+        }
+        let imported = world_card::import_package(&bytes)
+            .map_err(|err| McpError::new(err.code(), format!("PNG 卡导入失败：{err}")))?;
+        let mut blocks_json: Vec<Json> = blocks
+            .iter()
+            .map(|(keyword, value)| {
+                Json::object(vec![
+                    ("keyword", Json::from(keyword.clone())),
+                    ("card", value.clone()),
+                ])
+            })
+            .collect();
+        blocks_json.sort_by_key(|b| {
+            b.get("keyword")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string()
+        });
+        let selected = preferred
+            .and_then(|key| blocks.get(key).cloned())
+            .unwrap_or(Json::Null);
+        Ok(Json::object(vec![
+            ("ok", Json::from(true)),
+            (
+                "png",
+                Json::object(vec![
+                    ("width", Json::from(info.width)),
+                    ("height", Json::from(info.height)),
+                    ("chunk_count", Json::from(info.chunk_count as u64)),
+                    (
+                        "text_blocks",
+                        Json::Array(keywords.iter().cloned().map(Json::from).collect()),
+                    ),
+                ]),
+            ),
+            ("preferred", preferred.map(Json::from).unwrap_or(Json::Null)),
+            ("blocks", Json::Array(blocks_json)),
+            ("selected_card", selected),
+            ("warnings", Json::Array(warnings)),
+            ("report", imported.report.to_json()),
+            (
+                "source_asset",
+                Json::object(vec![
+                    (
+                        "name",
+                        Json::from(
+                            resolved
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("card.png"),
+                        ),
+                    ),
+                    ("bytes", Json::from(bytes.len() as u64)),
+                    ("sha256", Json::from(sha256_hex(&bytes))),
+                ]),
+            ),
+        ]))
+    }
+
+    fn normalize_card(&self, args: &Json) -> Result<Json, McpError> {
+        let (bytes, _source) = self.card_bytes_from_args(args)?;
+        let imported = world_card::import_package(&bytes)
+            .map_err(|err| McpError::new(err.code(), format!("角色卡归一化失败：{err}")))?;
+        let name = imported
+            .card
+            .get("identity")
+            .and_then(|v| v.get("name"))
+            .and_then(Json::as_str)
+            .unwrap_or("未命名角色");
+        let v3 = normalized_to_v3(&imported.card, name);
+        Ok(Json::object(vec![
+            ("schema_version", Json::from(1u64)),
+            ("card_id", Json::from(imported.card_id.clone())),
+            ("normalized_card", imported.card),
+            ("lorebooks", Json::Array(imported.lorebooks)),
+            ("exportable_v3", v3),
+            ("report", imported.report.to_json()),
+        ]))
+    }
+
+    fn export_card(&self, args: &Json) -> Result<Json, McpError> {
+        let format = opt_str(args, "format").unwrap_or_else(|| "v3".to_string());
+        if format != "v2" && format != "v3" {
+            return Err(McpError::invalid_params("format 只支持 v2 或 v3"));
+        }
+        let (normalized, lorebooks, name_hint) = if let Some(pack_id) = opt_str(args, "pack_id") {
+            let pack = self.workspace.read_pack(&pack_id)?;
+            patch::validate_pack(&self.workspace, &pack_id, &pack)?;
+            let card = pack
+                .get("card")
+                .ok_or_else(|| McpError::validation("内容包缺少 card"))?;
+            let imported = world_card::import_package(card.to_json_string().as_bytes())
+                .map_err(|err| McpError::new(err.code(), format!("内容包卡校验失败：{err}")))?;
+            let lorebooks = pack
+                .get("lorebooks")
+                .and_then(Json::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let hint = opt_str(args, "name")
+                .or_else(|| pack.get("title").and_then(Json::as_str).map(str::to_string))
+                .unwrap_or_else(|| pack_id.clone());
+            (imported.card, lorebooks, hint)
+        } else if args.get("card").is_some() {
+            let value = parse_json_arg(args, "card")?;
+            let imported = world_card::import_package(value.to_json_string().as_bytes())
+                .map_err(|err| McpError::new(err.code(), format!("角色卡校验失败：{err}")))?;
+            let lorebooks = imported.lorebooks.clone();
+            let hint = opt_str(args, "name").unwrap_or_else(|| "card".to_string());
+            (imported.card, lorebooks, hint)
+        } else {
+            return Err(McpError::invalid_params("export_card 需要 pack_id 或 card"));
+        };
+        let card_name = normalized
+            .get("identity")
+            .and_then(|v| v.get("name"))
+            .and_then(Json::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&name_hint)
+            .to_string();
+        let exported = if format == "v3" {
+            normalized_to_v3_with_lore(&normalized, &card_name, &lorebooks)
+        } else {
+            normalized_to_v2_with_lore(&normalized, &card_name, &lorebooks)
+        };
+        // 导出自检：产物必须能被 world-card 再导入，避免产出不可用卡。
+        world_card::import_package(exported.to_json_string().as_bytes()).map_err(|err| {
+            McpError::validation(format!("导出卡自检失败（world-card 拒绝）：{err}"))
+        })?;
+        let safe_name: String = card_name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let default_out = format!("exports/{safe_name}-{format}.json");
+        let out = opt_str(args, "out").unwrap_or(default_out);
+        let target = self.workspace.resolve_write(&out, ALLOWED_WRITE_PREFIXES)?;
+        let text = exported.to_json_string();
+        std::fs::write(&target, text.as_bytes())?;
+        Ok(Json::object(vec![
+            ("exported", Json::from(true)),
+            ("format", Json::from(format)),
+            ("path", Json::from(out)),
+            ("sha256", Json::from(sha256_hex(text.as_bytes()))),
+            ("bytes", Json::from(text.len() as u64)),
+            ("card", exported),
+        ]))
+    }
+
+    fn card_bytes_from_args(&self, args: &Json) -> Result<(Vec<u8>, String), McpError> {
+        if let Some(path) = opt_str(args, "path") {
+            let resolved = self.workspace.resolve_read(&path, ALLOWED_READ_PREFIXES)?;
+            let bytes = std::fs::read(&resolved)?;
+            return Ok((bytes, path));
+        }
+        let card = parse_json_arg(args, "card")?;
+        Ok((card.to_json_string().into_bytes(), "inline".to_string()))
+    }
+
+    fn load_pack_and_lorebooks(
+        &self,
+        args: &Json,
+    ) -> Result<(String, Vec<LoreBook>, Vec<Json>), McpError> {
+        if let Some(pack_id) = opt_str(args, "pack_id") {
+            let pack = self.workspace.read_pack(&pack_id)?;
+            let items = pack
+                .get("lorebooks")
+                .and_then(Json::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut books = Vec::new();
+            let mut raw = Vec::new();
+            for (index, value) in items.iter().enumerate() {
+                let book = world_lore::parse_lorebook(value).map_err(|errors| {
+                    McpError::validation(format!(
+                        "内容包 lorebooks[{index}] 解析失败：{}",
+                        errors.join("；")
+                    ))
+                })?;
+                books.push(book);
+                raw.push(value.clone());
+            }
+            if books.is_empty() {
+                return Err(McpError::validation(format!(
+                    "内容包 {pack_id} 没有世界书条目"
+                )));
+            }
+            return Ok((pack_id, books, raw));
+        }
+        let value = parse_json_arg(args, "lorebook")?;
+        let book = world_lore::parse_lorebook(&value).map_err(|errors| {
+            McpError::validation(format!("世界书解析失败：{}", errors.join("；")))
+        })?;
+        Ok(("inline".to_string(), vec![book], vec![value]))
+    }
+
+    // ---------- lore ----------
+
+    fn lint_worldbook(&self, args: &Json) -> Result<Json, McpError> {
+        let (_card_id, raw_books, raw_values) = self.lorebooks_for_lint(args)?;
+        let mut issues = Vec::new();
+        for (book_index, raw) in raw_values.iter().enumerate() {
+            if let Err(errors) = world_lore::parse_lorebook(raw) {
+                for error in errors {
+                    issues.push(issue("error", "PARSE_ERROR", None, &error));
+                }
+                continue;
+            }
+            let book = &raw_books[book_index];
+            let label = |entry_id: &str| {
+                if book.lore_id.is_empty() {
+                    entry_id.to_string()
+                } else {
+                    format!("{}::{}", book.lore_id, entry_id)
+                }
+            };
+            if book.entries.is_empty() {
+                issues.push(issue("error", "EMPTY_ENTRIES", None, "entries 为空"));
+            }
+            let mut seen_ids = BTreeSet::new();
+            let mut group_counts: BTreeMap<String, usize> = BTreeMap::new();
+            for entry in &book.entries {
+                if let Some(group) = &entry.inclusion_group {
+                    *group_counts.entry(group.clone()).or_insert(0) += 1;
+                }
+            }
+            for entry in &book.entries {
+                let eid = label(&entry.id);
+                if entry.id.trim().is_empty() {
+                    issues.push(issue("warning", "EMPTY_ID", Some(&eid), "条目 id 为空"));
+                } else if !seen_ids.insert(entry.id.clone()) {
+                    issues.push(issue(
+                        "error",
+                        "DUPLICATE_ENTRY_ID",
+                        Some(&eid),
+                        "同一本世界书内条目 id 重复",
+                    ));
+                }
+                let constant = entry
+                    .extra
+                    .get("constant")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false);
+                if entry.keys.is_empty() && entry.aliases.is_empty() && !constant {
+                    issues.push(issue(
+                        "warning",
+                        "EMPTY_KEYS",
+                        Some(&eid),
+                        "非常驻条目没有任何关键词，检索可能永不命中",
+                    ));
+                }
+                if constant && !entry.keys.is_empty() {
+                    issues.push(issue(
+                        "info",
+                        "CONSTANT_AND_KEYS",
+                        Some(&eid),
+                        "常驻条目同时写了关键词，请确认是否有意",
+                    ));
+                }
+                if entry.priority < 0 {
+                    issues.push(issue(
+                        "info",
+                        "NEGATIVE_PRIORITY",
+                        Some(&eid),
+                        format!("优先级为负数：{}", entry.priority),
+                    ));
+                }
+                if entry.content.trim().is_empty() {
+                    issues.push(issue("error", "EMPTY_CONTENT", Some(&eid), "content 为空"));
+                }
+                if let Some(probability) = entry.probability {
+                    if !(0.0..=1.0).contains(&probability) {
+                        issues.push(issue(
+                            "warning",
+                            "HIGH_PROBABILITY",
+                            Some(&eid),
+                            format!("probability 不在 0..=1：{probability}"),
+                        ));
+                    }
+                }
+                let lowered = entry.content.to_ascii_lowercase();
+                for needle in ["<script", "javascript:", "{{setvar", "{{getvar"] {
+                    if lowered.contains(needle) {
+                        issues.push(issue(
+                            "error",
+                            "SCRIPT_LIKE_CONTENT",
+                            Some(&eid),
+                            format!("内容包含不可执行脚本样式片段：{needle}"),
+                        ));
+                    }
+                }
+                if entry.regex_keys && entry.keys.is_empty() {
+                    issues.push(issue(
+                        "info",
+                        "REGEX_KEYS_WITHOUT_KEYS",
+                        Some(&eid),
+                        "开启正则键但没有关键词",
+                    ));
+                }
+                let char_count = entry.content.chars().count();
+                if char_count > 4000 {
+                    issues.push(issue(
+                        "info",
+                        "LARGE_ENTRY",
+                        Some(&eid),
+                        format!("单条内容 {char_count} 字符，超过 4000，建议拆分"),
+                    ));
+                }
+                if let Some(timed) = &entry.timed {
+                    if timed.sticky < 0 || timed.cooldown < 0 || timed.delay < 0 {
+                        issues.push(issue(
+                            "error",
+                            "TIMED_NEGATIVE",
+                            Some(&eid),
+                            "sticky / cooldown / delay 不能为负",
+                        ));
+                    }
+                }
+                for key in entry.keys.iter().chain(entry.aliases.iter()) {
+                    let trimmed = key.trim();
+                    if trimmed.chars().count() == 1 {
+                        issues.push(issue(
+                            "warning",
+                            "SINGLE_CHAR_KEY",
+                            Some(&eid),
+                            format!("单字关键词「{trimmed}」命中范围过宽（积分刺客风险）"),
+                        ));
+                    }
+                }
+            }
+            for entry in &book.entries {
+                if let Some(group) = &entry.inclusion_group {
+                    if group_counts.get(group).copied().unwrap_or(0) == 1 {
+                        issues.push(issue(
+                            "info",
+                            "DANGLING_INCLUSION_GROUP",
+                            Some(&label(&entry.id)),
+                            format!("包含组 {group} 只出现一次"),
+                        ));
+                    }
+                }
+            }
+            let _ = book_index;
+        }
+        let error_count = issues
+            .iter()
+            .filter(|i| i.get("severity").and_then(Json::as_str) == Some("error"))
+            .count();
+        let warning_count = issues
+            .iter()
+            .filter(|i| i.get("severity").and_then(Json::as_str) == Some("warning"))
+            .count();
+        Ok(Json::object(vec![
+            ("ok", Json::from(error_count == 0)),
+            ("error_count", Json::from(error_count as u64)),
+            ("warning_count", Json::from(warning_count as u64)),
+            ("issue_count", Json::from(issues.len() as u64)),
+            ("issues", Json::Array(issues)),
+        ]))
+    }
+
+    fn lorebooks_for_lint(
+        &self,
+        args: &Json,
+    ) -> Result<(String, Vec<LoreBook>, Vec<Json>), McpError> {
+        if let Some(pack_id) = opt_str(args, "pack_id") {
+            let pack = self.workspace.read_pack(&pack_id)?;
+            let items = pack
+                .get("lorebooks")
+                .and_then(Json::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut books = Vec::new();
+            let mut raws = Vec::new();
+            for value in &items {
+                if let Ok(book) = world_lore::parse_lorebook(value) {
+                    books.push(book);
+                } else {
+                    // lint 要报告解析错误；用占位书塞入，解析失败会在外层再次被发现。
+                    let placeholder = world_lore::parse_lorebook(&empty_lore_like())
+                        .map_err(|_| McpError::new("INTERNAL", "无法构造占位世界书"))?;
+                    books.push(placeholder);
+                }
+                raws.push(value.clone());
+            }
+            return Ok((pack_id, books, raws));
+        }
+        let value = parse_json_arg(args, "lorebook")?;
+        let book = world_lore::parse_lorebook(&value).unwrap_or_else(|_| {
+            world_lore::parse_lorebook(&empty_lore_like()).expect("占位世界书必须合法")
+        });
+        Ok(("inline".to_string(), vec![book], vec![value]))
+    }
+
+    fn classify_entries(&self, args: &Json) -> Result<Json, McpError> {
+        let (card_id, books, _raw) = self.load_pack_and_lorebooks(args)?;
+        let mut classified = Vec::new();
+        let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
+        for book in &books {
+            for entry in &book.entries {
+                let (category, reasons) = classify_one(entry);
+                *counts.entry(category).or_insert(0) += 1;
+                classified.push(Json::object(vec![
+                    ("lore_id", Json::from(book.lore_id.clone())),
+                    ("entry_id", Json::from(entry.id.clone())),
+                    ("category", Json::from(category)),
+                    (
+                        "reasons",
+                        Json::Array(reasons.into_iter().map(Json::from).collect()),
+                    ),
+                    ("priority", Json::from(entry.priority)),
+                ]));
+            }
+        }
+        let count_fields: Vec<(&str, Json)> = [
+            "static_setting",
+            "entity_profile",
+            "rule_constraint",
+            "special_node",
+            "atmosphere",
+        ]
+        .iter()
+        .map(|key| (*key, Json::from(counts.get(*key).copied().unwrap_or(0))))
+        .collect();
+        Ok(Json::object(vec![
+            ("card_id", Json::from(card_id)),
+            ("entry_count", Json::from(classified.len() as u64)),
+            ("summary", Json::object(count_fields)),
+            ("entries", Json::Array(classified)),
+        ]))
+    }
+
+    fn query_lore(&self, args: &Json) -> Result<Json, McpError> {
+        let (card_id, books, _raw) = self.load_pack_and_lorebooks(args)?;
+        let text = req_str(args, "text")?;
+        let sources: Vec<LoreSource> = books
+            .into_iter()
+            .map(|book| LoreSource {
+                card_id: card_id.clone(),
+                book,
+            })
+            .collect();
+        let mut query = LoreQuery::default();
+        query.text = text;
+        query.seed = opt_str(args, "seed").unwrap_or_else(|| "weilan-m6".to_string());
+        query.turn_id = opt_str(args, "turn_id").unwrap_or_else(|| "turn-000001".to_string());
+        query.max_hops = opt_u64(args, "max_hops", u64::from(query.max_hops))?.min(2) as u8;
+        query.budget_chars = opt_u64(args, "budget_chars", query.budget_chars as u64)? as usize;
+        query.scan_messages = opt_u64(args, "scan_messages", query.scan_messages as u64)? as usize;
+        query.case_sensitive = opt_bool(args, "case_sensitive", false)?;
+        query.message_index = opt_u64(args, "message_index", 0)? as i64;
+        if let Some(scope_value) = args.get("scopes") {
+            let items = scope_value
+                .as_array()
+                .ok_or_else(|| McpError::invalid_params("scopes 必须是字符串数组"))?;
+            for item in items {
+                let scope_text = item
+                    .as_str()
+                    .ok_or_else(|| McpError::invalid_params("scopes 元素必须是字符串"))?;
+                let scope = LoreScope::parse(scope_text)
+                    .ok_or_else(|| McpError::invalid_params(format!("未知 scope：{scope_text}")))?;
+                query.scopes.push(scope);
+            }
+        }
+        let slice = world_lore::query_lore(&sources, &query, None);
+        let hits: Vec<Json> = slice
+            .hits
+            .iter()
+            .map(|hit| {
+                Json::object(vec![
+                    ("card_id", Json::from(hit.card_id.clone())),
+                    ("lore_id", Json::from(hit.lore_id.clone())),
+                    ("scope", Json::from(hit.scope.as_str())),
+                    ("entry_id", Json::from(hit.entry_id.clone())),
+                    (
+                        "namespace",
+                        hit.namespace.clone().map(Json::from).unwrap_or(Json::Null),
+                    ),
+                    ("priority", Json::from(hit.priority)),
+                    ("content", Json::from(hit.content.clone())),
+                    ("hop", Json::from(u64::from(hit.hop))),
+                    (
+                        "matched_keys",
+                        Json::Array(hit.matched_keys.iter().cloned().map(Json::from).collect()),
+                    ),
+                    (
+                        "inclusion_group",
+                        hit.inclusion_group
+                            .clone()
+                            .map(Json::from)
+                            .unwrap_or(Json::Null),
+                    ),
+                    (
+                        "probability_roll",
+                        hit.probability_roll.map(json_f64).unwrap_or(Json::Null),
+                    ),
+                    ("timed_active", Json::from(hit.timed_active)),
+                ])
+            })
+            .collect();
+        let dropped: Vec<Json> = slice
+            .dropped
+            .iter()
+            .map(|drop| {
+                Json::object(vec![
+                    ("card_id", Json::from(drop.card_id.clone())),
+                    ("lore_id", Json::from(drop.lore_id.clone())),
+                    ("entry_id", Json::from(drop.entry_id.clone())),
+                    ("reason", Json::from(drop.reason.clone())),
+                ])
+            })
+            .collect();
+        let trace: Vec<Json> = slice
+            .trace
+            .iter()
+            .map(|t| {
+                Json::object(vec![
+                    ("hop", Json::from(u64::from(t.hop))),
+                    ("lore_id", Json::from(t.lore_id.clone())),
+                    ("entry_id", Json::from(t.entry_id.clone())),
+                    ("stage", Json::from(t.stage.clone())),
+                    (
+                        "matched_keys",
+                        Json::Array(t.matched_keys.iter().cloned().map(Json::from).collect()),
+                    ),
+                    ("reason", Json::from(t.reason.clone())),
+                ])
+            })
+            .collect();
+        Ok(Json::object(vec![
+            ("hits", Json::Array(hits)),
+            ("dropped", Json::Array(dropped)),
+            ("trace", Json::Array(trace)),
+            ("used_chars", Json::from(slice.used_chars as u64)),
+            ("budget_chars", Json::from(slice.budget_chars as u64)),
+            ("max_hops", Json::from(u64::from(slice.max_hops))),
+            ("scan_messages", Json::from(slice.scan_messages as u64)),
+        ]))
+    }
+
+    // ---------- graph ----------
+
+    fn graph_target(
+        &self,
+        args: &Json,
+        graph_key: &str,
+    ) -> Result<(Option<String>, Json), McpError> {
+        if let Some(pack_id) = opt_str(args, "pack_id") {
+            let pack = self.workspace.read_pack(&pack_id)?;
+            let graph_value = pack.get("graph").cloned().unwrap_or_else(empty_graph);
+            let normalized = if graph_value.is_null() {
+                empty_graph()
+            } else {
+                graph::normalize_graph(&graph_value)?
+            };
+            return Ok((Some(pack_id), normalized));
+        }
+        let value = parse_json_arg(args, graph_key)
+            .map_err(|_| McpError::invalid_params("需要 graph（JSON 对象/字符串）或 pack_id"))?;
+        Ok((None, graph::normalize_graph(&value)?))
+    }
+
+    fn graph_write_result(
+        &self,
+        pack_id: Option<String>,
+        graph_value: Json,
+        summary: &str,
+    ) -> Result<Json, McpError> {
+        graph::validate_graph(&graph_value)?;
+        match pack_id {
+            Some(pack_id) => {
+                let ops = vec![Json::object(vec![
+                    ("op", Json::from("replace")),
+                    ("path", Json::from("/graph")),
+                    ("value", graph_value.clone()),
+                ])];
+                let preview = propose_patch(&self.workspace, "pack", &pack_id, ops, Some(summary))?;
+                let mut fields = vec![("graph", graph_value), ("proposed", Json::from(true))];
+                if let Some(obj) = preview.as_object() {
+                    for (k, v) in obj {
+                        fields.push((k.as_str(), v.clone()));
+                    }
+                }
+                Ok(Json::object(fields))
+            }
+            None => Ok(Json::object(vec![
+                ("graph", graph_value.clone()),
+                ("graph_sha256", Json::from(json_sha256(&graph_value))),
+                ("valid", Json::from(true)),
+                ("requires_apply", Json::from(true)),
+            ])),
+        }
+    }
+
+    fn tool_parse_dot(&self, args: &Json) -> Result<Json, McpError> {
+        let dot_text = if let Some(text) = opt_str(args, "dot") {
+            text
+        } else if let Some(path) = opt_str(args, "path") {
+            let resolved = self.workspace.resolve_read(&path, ALLOWED_READ_PREFIXES)?;
+            std::fs::read_to_string(&resolved)?
+        } else {
+            return Err(McpError::invalid_params("parse_dot 需要 dot 文本或 path"));
+        };
+        let mut parsed = graph::parse_dot(&dot_text)?;
+        obj_insert(&mut parsed, "source", Json::from("dot"));
+        Ok(parsed)
+    }
+
+    fn tool_validate_graph(&self, args: &Json) -> Result<Json, McpError> {
+        let (_, graph_value) = self.graph_target(args, "graph")?;
+        let stats = graph::validate_graph(&graph_value)?;
+        Ok(Json::object(vec![
+            ("ok", Json::from(true)),
+            ("stats", stats.to_json()),
+            ("graph_sha256", Json::from(json_sha256(&graph_value))),
+        ]))
+    }
+
+    fn tool_export_dot(&self, args: &Json) -> Result<Json, McpError> {
+        let (_, graph_value) = self.graph_target(args, "graph")?;
+        let dot = graph::export_dot(&graph_value)?;
+        let mut fields = vec![
+            ("ok", Json::from(true)),
+            ("dot", Json::from(dot.clone())),
+            ("sha256", Json::from(sha256_hex(dot.as_bytes()))),
+        ];
+        if let Some(out) = opt_str(args, "out") {
+            let target = self.workspace.resolve_write(&out, ALLOWED_WRITE_PREFIXES)?;
+            std::fs::write(&target, dot.as_bytes())?;
+            fields.push(("path", Json::from(out)));
+        }
+        Ok(Json::object(fields))
+    }
+
+    fn node_from_args(args: &Json) -> Result<Json, McpError> {
+        if let Some(node_value) = args.get("node") {
+            let node = match node_value {
+                Json::String(text) => world_core::json::parse_str(text)
+                    .map_err(|err| McpError::invalid_params(format!("node JSON 非法：{err}")))?,
+                Json::Object(_) => node_value.clone(),
+                _ => return Err(McpError::invalid_params("node 必须是对象或 JSON 字符串")),
+            };
+            return Ok(node);
+        }
+        let id = req_str(args, "id")?;
+        let mut fields = vec![("id", Json::from(id.clone()))];
+        if let Some(label) = opt_str(args, "label") {
+            fields.push(("label", Json::from(label)));
+        }
+        if let Some(summary) = opt_str(args, "summary") {
+            fields.push(("summary", Json::from(summary)));
+        }
+        Ok(Json::object(fields))
+    }
+
+    fn edge_from_args(args: &Json) -> Result<Json, McpError> {
+        if let Some(edge_value) = args.get("edge") {
+            let edge = match edge_value {
+                Json::String(text) => world_core::json::parse_str(text)
+                    .map_err(|err| McpError::invalid_params(format!("edge JSON 非法：{err}")))?,
+                Json::Object(_) => edge_value.clone(),
+                _ => return Err(McpError::invalid_params("edge 必须是对象或 JSON 字符串")),
+            };
+            return Ok(edge);
+        }
+        let from = req_str(args, "from")?;
+        let to = req_str(args, "to")?;
+        let mut fields = vec![
+            ("from", Json::from(from)),
+            ("to", Json::from(to)),
+            ("condition", Json::Null),
+        ];
+        if let Some(label) = opt_str(args, "label") {
+            fields.push(("label", Json::from(label)));
+        }
+        if let Some(condition) = opt_str(args, "condition") {
+            fields.retain(|(k, _)| *k != "condition");
+            fields.push(("condition", Json::from(condition)));
+        }
+        Ok(Json::object(fields))
+    }
+
+    fn tool_upsert_node(&self, args: &Json) -> Result<Json, McpError> {
+        let (pack_id, graph_value) = self.graph_target(args, "graph")?;
+        let node = Self::node_from_args(args)?;
+        let updated = graph::upsert_node(&graph_value, &node)?;
+        self.graph_write_result(pack_id, updated, "upsert_node")
+    }
+
+    fn tool_upsert_edge(&self, args: &Json) -> Result<Json, McpError> {
+        let (pack_id, graph_value) = self.graph_target(args, "graph")?;
+        let edge = Self::edge_from_args(args)?;
+        let updated = graph::upsert_edge(&graph_value, &edge)?;
+        self.graph_write_result(pack_id, updated, "upsert_edge")
+    }
+
+    fn tool_propose_condition(&self, args: &Json) -> Result<Json, McpError> {
+        let (pack_id, graph_value) = self.graph_target(args, "graph")?;
+        let condition = match args.get("condition") {
+            Some(Json::String(s)) if !s.trim().is_empty() => Json::from(s.trim()),
+            Some(v @ Json::Object(_)) => v.clone(),
+            _ => return Err(McpError::invalid_params("condition 必须是非空字符串或对象")),
+        };
+        let from = opt_str(args, "from");
+        let to = opt_str(args, "to");
+        let edge_id = opt_str(args, "edge_id");
+        if edge_id.is_none() && (from.is_none() || to.is_none()) {
+            return Err(McpError::invalid_params(
+                "propose_condition 需要 edge_id 或 (from, to)",
+            ));
+        }
+        let edges = graph_value
+            .get("edges")
+            .and_then(Json::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut found = None;
+        for edge in &edges {
+            let id_match = edge_id
+                .as_deref()
+                .is_some_and(|id| edge.get("id").and_then(Json::as_str) == Some(id));
+            let endpoint_match = from
+                .as_deref()
+                .is_some_and(|f| edge.get("from").and_then(Json::as_str) == Some(f))
+                && to
+                    .as_deref()
+                    .is_some_and(|t| edge.get("to").and_then(Json::as_str) == Some(t))
+                && edge.get("condition").map(Json::is_null).unwrap_or(true);
+            if id_match || endpoint_match {
+                let mut fields = vec![
+                    ("from", edge.get("from").cloned().unwrap_or(Json::Null)),
+                    ("to", edge.get("to").cloned().unwrap_or(Json::Null)),
+                ];
+                for key in ["id", "label", "kind"] {
+                    if let Some(v) = edge.get(key) {
+                        fields.push((key, v.clone()));
+                    }
+                }
+                fields.push(("condition", condition.clone()));
+                found = Some(Json::object(fields));
+                break;
+            }
+        }
+        let Some(edge) = found else {
+            return Err(McpError::not_found(
+                "未找到匹配的边（若边已有 condition，请用 upsert_edge 更新）",
+            ));
+        };
+        let updated = graph::upsert_edge(&graph_value, &edge)?;
+        let mut result = self.graph_write_result(pack_id, updated, "propose_condition")?;
+        obj_insert(
+            &mut result,
+            "condition_proposal",
+            Json::object(vec![
+                ("condition", condition),
+                ("applied", Json::from(false)),
+            ]),
+        );
+        Ok(result)
+    }
+
+    // ---------- patch ----------
+
+    fn patch_target_from_args(args: &Json) -> Result<(String, String), McpError> {
+        let target_type = if let Some(t) = opt_str(args, "target_type") {
+            t
+        } else if args.get("pack_id").is_some() {
+            "pack".to_string()
+        } else if args.get("theme_id").is_some() {
+            "theme".to_string()
+        } else {
+            return Err(McpError::invalid_params(
+                "需要 target_type + target_id，或 pack_id / theme_id",
+            ));
+        };
+        let target_id = if let Some(id) = opt_str(args, "target_id") {
+            id
+        } else if target_type == "pack" {
+            req_str(args, "pack_id")?
+        } else if target_type == "theme" {
+            req_str(args, "theme_id")?
+        } else {
+            return Err(McpError::invalid_params("缺少 target_id"));
+        };
+        Ok((target_type, target_id))
+    }
+
+    fn tool_preview_patch(&self, args: &Json) -> Result<Json, McpError> {
+        let (target_type, target_id) = Self::patch_target_from_args(args)?;
+        let ops = patch::ops_from_args(args)?;
+        let summary = opt_str(args, "summary");
+        propose_patch(
+            &self.workspace,
+            &target_type,
+            &target_id,
+            ops,
+            summary.as_deref(),
+        )
+    }
+
+    fn tool_apply_patch(&self, args: &Json) -> Result<Json, McpError> {
+        let (patch_id, dry_run, backup) = patch::apply_args(args)?;
+        apply_patch(&self.workspace, &patch_id, dry_run, backup)
+    }
+
+    fn tool_diff_pack(&self, args: &Json) -> Result<Json, McpError> {
+        let (target_type, target_id) = Self::patch_target_from_args(args)?;
+        patch::diff_pack(
+            &self.workspace,
+            &target_type,
+            &target_id,
+            opt_str(args, "patch_id").as_deref(),
+        )
+    }
+
+    // ---------- sim & report ----------
+
+    fn run_scenario(&self, args: &Json) -> Result<Json, McpError> {
+        let turns = opt_u64(args, "turns", 3)?;
+        if turns == 0 || turns > 20 {
+            return Err(McpError::invalid_params("turns 必须在 1..=20"));
+        }
+        let seed = opt_str(args, "seed").unwrap_or_else(|| "weilan-m6".to_string());
+        let input = opt_str(args, "input").unwrap_or_else(|| "观察潮汐".to_string());
+        let pack_id = opt_str(args, "pack_id");
+        let mut lore_books: Vec<Json> = Vec::new();
+        let mut world_id = "weilan-author-scenario".to_string();
+        let mut pack_lore_hits: Vec<Json> = Vec::new();
+        if let Some(pack_id) = &pack_id {
+            let pack = self.workspace.read_pack(pack_id)?;
+            patch::validate_pack(&self.workspace, pack_id, &pack)?;
+            world_id = format!("weilan-author-{pack_id}");
+            lore_books = pack
+                .get("lorebooks")
+                .and_then(Json::as_array)
+                .cloned()
+                .unwrap_or_default();
+        }
+        let collected_lore: Vec<LoreBook> = lore_books
+            .iter()
+            .filter_map(|value| world_lore::parse_lorebook(value).ok())
+            .collect();
+        let mut world = world_core::WorldEngine::init(&seed, &world_id);
+        let cfg = world_sim::SimConfig::default();
+        let mut sim = world_sim::SimState::new(&world_id, &cfg);
+        let mut results = Vec::new();
+        for turn in 1..=turns {
+            let turn_id = format!("turn-{turn:06}");
+            let input_result = world_core::WorldEngine::apply_input(&mut world, &input);
+            let sim_input = world_sim::SimTickInput::idle();
+            let outcome = world_sim::sim_tick(&mut world, &mut sim, &cfg, &sim_input)
+                .map_err(|err| McpError::new(err.code(), err.message().to_string()))?;
+            let lore_hits = if collected_lore.is_empty() {
+                Vec::new()
+            } else {
+                let sources: Vec<LoreSource> = collected_lore
+                    .iter()
+                    .cloned()
+                    .map(|book| LoreSource {
+                        card_id: pack_id.clone().unwrap_or_else(|| "inline".to_string()),
+                        book,
+                    })
+                    .collect();
+                let query = LoreQuery {
+                    text: input.clone(),
+                    seed: seed.clone(),
+                    turn_id: turn_id.clone(),
+                    message_index: turn as i64,
+                    ..Default::default()
+                };
+                let slice = world_lore::query_lore(&sources, &query, None);
+                slice
+                    .hits
+                    .iter()
+                    .map(|hit| {
+                        Json::object(vec![
+                            ("entry_id", Json::from(hit.entry_id.clone())),
+                            ("content", Json::from(hit.content.clone())),
+                            ("priority", Json::from(hit.priority)),
+                            ("hop", Json::from(u64::from(hit.hop))),
+                        ])
+                    })
+                    .collect::<Vec<Json>>()
+            };
+            if !lore_hits.is_empty() {
+                pack_lore_hits.push(Json::object(vec![
+                    ("turn", Json::from(turn)),
+                    ("hits", Json::Array(lore_hits.clone())),
+                ]));
+            }
+            results.push(Json::object(vec![
+                ("turn", Json::from(turn)),
+                ("turn_id", Json::from(turn_id)),
+                ("input_result", input_result),
+                ("outcome", outcome.to_json()),
+                ("lore_hits", Json::Array(lore_hits)),
+            ]));
+        }
+        Ok(Json::object(vec![
+            ("pack_id", pack_id.map(Json::from).unwrap_or(Json::Null)),
+            ("world_id", Json::from(world_id)),
+            ("seed", Json::from(seed)),
+            ("turns", Json::from(turns)),
+            ("results", Json::Array(results)),
+            ("lore_turns", Json::Array(pack_lore_hits)),
+            ("world_hash", Json::from(world.content_hash())),
+            ("persisted", Json::from(false)),
+        ]))
+    }
+
+    fn simulate_tick(&self, args: &Json) -> Result<Json, McpError> {
+        let ticks = opt_u64(args, "ticks", 1)?;
+        if ticks == 0 || ticks > 100 {
+            return Err(McpError::invalid_params("ticks 必须在 1..=100"));
+        }
+        let seed = opt_str(args, "seed").unwrap_or_else(|| "weilan-m6".to_string());
+        let world_id = opt_str(args, "world_id").unwrap_or_else(|| "weilan-author-sim".to_string());
+        let tick_minutes = opt_u64(args, "tick_minutes", 1)?;
+        if tick_minutes == 0 || tick_minutes > 1440 {
+            return Err(McpError::invalid_params("tick_minutes 必须在 1..=1440"));
+        }
+        let cfg = world_sim::SimConfig {
+            tick_minutes,
+            ..Default::default()
+        };
+        cfg.validate()
+            .map_err(|err| McpError::new("SIM_VALIDATION", err))?;
+        let mut world = world_core::WorldEngine::init(&seed, &world_id);
+        let mut sim = world_sim::SimState::new(&world_id, &cfg);
+        let mut input = world_sim::SimTickInput::idle();
+        if let Some(location) = opt_str(args, "player_location") {
+            input.player_location = Some(location);
+        }
+        if let Some(action) = opt_str(args, "action") {
+            input.player_action = Some(action);
+        }
+        let outcomes = world_sim::advance_ticks(&mut world, &mut sim, &cfg, ticks, &input)
+            .map_err(|err| McpError::new(err.code(), err.message().to_string()))?;
+        let serialized: Vec<Json> = outcomes
+            .iter()
+            .map(world_sim::SimOutcome::to_json)
+            .collect();
+        let last_hash = serialized
+            .last()
+            .and_then(|v| v.get("state_hash"))
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_string();
+        Ok(Json::object(vec![
+            ("world_id", Json::from(world_id)),
+            ("seed", Json::from(seed)),
+            ("ticks", Json::from(ticks)),
+            ("tick_minutes", Json::from(tick_minutes)),
+            ("outcomes", Json::Array(serialized)),
+            ("last_state_hash", Json::from(last_hash)),
+            ("world_hash", Json::from(world.content_hash())),
+            ("persisted", Json::from(false)),
+        ]))
+    }
+
+    fn import_report(&self, args: &Json) -> Result<Json, McpError> {
+        if let Some(pack_id) = opt_str(args, "pack_id") {
+            let pack = self.workspace.read_pack(&pack_id)?;
+            let card = pack
+                .get("card")
+                .ok_or_else(|| McpError::validation("内容包缺少 card"))?;
+            let imported = world_card::import_package(card.to_json_string().as_bytes())
+                .map_err(|err| McpError::new(err.code(), format!("内容包卡导入失败：{err}")))?;
+            return Ok(Json::object(vec![
+                ("pack_id", Json::from(pack_id)),
+                ("report", imported.report.to_json()),
+            ]));
+        }
+        let (bytes, _source) = self.card_bytes_from_args(args)?;
+        let imported = world_card::import_package(&bytes)
+            .map_err(|err| McpError::new(err.code(), format!("导入失败：{err}")))?;
+        Ok(Json::object(vec![("report", imported.report.to_json())]))
+    }
+
+    fn audit_tail(&self, args: &Json) -> Result<Json, McpError> {
+        let limit = opt_u64(args, "limit", 20)?;
+        if limit == 0 || limit > 200 {
+            return Err(McpError::invalid_params("limit 必须在 1..=200"));
+        }
+        let entries = self.audit.tail(limit as usize);
+        Ok(Json::object(vec![
+            ("count", Json::from(entries.len() as u64)),
+            ("entries", Json::Array(entries)),
+        ]))
+    }
+}
+
+fn issue(severity: &str, code: &str, entry_id: Option<&str>, message: impl Into<String>) -> Json {
+    let mut fields = vec![
+        ("severity", Json::from(severity)),
+        ("code", Json::from(code)),
+        ("message", Json::from(message.into())),
+    ];
+    if let Some(entry_id) = entry_id {
+        fields.push(("entry_id", Json::from(entry_id)));
+    }
+    Json::object(fields)
+}
+
+fn schema_object(props: &[(&str, &str)], required: &[&str]) -> Json {
+    let mut properties = BTreeMap::new();
+    for (name, kind) in props {
+        let schema = match *kind {
+            "string" => Json::object(vec![("type", Json::from("string"))]),
+            "number" => Json::object(vec![("type", Json::from("number"))]),
+            "boolean" => Json::object(vec![("type", Json::from("boolean"))]),
+            "array" => Json::object(vec![("type", Json::from("array"))]),
+            _ => Json::object(vec![("type", Json::from("object"))]),
+        };
+        properties.insert((*name).to_string(), schema);
+    }
+    Json::object(vec![
+        ("type", Json::from("object")),
+        ("properties", Json::Object(properties)),
+        (
+            "required",
+            Json::Array(required.iter().map(|item| Json::from(*item)).collect()),
+        ),
+        ("additionalProperties", Json::from(false)),
+    ])
+}
+
+fn empty_graph() -> Json {
+    Json::object(vec![
+        ("nodes", Json::Array(Vec::new())),
+        ("edges", Json::Array(Vec::new())),
+    ])
+}
+
+fn empty_lore_like() -> Json {
+    Json::object(vec![
+        ("lore_id", Json::from("placeholder")),
+        ("scope", Json::from("character")),
+        ("entries", Json::Array(Vec::new())),
+    ])
+}
+
+fn pack_summary(pack: &Json, pack_id: &str) -> Json {
+    let card_name = pack
+        .get("card")
+        .and_then(|card| card.get("data"))
+        .and_then(|data| data.get("name"))
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string();
+    let title = pack
+        .get("title")
+        .and_then(Json::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| pack_id.to_string());
+    Json::object(vec![
+        ("pack_id", Json::from(pack_id)),
+        ("title", Json::from(title)),
+        (
+            "version",
+            pack.get("version").cloned().unwrap_or(Json::Null),
+        ),
+        (
+            "revision",
+            pack.get("revision").cloned().unwrap_or(Json::from(0u64)),
+        ),
+        ("card_name", Json::from(card_name)),
+        (
+            "lorebook_count",
+            Json::from(
+                pack.get("lorebooks")
+                    .and_then(Json::as_array)
+                    .map(|a| a.len() as u64)
+                    .unwrap_or(0),
+            ),
+        ),
+        (
+            "themes",
+            pack.get("themes")
+                .cloned()
+                .unwrap_or(Json::Array(Vec::new())),
+        ),
+    ])
+}
+
+fn classify_one(entry: &world_lore::LoreEntry) -> (&'static str, Vec<String>) {
+    let mut reasons = Vec::new();
+    let id_lower = entry.id.to_ascii_lowercase();
+    let content = &entry.content;
+    let keys_state = |needle: &str| entry.keys.iter().any(|k| k == needle);
+    let condition_present = !entry.conditions.is_null();
+    if condition_present
+        || key_has_any(
+            content,
+            &["禁止", "不得", "必须", "规则", "违反", "触发条件"],
+        )
+        || entry
+            .extra
+            .get("kind")
+            .and_then(Json::as_str)
+            .is_some_and(|k| k.contains("rule"))
+    {
+        reasons.push("包含条件/规则约束语义".to_string());
+        return ("rule_constraint", reasons);
+    }
+    if id_lower.contains("node")
+        || id_lower.contains("location")
+        || id_lower.contains("place")
+        || id_lower.contains("scene")
+        || id_lower.contains("节点")
+        || id_lower.contains("地点")
+        || entry
+            .extra
+            .get("type")
+            .and_then(Json::as_str)
+            .is_some_and(|t| t.contains("node") || t.contains("location"))
+        || keys_state("观测站")
+        || entry
+            .keys
+            .iter()
+            .any(|k| k.contains("站") || k.contains("馆") || k.contains("塔"))
+    {
+        reasons.push("地点/特殊节点语义".to_string());
+        return ("special_node", reasons);
+    }
+    if entry.priority >= 60
+        || entry
+            .extra
+            .get("type")
+            .and_then(Json::as_str)
+            .is_some_and(|t| t.contains("entity") || t.contains("character"))
+        || entry
+            .extra
+            .get("kind")
+            .and_then(Json::as_str)
+            .is_some_and(|k| k.contains("entity"))
+        || entry.id.contains("character")
+    {
+        reasons.push("实体档案或高优先级条目".to_string());
+        return ("entity_profile", reasons);
+    }
+    let char_count = content.chars().count();
+    if char_count <= 60 && entry.keys.is_empty() && entry.aliases.is_empty() {
+        reasons.push("短文本、无检索键，按氛围描写归档".to_string());
+        return ("atmosphere", reasons);
+    }
+    reasons.push("默认按静态设定归档".to_string());
+    ("static_setting", reasons)
+}
+
+fn key_has_any(text: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|needle| text.contains(needle))
+}
+
+fn normalized_fields(
+    normalized: &Json,
+) -> (String, String, String, String, BTreeMap<String, Json>) {
+    let name = normalized
+        .get("identity")
+        .and_then(|v| v.get("name"))
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string();
+    let description = normalized
+        .get("psychology")
+        .and_then(|v| v.get("description"))
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string();
+    let personality = normalized
+        .get("psychology")
+        .and_then(|v| v.get("personality"))
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string();
+    let scenario = normalized
+        .get("psychology")
+        .and_then(|v| v.get("scenario"))
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut static_fields = BTreeMap::new();
+    if let Some(static_layer) = normalized.get("static_layer").and_then(Json::as_object) {
+        for (key, value) in static_layer {
+            static_fields.insert(key.clone(), value.clone());
+        }
+    }
+    (name, description, personality, scenario, static_fields)
+}
+
+fn lore_to_st_character_book(lorebooks: &[Json]) -> Json {
+    let mut entries = Vec::new();
+    for book in lorebooks {
+        let Ok(parsed) = world_lore::parse_lorebook(book) else {
+            continue;
+        };
+        for entry in &parsed.entries {
+            entries.push(Json::object(vec![
+                ("id", Json::from(entry.id.clone())),
+                (
+                    "keys",
+                    Json::Array(entry.keys.iter().cloned().map(Json::from).collect()),
+                ),
+                (
+                    "secondary_keys",
+                    Json::Array(entry.aliases.iter().cloned().map(Json::from).collect()),
+                ),
+                ("content", Json::from(entry.content.clone())),
+                ("enabled", Json::from(true)),
+                ("insertion_order", Json::from(entry.priority)),
+                ("constant", Json::from(false)),
+                ("selective", Json::from(!entry.aliases.is_empty())),
+                ("position", Json::from("before_char")),
+                (
+                    "extensions",
+                    Json::object(vec![
+                        (
+                            "namespace",
+                            entry
+                                .namespace
+                                .clone()
+                                .map(Json::from)
+                                .unwrap_or(Json::Null),
+                        ),
+                        ("depth", entry.depth.map(Json::from).unwrap_or(Json::Null)),
+                        (
+                            "probability",
+                            entry.probability.map(json_f64).unwrap_or(Json::Null),
+                        ),
+                    ]),
+                ),
+            ]));
+        }
+    }
+    Json::object(vec![
+        ("name", Json::from("weilan-lore")),
+        ("entries", Json::Array(entries)),
+    ])
+}
+
+fn data_fields_from_normalized(
+    normalized: &Json,
+    name_hint: &str,
+    format: &str,
+    lorebooks: &[Json],
+) -> Json {
+    let (name, description, personality, scenario, static_fields) = normalized_fields(normalized);
+    let mut fields = vec![
+        (
+            "name",
+            Json::from(if name.trim().is_empty() {
+                name_hint.to_string()
+            } else {
+                name
+            }),
+        ),
+        ("description", Json::from(description)),
+        ("personality", Json::from(personality)),
+        ("scenario", Json::from(scenario)),
+        (
+            "first_mes",
+            static_fields
+                .get("first_mes")
+                .cloned()
+                .unwrap_or_else(|| Json::from("")),
+        ),
+        (
+            "mes_example",
+            static_fields
+                .get("mes_example")
+                .cloned()
+                .unwrap_or_else(|| Json::from("")),
+        ),
+        (
+            "tags",
+            normalized
+                .get("tags")
+                .cloned()
+                .unwrap_or_else(|| Json::Array(Vec::new())),
+        ),
+        (
+            "creator",
+            static_fields
+                .get("creator")
+                .cloned()
+                .unwrap_or_else(|| Json::from("")),
+        ),
+        (
+            "character_version",
+            static_fields
+                .get("character_version")
+                .cloned()
+                .unwrap_or_else(|| Json::from("0.1.0")),
+        ),
+        (
+            "system_prompt",
+            static_fields
+                .get("system_prompt")
+                .cloned()
+                .unwrap_or_else(|| Json::from("")),
+        ),
+        (
+            "post_history_instructions",
+            static_fields
+                .get("post_history_instructions")
+                .cloned()
+                .unwrap_or_else(|| Json::from("")),
+        ),
+        (
+            "alternate_greetings",
+            static_fields
+                .get("alternate_greetings")
+                .cloned()
+                .unwrap_or_else(|| Json::Array(Vec::new())),
+        ),
+        (
+            "creator_notes",
+            static_fields
+                .get("creator_notes")
+                .cloned()
+                .unwrap_or_else(|| Json::from("")),
+        ),
+        ("character_book", lore_to_st_character_book(lorebooks)),
+    ];
+    if format == "v3" {
+        fields.push((
+            "group_only_greetings",
+            static_fields
+                .get("group_only_greetings")
+                .cloned()
+                .unwrap_or_else(|| Json::Array(Vec::new())),
+        ));
+        if let Some(nickname) = static_fields.get("nickname") {
+            fields.push(("nickname", nickname.clone()));
+        }
+    }
+    Json::object(fields)
+}
+
+fn normalized_to_v3(normalized: &Json, name_hint: &str) -> Json {
+    normalized_to_v3_with_lore(normalized, name_hint, &[])
+}
+
+fn normalized_to_v3_with_lore(normalized: &Json, name_hint: &str, lorebooks: &[Json]) -> Json {
+    Json::object(vec![
+        ("spec", Json::from("chara_card_v3")),
+        ("spec_version", Json::from("3.0")),
+        (
+            "data",
+            data_fields_from_normalized(normalized, name_hint, "v3", lorebooks),
+        ),
+    ])
+}
+
+fn normalized_to_v2_with_lore(normalized: &Json, name_hint: &str, lorebooks: &[Json]) -> Json {
+    Json::object(vec![
+        ("spec", Json::from("chara_card_v2")),
+        ("spec_version", Json::from("2.0")),
+        (
+            "data",
+            data_fields_from_normalized(normalized, name_hint, "v2", lorebooks),
+        ),
+    ])
+}
+
+/// 把错误对象转为工具错误结果（给需要“返回 ok=false”的调用方复用）。
+pub fn error_payload(err: &McpError) -> Json {
+    error_result(err)
+}
+
+/// 供 headless 校验的工作区打开辅助：路径解析到绝对路径。
+pub fn ensure_workspace(path: &std::path::Path) -> Result<Workspace, McpError> {
+    Workspace::open(path)
+}
+
+/// 文件写入辅助（headless 夹具生成用；只写 UTF-8 文本）。
+pub fn write_export_json(ws: &Workspace, rel: &str, value: &Json) -> Result<String, McpError> {
+    let target = ws.resolve_write(rel, ALLOWED_WRITE_PREFIXES)?;
+    write_json_atomic(&target, value)?;
+    Ok(rel.to_string())
+}
