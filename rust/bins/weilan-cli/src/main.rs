@@ -1125,6 +1125,7 @@ fn main() {
                     | "llm-drill"
                     | "headless-century"
                     | "bench-neuron"
+                    | "bench-body"
             ) =>
         {
             m7_bench::dispatch(cmd, &args[1..]).unwrap_or(2)

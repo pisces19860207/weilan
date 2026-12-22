@@ -31,6 +31,7 @@ pub fn dispatch(cmd: &str, args: &[String]) -> Option<i32> {
         "llm-drill" => Some(cmd_llm_drill(args)),
         "headless-century" => Some(cmd_headless_century(args)),
         "bench-neuron" => Some(cmd_bench_neuron(args)),
+        "bench-body" => Some(cmd_bench_body(args)),
         _ => None,
     }
 }
@@ -1109,5 +1110,74 @@ fn cmd_bench_neuron(args: &[String]) -> i32 {
         ("stats", stats_json(&samples)),
     ]);
     println!("{}", out.to_json_string());
+    0
+}
+
+/// `bench-body`：体感小核（8 组 × 8 LIF = 64 神经元）单步耗时与快照体积。
+///
+/// 只读压测：不读写 `WorldState`，只推进 `BodyReflex`，用于确认 64 神经元挂载开销
+/// 相对一帧预算可忽略，并给出快照字节数（设计稿 §11.67 要求 1–2 KB 内）。
+fn cmd_bench_body(args: &[String]) -> i32 {
+    let parsed = match Args::parse(args, &["steps", "rounds", "input"]) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("bench-body 参数错误：{e}");
+            return 2;
+        }
+    };
+    let steps = match parsed.usize_or("steps", 10_000) {
+        Ok(v) => v.max(1),
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    let rounds = match parsed.usize_or("rounds", 12) {
+        Ok(v) => v.max(1),
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    let input_level = match parsed.usize_or("input", 600) {
+        Ok(v) => v.min(1_000),
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    let params = world_sim::BodyParams::default();
+    let input = vec![input_level as i32; world_sim::BODY_CHANNELS.len()];
+    let mut samples = Vec::new();
+    let mut snapshot_bytes = 0usize;
+    let mut last = None;
+    for round in 0..rounds {
+        let mut reflex = world_sim::BodyReflex::new();
+        let started = Instant::now();
+        for _ in 0..steps {
+            last = Some(reflex.step(&params, &input));
+        }
+        samples.push(us(started.elapsed().as_micros()));
+        if round + 1 == rounds {
+            snapshot_bytes = reflex.snapshot_bytes();
+        }
+    }
+    let readout = last.unwrap_or_else(|| world_sim::BodyReflex::new().step(&params, &input));
+    let out = Json::object(vec![
+        ("steps", ju(steps as u64)),
+        ("rounds", ju(rounds as u64)),
+        ("input", ju(input_level as u64)),
+        ("neurons", ju(world_sim::BODY_NEURONS as u64)),
+        ("snapshot_bytes", ju(snapshot_bytes as u64)),
+        ("touch", ju(readout.touch as u64)),
+        ("heat", ju(readout.heat as u64)),
+        ("arousal", ju(readout.arousal as u64)),
+        ("constraint", ju(readout.constraint as u64)),
+        ("stats", stats_json(&samples)),
+    ]);
+    println!("{}", out.to_json_string());
+    eprintln!(
+        "bench-body steps={steps} rounds={rounds} input={input_level} snapshot_bytes={snapshot_bytes}"
+    );
     0
 }

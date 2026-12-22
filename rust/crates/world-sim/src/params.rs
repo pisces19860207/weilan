@@ -53,6 +53,8 @@ pub struct PerfParams {
     pub snn_fallback_status: String,
     /// M3.1-NEURON / M7-PERF-05：活跃 NPC 上限 / LOD / 分页 / 工作记忆预算。
     pub lod: crate::higher::LodPolicy,
+    /// M3.2（设计稿 §11.67）：局部体感小核 `body_reflex` 的参数（初始默认，未校准）。
+    pub body: crate::body_reflex::BodyParams,
 }
 
 impl Default for PerfParams {
@@ -74,6 +76,7 @@ impl Default for PerfParams {
             max_variants_per_draft: 5,
             snn_fallback_status: "无独立低端开关：仅可通过 SimConfig.max_active_core_neurons / focus_limit 降预算；RateField 始终全量背景。".to_string(),
             lod: crate::higher::LodPolicy::default(),
+            body: crate::body_reflex::BodyParams::default(),
         }
     }
 }
@@ -123,6 +126,7 @@ impl PerfParams {
             return Err("max_variants_per_draft 必须 >= 1".to_string());
         }
         self.lod.validate()?;
+        self.body.validate()?;
         Ok(())
     }
 
@@ -186,6 +190,7 @@ impl PerfParams {
             Json::from(self.snn_fallback_status.clone()),
         );
         obj.insert("lod".to_string(), self.lod.to_json());
+        obj.insert("body".to_string(), self.body.to_json());
         Json::Object(obj)
     }
 
@@ -230,6 +235,9 @@ impl PerfParams {
         }
         if let Some(lod) = obj.get("lod") {
             params.lod = crate::higher::LodPolicy::from_json(lod);
+        }
+        if let Some(body) = obj.get("body") {
+            params.body = crate::body_reflex::BodyParams::from_json(body);
         }
         params
     }

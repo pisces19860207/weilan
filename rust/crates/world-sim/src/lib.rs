@@ -9,6 +9,7 @@
 //! - 推演不调用 LLM、不做提示词拼装；玩家回合提交仍走 M4 `world_patch::commit_turn`。
 #![forbid(unsafe_code)]
 
+pub mod body_reflex;
 pub mod config;
 pub mod core;
 pub mod field;
@@ -20,6 +21,10 @@ pub mod scheduler;
 pub mod state;
 pub mod world_loop;
 
+pub use body_reflex::{
+    BODY_NEURONS, BodyFlags, BodyParams, BodyReadout, BodyReflex, CHANNELS as BODY_CHANNELS,
+    ChannelSpec, GROUPS as BODY_GROUPS, PER_GROUP as BODY_PER_GROUP,
+};
 pub use config::SimConfig;
 pub use core::{
     CORE_DIMENSIONS, CoreNeuron, CoreNeuronConfig, CoreNeuronRegistry, CoreStepResult,
