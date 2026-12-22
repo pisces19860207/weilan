@@ -1,3 +1,9 @@
+## 2026-12-22 · unsafe 边界 CI 门禁
+
+- 新增 `tools/check_unsafe_boundary.py`（纯 Python 标准库）：扫描 `rust/` 下全部已跟踪 `.rs` 文件，白名单外任何可执行代码中的 `unsafe` 直接判红（注释说明不算）；白名单仅限 `world-ffi/src/jni.rs`、`world-ffi/src/android_sqlite.rs`、`world-store/src/sqlite_ffi.rs`、`world-store/src/sqlite_loader.rs` 四个 FFI / 动态加载薄层。
+- CI `discipline` job 增加 `--selftest` + 实检步骤；`tools/ci_checks.py` 关键文件清单、`docs/CI.md` 与 `tools/README.md` 同步登记。
+- 验证：`check_unsafe_boundary.py --selftest` 5/5 通过、实检 90 个 Rust 文件通过；`ci_checks.py`、`check_first_party_headers.py`、`check_license_registry.py`、`check_ledger.py` 全部通过。
+
 ## 2026-12-22 · M7 性能与打磨（参数校准 / 压测基准 / 故障与恢复演练 / 真机未测）
 
 - 参数目录：新增 `world-sim::params`（`PerfParams`，`schema_version=1`，内嵌 `SimConfig`），集中 §15.5 的性能参数：`context_budget_ratio=0.85`、`max_recent_messages=12`、`summary_trigger_messages=30`、`summary_keep_recent=12`、`lore_scan_messages=6`（上限 20）、`lore_max_hops=2`、`lore_budget_chars=4000`、`narrate_lore_budget_chars=1200`、`author_note_depth=2`、`knowledge_budget_ratio=0.15`、`max_variants_per_draft=5`、`snn_fallback_status`；`validate` / `to_json` / `from_json` / `recommended()`（当前 `recommended == default`，未实测项不调），3 项单测。
