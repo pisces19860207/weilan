@@ -501,18 +501,9 @@ impl ContentStore {
         let patch_obj = patch
             .as_object()
             .ok_or_else(|| StoreError::validation("世界书条目修改内容必须是对象"))?;
-        let mut stmt = self
-            .conn
-            .prepare("SELECT payload_json FROM lore_books WHERE card_id = ?1 AND lore_id = ?2")?;
-        stmt.bind_text(1, card_id)?;
-        stmt.bind_text(2, lore_id)?;
-        if stmt.step()? != Step::Row {
-            return Err(StoreError::not_found("世界书不存在"));
-        }
-        let raw = stmt.column_text(0);
-        drop(stmt);
-        let book_json =
-            parse_str(&raw).map_err(|err| StoreError::io(format!("世界书 JSON 损坏：{err}")))?;
+        let book_json = self
+            .load_lorebook_json(card_id, lore_id)?
+            .ok_or_else(|| StoreError::not_found("世界书不存在"))?;
         let mut book = book_json
             .as_object()
             .cloned()
@@ -780,18 +771,9 @@ impl ContentStore {
             .filter(|id| !id.is_empty())
             .ok_or_else(|| StoreError::validation("新条目必须填写 id"))?
             .to_string();
-        let mut stmt = self
-            .conn
-            .prepare("SELECT payload_json FROM lore_books WHERE card_id = ?1 AND lore_id = ?2")?;
-        stmt.bind_text(1, card_id)?;
-        stmt.bind_text(2, lore_id)?;
-        if stmt.step()? != Step::Row {
-            return Err(StoreError::not_found("世界书不存在"));
-        }
-        let raw = stmt.column_text(0);
-        drop(stmt);
-        let book_json =
-            parse_str(&raw).map_err(|err| StoreError::io(format!("世界书 JSON 损坏：{err}")))?;
+        let book_json = self
+            .load_lorebook_json(card_id, lore_id)?
+            .ok_or_else(|| StoreError::not_found("世界书不存在"))?;
         let mut book = book_json
             .as_object()
             .cloned()
@@ -893,18 +875,9 @@ impl ContentStore {
         lore_id: &str,
         entry_id: &str,
     ) -> Result<Json, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT payload_json FROM lore_books WHERE card_id = ?1 AND lore_id = ?2")?;
-        stmt.bind_text(1, card_id)?;
-        stmt.bind_text(2, lore_id)?;
-        if stmt.step()? != Step::Row {
-            return Err(StoreError::not_found("世界书不存在"));
-        }
-        let raw = stmt.column_text(0);
-        drop(stmt);
-        let book_json =
-            parse_str(&raw).map_err(|err| StoreError::io(format!("世界书 JSON 损坏：{err}")))?;
+        let book_json = self
+            .load_lorebook_json(card_id, lore_id)?
+            .ok_or_else(|| StoreError::not_found("世界书不存在"))?;
         let mut book = book_json
             .as_object()
             .cloned()
@@ -1084,19 +1057,59 @@ impl ContentStore {
         stmt.execute()
     }
 
-    /// 读取某分区下全部世界书（归一化 JSON，按 lore_id 排序）。
-    pub fn load_lorebooks(&self, card_id: &str) -> Result<Vec<(String, Json)>, StoreError> {
+    /// 从 `lore_books` 元数据与 `lore_entries` 行重建世界书 JSON。
+    ///
+    /// 10k 条目世界书的整本 `payload_json` 在 Android SQLite CursorWindow 上会超过单行上限
+    /// （`Row too big to fit into CursorWindow`），因此所有读路径都走拆分后的条目行。
+    fn load_lorebook_json(&self, card_id: &str, lore_id: &str) -> Result<Option<Json>, StoreError> {
+        let scope = {
+            let mut stmt = self.conn.prepare(
+                "SELECT scope FROM lore_books WHERE card_id = ?1 AND lore_id = ?2 LIMIT 1",
+            )?;
+            stmt.bind_text(1, card_id)?;
+            stmt.bind_text(2, lore_id)?;
+            if stmt.step()? != Step::Row {
+                return Ok(None);
+            }
+            stmt.column_text(0)
+        };
+        let mut entries = Vec::new();
         let mut stmt = self.conn.prepare(
-            "SELECT lore_id, payload_json FROM lore_books WHERE card_id = ?1 ORDER BY lore_id ASC",
+            "SELECT payload_json FROM lore_entries WHERE card_id = ?1 AND lore_id = ?2 ORDER BY rowid ASC",
         )?;
         stmt.bind_text(1, card_id)?;
-        let mut out = Vec::new();
+        stmt.bind_text(2, lore_id)?;
         while stmt.step()? == Step::Row {
-            let lore_id = stmt.column_text(0);
-            let payload = stmt.column_text(1);
-            let value = parse_str(&payload)
-                .map_err(|err| StoreError::io(format!("世界书 JSON 损坏：{err}")))?;
-            out.push((lore_id, value));
+            let raw = stmt.column_text(0);
+            let value = parse_str(&raw)
+                .map_err(|err| StoreError::io(format!("世界书条目 JSON 损坏：{err}")))?;
+            entries.push(value);
+        }
+        Ok(Some(Json::object(vec![
+            ("lore_id", Json::from(lore_id.to_string())),
+            ("scope", Json::from(scope)),
+            ("entries", Json::Array(entries)),
+        ])))
+    }
+
+    /// 读取某分区下全部世界书（归一化 JSON，按 lore_id 排序）。
+    pub fn load_lorebooks(&self, card_id: &str) -> Result<Vec<(String, Json)>, StoreError> {
+        let lore_ids: Vec<String> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT lore_id FROM lore_books WHERE card_id = ?1 ORDER BY lore_id ASC",
+            )?;
+            stmt.bind_text(1, card_id)?;
+            let mut ids = Vec::new();
+            while stmt.step()? == Step::Row {
+                ids.push(stmt.column_text(0));
+            }
+            ids
+        };
+        let mut out = Vec::new();
+        for lore_id in lore_ids {
+            if let Some(value) = self.load_lorebook_json(card_id, &lore_id)? {
+                out.push((lore_id, value));
+            }
         }
         Ok(out)
     }
@@ -1671,6 +1684,7 @@ fn save_sidecar_files(root: &Path, save_id: &str) -> Vec<(PathBuf, String)> {
         (main.clone(), base.clone()),
         (sidecar(&main, "-wal"), format!("{base}-wal")),
         (sidecar(&main, "-shm"), format!("{base}-shm")),
+        (sidecar(&main, "-journal"), format!("{base}-journal")),
     ]
 }
 

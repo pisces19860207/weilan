@@ -805,8 +805,10 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
         runBg {
             val report = client.call("import_package", jObj("content_base64" to jStr(b64), "filename" to jStr(filename))) as J.O
             val list = (client.call("list_cards", jObj()) as J.O).listOfObj("cards")
+            val books = (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
             ui {
                 cards = list
+                loreBooks = books
                 lastImportReport = report.json()
                 info = "导入完成：${report.str("kind")} / ${report.str("format_version")}，warnings=${(report["warnings"] as? J.A)?.v?.size ?: 0}"
             }
@@ -1013,10 +1015,29 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
 
     fun importBackupContent(content: String) = runBg {
         val res = client.call("import_backup", jObj("content" to jStr(content))) as J.O
-        val list = (client.call("list_sessions", jObj()) as J.O).listOfObj("sessions")
+        val sessionData = client.call("list_sessions", jObj()) as J.O
+        val sessionsNow = sessionData.listOfObj("sessions")
         val cardList = (client.call("list_cards", jObj()) as J.O).listOfObj("cards")
+        val lore = (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
         val personaList = (client.call("list_personas", jObj()) as J.O).listOfObj("personas")
-        ui { sessions = list; cards = cardList; personas = personaList; info = "备份已恢复：${res.long("files")} 个文件" }
+        val themeData = client.call("list_themes", jObj()) as J.O
+        val themeList = (themeData["themes"] as? J.A)?.v?.mapNotNull { it as? J.O } ?: emptyList()
+        val conns = (client.call("list_connection_profiles", jObj()) as J.O).listOfObj("profiles")
+        val prompt = client.call("get_prompt_profile", jObj("profile_id" to jStr("default"))) as J.O
+        val current = sessionData.str("current")?.ifBlank { null }
+            ?: sessionsNow.sortedByDescending { it.str("created_at").orEmpty() }.firstOrNull()?.str("session_id")
+        ui {
+            sessions = sessionsNow; cards = cardList; loreBooks = lore; personas = personaList
+            themes = themeList; activeTheme = themeData.str("active")
+            connections = conns; promptProfile = prompt
+            promptSlotsText = prompt.obj("slots")?.json() ?: "{}"
+            authorNoteDepth = (prompt.long("author_note_depth") ?: 2L).toString()
+            info = "备份已恢复：${res.long("files")} 个文件"
+        }
+        if (current != null && sessionsNow.any { it.str("session_id") == current }) {
+            openSessionSync(current)
+            ui { info = "备份已恢复：${res.long("files")} 个文件；当前故事已同步" }
+        }
     }
 
     fun currentVariant(): J.O? = variants.getOrNull(variantIndex)
