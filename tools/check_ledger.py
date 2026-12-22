@@ -2,24 +2,31 @@
 # -*- coding: utf-8 -*-
 # Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
 # 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
-"""微澜账本一致性门禁（纯 Python 标准库）。
+r"""微澜账本一致性门禁（纯 Python 标准库）。
 
 检查：
-  1. docs/制度总账.md：T-xx 编号不重、不漏、两位补零；每行六列；
-     状态与复核周期格式合法；文档中引用的 T-xx 都能在总账里找到。
-  2. docs/在飞.md：租约表六列；日期合法；状态合法；任务号在活跃表内唯一；
+  1. docs/制度总账.md（实际在私有侧 `..\_weilan-private\docs\制度总账.md`）：
+     T-xx 编号不重、不漏、两位补零；每行六列；状态与复核周期格式合法；
+     文档中引用的 T-xx 都能在总账里找到。
+  2. docs/在飞.md（实际在私有侧 `..\_weilan-private\docs\在飞.md`）：
+     租约表六列；日期合法；状态合法；任务号在活跃表内唯一；
      租约范围不得写成整个仓库。
+  3. 公开仓只留占位；本地优先读私有侧，私有侧不可用时明确 SKIP 并退 0（CI 同主仓口径）。
 
 用法：
   python tools/check_ledger.py
   python tools/check_ledger.py --selftest
 
-退出码：0 全部通过；1 有失败项。
+环境变量：
+  WEILAN_PRIVATE_ROOT  可覆盖私有侧根目录（默认取仓库同级的 `_weilan-private`）。
+
+退出码：0 全部通过或私有侧不可用而跳过；1 有失败项。
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import os
 import re
 import sys
 import tempfile
@@ -29,6 +36,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 LEDGER_REL = "docs/制度总账.md"
 INFLIGHT_REL = "docs/在飞.md"
+PRIVATE_MARKER = "实际账本在私有侧"
+PRIVATE_ROOT_ENV = "WEILAN_PRIVATE_ROOT"
+DEFAULT_PRIVATE_DIR = "_weilan-private"
 SKIP_DIRS = {".git", "target", "build", ".gradle", ".idea", ".kotlin", "node_modules", "__pycache__"}
 
 ID_CELL_RE = re.compile(r"^(?:⭐)?(T-\d+)$")
@@ -67,10 +77,40 @@ def parse_date(value: str) -> bool:
         return False
 
 
+def private_root_for(root: Path) -> Path:
+    override = os.environ.get(PRIVATE_ROOT_ENV, "").strip()
+    if override:
+        return Path(override)
+    return root.parent / DEFAULT_PRIVATE_DIR
+
+
+def resolve_ledger_file(root: Path, rel: str) -> tuple[Path | None, bool]:
+    """返回 (实际文件路径, 是否私有侧)。
+
+    公开仓文件若带私有化占位标记，就读同级的私有账本；私有侧不存在时返回
+    (None, True)，由调用方明确 SKIP，绝不把占位文件当空账本判绿。
+    """
+    public = root / rel
+    if public.is_file():
+        text = public.read_text(encoding="utf-8", errors="replace")
+        if PRIVATE_MARKER not in text:
+            return public, False
+        private = private_root_for(root) / rel
+        return (private if private.is_file() else None), True
+    private = private_root_for(root) / rel
+    if private.is_file():
+        return private, True
+    return None, False
+
+
 def check_ledger(root: Path, verbose: bool) -> tuple[list[str], set[str]]:
     errs: list[str] = []
-    path = root / LEDGER_REL
-    if not path.is_file():
+    path, is_private = resolve_ledger_file(root, LEDGER_REL)
+    if path is None:
+        if is_private:
+            if verbose:
+                print(f"[SKIP] 制度总账在私有侧（{private_root_for(root) / LEDGER_REL}），当前环境不可用，跳过")
+            return errs, set()
         return [f"缺少 {LEDGER_REL}"], set()
 
     entries: list[tuple[str, list[str], int]] = []
@@ -156,8 +196,12 @@ def check_references(root: Path, defined: set[str]) -> list[str]:
 
 def check_inflight(root: Path, verbose: bool = True) -> list[str]:
     errs: list[str] = []
-    path = root / INFLIGHT_REL
-    if not path.is_file():
+    path, is_private = resolve_ledger_file(root, INFLIGHT_REL)
+    if path is None:
+        if is_private:
+            if verbose:
+                print(f"[SKIP] 在飞表在私有侧（{private_root_for(root) / INFLIGHT_REL}），当前环境不可用，跳过")
+            return errs
         return [f"缺少 {INFLIGHT_REL}"]
 
     in_example = False
@@ -225,6 +269,9 @@ def check_inflight(root: Path, verbose: bool = True) -> list[str]:
 
 
 def run_checks(root: Path, verbose: bool = True) -> list[str]:
+    ledger_path, ledger_private = resolve_ledger_file(root, LEDGER_REL)
+    inflight_path, inflight_private = resolve_ledger_file(root, INFLIGHT_REL)
+    skipped = (ledger_path is None and ledger_private) and (inflight_path is None and inflight_private)
     ledger_errs, _ = check_ledger(root, verbose)
     inflight_errs = check_inflight(root, verbose)
     errs = ledger_errs + inflight_errs
@@ -234,6 +281,8 @@ def run_checks(root: Path, verbose: bool = True) -> list[str]:
             for e in errs:
                 print(f"  - {e}")
             print(f"\n结论：FAIL（{len(errs)} 项）")
+        elif skipped:
+            print("\n结论：SKIP（私有账本不在当前环境；按主仓口径退 0，不伪造 PASS）")
         else:
             print("\n结论：PASS（账本一致性全部通过）")
     return errs
@@ -289,6 +338,39 @@ def selftest() -> int:
         _write_fixture(root)
         errs = run_checks(root, verbose=False)
         cases.append("OK   正例通过" if not errs else f"FAIL 正例被误杀：{errs}")
+
+    placeholder_ledger = "# 微澜 · 制度总账（占位）\n\n> **实际账本在私有侧**。\n"
+    placeholder_inflight = "# 微澜 · 在飞表（占位）\n\n> **实际账本在私有侧**。\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _write_fixture(root, ledger=placeholder_ledger, inflight=placeholder_inflight,
+                       readme="见 T-01。\n")
+        errs = run_checks(root, verbose=False)
+        cases.append("OK   占位且私有侧不可用明确跳过" if not errs else f"FAIL 占位跳过被误杀：{errs}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        repo = base / "repo"
+        repo.mkdir()
+        _write_fixture(repo, ledger=placeholder_ledger, inflight=placeholder_inflight,
+                       readme="见 T-99。\n")
+        priv = base / "_weilan-private"
+        (priv / "docs").mkdir(parents=True)
+        (priv / LEDGER_REL).write_text(VALID_LEDGER, encoding="utf-8")
+        (priv / INFLIGHT_REL).write_text(VALID_INFLIGHT, encoding="utf-8")
+        old_env = os.environ.get(PRIVATE_ROOT_ENV)
+        os.environ[PRIVATE_ROOT_ENV] = str(priv)
+        try:
+            errs = run_checks(repo, verbose=False)
+        finally:
+            if old_env is None:
+                os.environ.pop(PRIVATE_ROOT_ENV, None)
+            else:
+                os.environ[PRIVATE_ROOT_ENV] = old_env
+        if any("悬空引用 T-99" in e for e in errs):
+            cases.append("OK   占位自动读私有侧并校验引用")
+        else:
+            cases.append(f"FAIL 占位读私有侧未生效：{errs}")
 
     dup = VALID_LEDGER + "| T-01 | 重复行 | x | x | 生效 | 每单 |\n"
     expect_fail("编号重复", "重复", ledger=dup)

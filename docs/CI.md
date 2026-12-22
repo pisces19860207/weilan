@@ -52,16 +52,17 @@ python3 tools/check_first_party_headers.py
 - 第三方 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`、`rust/Cargo.lock` 不盖第一方章，避免把专有声明误加到第三方文件上；
 - `--selftest` 用合成正负例先证明：合规判绿、缺头判红、只写一半判红、`--fix` 补齐且不挤走 shebang、错位判红。
 
-随后运行账本一致性门禁（T-27）：
+随后运行账本一致性门禁（T-27 / T-43）：
 
 ```bash
 python tools/check_ledger.py --selftest
 python tools/check_ledger.py
 ```
 
-- `docs/制度总账.md`：`T-xx` 编号不重复、不缺号、两位补零；每行六列；状态与复核周期格式合法；全体 Markdown 中引用的 `T-xx` 都能在总账找到（`主仓证道 T-xx` 不算微澜引用）；
-- `docs/在飞.md`：表头与六列结构、开始日期、状态合法；活跃表任务号唯一；租约范围不得写成 `*` / `.` / 全仓；
-- `--selftest` 用合成正负例先证明门禁会红（重复、缺号、悬空引用、坏日期、过宽租约、坏列数）。
+- 实际账本在私有侧：`docs/制度总账.md` 与 `docs/在飞.md` 在公开仓只是占位；本地 `check_ledger.py` 自动读取 `..\_weilan-private\docs\`（可用 `WEILAN_PRIVATE_ROOT` 覆盖），GitHub CI 无私有侧时打印 `[SKIP]` 并退 0（同主仓口径，不伪造 PASS）；
+- 读到的制度总账：`T-xx` 编号不重复、不缺号、两位补零；每行六列；状态与复核周期格式合法；全体 Markdown 中引用的 `T-xx` 都能在总账找到（`主仓证道 T-xx` 不算微澜引用）；
+- 读到的在飞表：表头与六列结构、开始日期、状态合法；活跃表任务号唯一；租约范围不得写成 `*` / `.` / 全仓；
+- `--selftest` 用合成正负例先证明门禁会红（重复、缺号、悬空引用、坏日期、过宽租约、坏列数），并验证占位＋私有侧缺失时明确 SKIP、占位＋私有侧存在时照常校验引用。
 
 本地等价命令：
 
