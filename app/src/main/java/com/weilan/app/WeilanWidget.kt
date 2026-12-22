@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
@@ -38,7 +40,11 @@ internal fun SystemWidget(state: WeilanState, onOpenWorld: () -> Unit) {
     val latest = pending.lastOrNull() ?: state.events.lastOrNull() ?: return
     val count = pending.size
 
-    if (!state.widgetExpanded) {
+    Box(
+        Modifier.fillMaxSize().padding(end = 14.dp, bottom = 116.dp),
+        contentAlignment = Alignment.BottomEnd,
+    ) {
+        if (!state.widgetExpanded) {
         Surface(
             color = Teal,
             shape = RoundedCornerShape(24.dp),
@@ -112,4 +118,5 @@ internal fun SystemWidget(state: WeilanState, onOpenWorld: () -> Unit) {
             }
         }
     }
+}
 }
