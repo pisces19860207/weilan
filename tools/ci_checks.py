@@ -44,6 +44,7 @@ REQUIRED = [
     "tools/ci_checks.py",
     "tools/check_ledger.py",
     "tools/check_first_party_headers.py",
+    "tools/check_unsafe_boundary.py",
     "licenses/dependencies.json",
     "tools/hooks/pre-commit",
     "tools/hooks/pre-merge-commit",

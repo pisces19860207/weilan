@@ -52,6 +52,17 @@ python3 tools/check_first_party_headers.py
 - 第三方 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`、`rust/Cargo.lock` 不盖第一方章，避免把专有声明误加到第三方文件上；
 - `--selftest` 用合成正负例先证明：合规判绿、缺头判红、只写一半判红、`--fix` 补齐且不挤走 shebang、错位判红。
 
+随后运行 unsafe 边界门禁：
+
+```bash
+python3 tools/check_unsafe_boundary.py --selftest
+python3 tools/check_unsafe_boundary.py
+```
+
+- `rust/` 下仅允许白名单中的 FFI / 动态加载薄层使用 `unsafe`：`world-ffi/src/jni.rs`、`world-ffi/src/android_sqlite.rs`、`world-store/src/sqlite_ffi.rs`、`world-store/src/sqlite_loader.rs`；
+- 其他 Rust 文件若出现可执行代码中的 `unsafe` 直接判红（注释里的说明文字不算）；业务 crate 的 `#![forbid(unsafe_code)]` 仍是编译期第一道防线，本门禁防白名单漂移；
+- `--selftest` 用合成正负例验证白名单通过、业务文件违例、注释提及不误报。
+
 随后运行账本一致性门禁（T-27 / T-43）：
 
 ```bash
@@ -125,6 +136,6 @@ python tools\check_ledger.py
 ## 门禁口径
 
 - **CI 红就是红**：不用「让 CI 变绿」当需求去改业务规则；禁止复活设计稿 §11.63.9 明确不做的项。
-- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_license_registry.py --selftest` + `python tools\check_license_registry.py` + `python tools\check_first_party_headers.py --selftest` + `python tools\check_first_party_headers.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；Rust 工程已在 M0 建立，再加 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`（均在 `rust/` 下执行）；Android 工程构建后加 `python tools\check_16k_alignment.py --selftest` 与 `python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`、`python tools\check_license_assets.py --selftest` 与 `python tools\check_license_assets.py --artifact 'app\build\outputs\apk\debug\*.apk'`。
+- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_license_registry.py --selftest` + `python tools\check_license_registry.py` + `python tools\check_first_party_headers.py --selftest` + `python tools\check_first_party_headers.py` + `python tools\check_unsafe_boundary.py --selftest` + `python tools\check_unsafe_boundary.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；Rust 工程已在 M0 建立，再加 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`（均在 `rust/` 下执行）；Android 工程构建后加 `python tools\check_16k_alignment.py --selftest` 与 `python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`、`python tools\check_license_assets.py --selftest` 与 `python tools\check_license_assets.py --artifact 'app\build\outputs\apk\debug\*.apk'`。
 - CI 读数报告：带 commit 短号 + run 编号/时间 + 失败步骤；缺任一项按传闻处理。
 - CI 通过不等于验收通过：功能判据仍按 `docs/开工纪律.md` 的 `DONE(证据)` 对照。
