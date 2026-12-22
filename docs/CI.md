@@ -70,7 +70,13 @@ python tools\check_ledger.py
   python3 tools/check_16k_alignment.py --artifact 'app/build/outputs/apk/debug/*.apk'
   ```
   逐个检查 APK 内 `lib/<abi>/*.so`：每个 `PT_LOAD` 的 `p_align >= 0x4000`、是 16KB 的整数倍，且 `p_offset ≡ p_vaddr (mod 0x4000)`。4KB 对齐、同余违例、空 `.so` 包都直接判红；漏了不会在 4KB 页设备崩，而是在 16KB 页设备上 `loadLibrary` 失败，所以必须由 CI 挡。
-- 本地等价命令：`python tools\check_16k_alignment.py --selftest`、`python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`；Rust 侧链接参数已在 `app/build.gradle.kts` 固定为 `-Wl,-z,max-page-size=16384` 与 `-Wl,-z,common-page-size=16384`（NDK 27 不默认 16KB）。
+- 构建完成后还运行 **APK 许可文本随包门禁**（T-39）：
+  ```bash
+  python3 tools/check_license_assets.py --selftest
+  python3 tools/check_license_assets.py --artifact 'app/build/outputs/apk/debug/*.apk'
+  ```
+  检查 APK 内 `assets/licenses/LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt` 齐全、非空、与仓库真源逐字节一致，且 Apache 正文 SHA256 未漂移；缺任一文件、空文件或打包了旧内容都直接判红。
+- 本地等价命令：`python tools\check_16k_alignment.py --selftest`、`python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`、`python tools\check_license_assets.py --selftest`、`python tools\check_license_assets.py --artifact 'app\build\outputs\apk\debug\*.apk'`；Rust 侧链接参数已在 `app/build.gradle.kts` 固定为 `-Wl,-z,max-page-size=16384` 与 `-Wl,-z,common-page-size=16384`（NDK 27 不默认 16KB）。
 - ⚠️ JDK / AGP / compileSdk / minSdk 在 M0/M5 落地 Android 工程时按设计稿与主仓口径复核后更新本 workflow 与 `docs/CI.md`；当前只是骨架，不把它当成最终版本承诺。
 
 ## 依赖版本（核对日期：2026-12-21）

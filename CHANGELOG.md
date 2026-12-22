@@ -1,3 +1,9 @@
+## 2026-12-22 · APK 许可文本随包 CI 门禁
+
+- 新增 `tools/check_license_assets.py`（纯 Python 标准库）：检查 APK 内 `assets/licenses/LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt` 齐全、非空、与仓库真源逐字节一致且 Apache 正文 SHA256 未漂移；`--selftest` 验证缺文件/空文件/旧内容/无资产均判红。
+- `.github/workflows/ci.yml` 的 Android job 在 `assembleDebug` 后新增「许可文本随 APK 门禁」步骤（`--selftest` + `--artifact`）；`docs/CI.md`、`tools/README.md`、`docs/制度总账.md` 新增 T-39，`docs/在飞.md` 登记 LICENSE-CI 并已销。
+- 验证：`check_license_assets.py --selftest`、`--artifact 'app/build/outputs/apk/debug/*.apk'` 通过（1 个 APK，3 项许可文本齐全且与真源一致）；`ci_checks.py`、`check_ledger.py`、`check_ledger.py --selftest` 通过。
+
 ## 2026-12-22 · 许可证与第三方声明（第一方收紧为保留所有权利）
 
 - 根 `LICENSE`：第一方代码（`app/**`、`rust/**`、`spec/**`、`tools/**`、`.github/**`、`docs/**` 与仓内配置、第一方图标/文案）明确为「保留所有权利」；未经书面许可不得复制、修改、再分发、再许可、出租、出售或商用；允许 GitHub 浏览、本地克隆阅读检索、在本人设备安装官方包；不得自行从源码构建/反向工程（法律强制允许除外）。
