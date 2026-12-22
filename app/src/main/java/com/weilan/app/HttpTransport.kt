@@ -1,4 +1,7 @@
 // 微澜（Weilan / ZG Kernel）第一方代码
+// 本文件：Android 平台栈 HTTP(S) 传输（LlmHttp），向 OpenAI 兼容接口发送聊天补全请求。
+// 口径：不静默把云端 https 降级为 http；错误只回传可读原因，不记录 API 密钥；不解析剧情语义。
+// 依赖边界：仅使用 JDK HttpURLConnection，不引入 OkHttp/Retrofit。
 package com.weilan.app
 
 import java.io.BufferedReader

@@ -1,4 +1,7 @@
 // 微澜（Weilan / ZG Kernel）第一方代码
+// 本文件：App 唯一业务状态与动作入口（WeilanState），把界面操作翻译成微澜内核 FFI 调用与模型 HTTP 请求。
+// 口径：状态只由微澜内核的返回值刷新；候选未提交前不写世界状态，提交后下一回合生效；界面不自行判定世界书条目。
+// 依赖边界：只调用 KernelClient（world-ffi）与 HttpTransport（OpenAI 兼容连接）；不直接读写 SQLite 或文件系统。
 package com.weilan.app
 
 import android.os.Handler
@@ -66,6 +69,9 @@ class WeilanState(val client: KernelClient) {
     var catchupText by mutableStateOf(""); private set
 
     var cards by mutableStateOf<List<J.O>>(emptyList()); private set
+    var cardDetail by mutableStateOf<J.O?>(null); private set
+    var cardDetailId by mutableStateOf<String?>(null); private set
+    var loreBooks by mutableStateOf<List<J.O>>(emptyList()); private set
     var personas by mutableStateOf<List<J.O>>(emptyList()); private set
     var themes by mutableStateOf<List<J.O>>(emptyList()); private set
     var activeTheme by mutableStateOf<String?>(null); private set
@@ -99,6 +105,11 @@ class WeilanState(val client: KernelClient) {
 
     fun clearMessage() { error = null; info = null }
 
+    fun clearExportCache() {
+        lastExportName = ""
+        lastExportContent = ""
+    }
+
     private fun runBg(work: () -> Unit) {
         if (busy) return
         busy = true
@@ -112,6 +123,9 @@ class WeilanState(val client: KernelClient) {
     fun bootstrap() = runBg {
         val sessions = (client.call("list_sessions", jObj()) as J.O).listOfObj("sessions")
         val cards = (client.call("list_cards", jObj()) as J.O).listOfObj("cards")
+        val lore = runCatching {
+            (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
+        }.getOrDefault(emptyList())
         val personas = (client.call("list_personas", jObj()) as J.O).listOfObj("personas")
         val themeData = client.call("list_themes", jObj()) as J.O
         val themeList = (themeData["themes"] as? J.A)?.v?.mapNotNull { it as? J.O } ?: emptyList()
@@ -119,7 +133,7 @@ class WeilanState(val client: KernelClient) {
         val prompt = client.call("get_prompt_profile", jObj("profile_id" to jStr("default"))) as J.O
         val current = currentSessionId
         ui {
-            this.sessions = sessions; this.cards = cards; this.personas = personas
+            this.sessions = sessions; this.cards = cards; this.loreBooks = lore; this.personas = personas
             themes = themeList; activeTheme = themeData.str("active")
             connections = conns; promptProfile = prompt
             promptSlotsText = prompt.obj("slots")?.json() ?: "{}"
@@ -139,6 +153,107 @@ class WeilanState(val client: KernelClient) {
     fun refreshCards() = runBg {
         val list = (client.call("list_cards", jObj()) as J.O).listOfObj("cards")
         ui { cards = list }
+    }
+
+    fun refreshLorebooks() = runBg {
+        val books = (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
+        ui { loreBooks = books }
+    }
+
+    fun loadCardDetail(cardId: String) {
+        clearMessage()
+        runBg {
+            val detail = client.call("get_card", jObj("card_id" to jStr(cardId))) as J.O
+            ui { cardDetail = detail; cardDetailId = cardId }
+        }
+    }
+
+    fun saveCardDetail(cardId: String, patch: J.O, onSaved: (() -> Unit)? = null) {
+        clearMessage()
+        runBg {
+            val detail = client.call(
+                "update_card",
+                jObj("card_id" to jStr(cardId), "patch" to patch),
+            ) as J.O
+            val list = (client.call("list_cards", jObj()) as J.O).listOfObj("cards")
+            ui {
+                cardDetail = detail
+                cardDetailId = cardId
+                cards = list
+                info = "卡片已保存；下一回合起使用新设定，不改写已提交历史"
+                onSaved?.invoke()
+            }
+        }
+    }
+
+    fun saveLoreEntry(
+        cardId: String, loreId: String, entryId: String, patch: J.O,
+        onSaved: (() -> Unit)? = null,
+    ) {
+        clearMessage()
+        runBg {
+            client.call(
+                "update_lore_entry",
+                jObj(
+                    "card_id" to jStr(cardId),
+                    "lore_id" to jStr(loreId),
+                    "entry_id" to jStr(entryId),
+                    "patch" to patch,
+                ),
+            )
+            val books = (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
+            ui {
+                loreBooks = books
+                info = "世界书条目已保存；下一回合起生效，不改写已提交历史"
+                onSaved?.invoke()
+            }
+        }
+    }
+
+    fun createLoreEntry(
+        cardId: String, loreId: String, entry: J.O,
+        onSaved: (() -> Unit)? = null,
+    ) {
+        clearMessage()
+        runBg {
+            client.call(
+                "create_lore_entry",
+                jObj(
+                    "card_id" to jStr(cardId),
+                    "lore_id" to jStr(loreId),
+                    "entry" to entry,
+                ),
+            )
+            val books = (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
+            ui {
+                loreBooks = books
+                info = "已添加世界书条目；点开即可修改，下一回合起生效"
+                onSaved?.invoke()
+            }
+        }
+    }
+
+    fun deleteLoreEntry(
+        cardId: String, loreId: String, entryId: String,
+        onSaved: (() -> Unit)? = null,
+    ) {
+        clearMessage()
+        runBg {
+            client.call(
+                "delete_lore_entry",
+                jObj(
+                    "card_id" to jStr(cardId),
+                    "lore_id" to jStr(loreId),
+                    "entry_id" to jStr(entryId),
+                ),
+            )
+            val books = (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
+            ui {
+                loreBooks = books
+                info = "世界书条目已删除；下一回合起不再读取"
+                onSaved?.invoke()
+            }
+        }
     }
 
     fun refreshPersonas() = runBg {
@@ -173,6 +288,9 @@ class WeilanState(val client: KernelClient) {
         val evData = client.call("list_system_events", jObj("session_id" to jStr(id))) as J.O
         val evs = evData.listOfObj("events")
         val slice = runCatching { client.call("get_state_slice", jObj("session_id" to jStr(id))) as J.O }.getOrNull()
+        val active = runCatching { client.call("get_active_draft", jObj("session_id" to jStr(id))) as J.O }.getOrNull()
+        val restoredDraft = active?.obj("draft")
+        val restoredVariants = active?.listOfObj("variants").orEmpty()
         ui {
             currentSessionId = id
             sessionMeta = meta
@@ -180,11 +298,12 @@ class WeilanState(val client: KernelClient) {
             events = evs
             worldView = slice
             chatInput = ""
-            draftId = null
+            draftId = restoredDraft?.str("draft_id")
             retryDraftId = null
-            variants = emptyList()
-            variantIndex = 0
-            statusText = "已打开会话"
+            variants = restoredVariants
+            variantIndex = (restoredVariants.size - 1).coerceAtLeast(0)
+            restoredDraft?.str("player_input")?.let { lastInputForDraft = it }
+            statusText = if (restoredDraft != null) "已恢复未提交草稿" else "已打开故事"
             error = null
             if (widgetAutoPopup && evs.any { e -> e.str("event_id") !in ackedEventIds && e.str("event_id") !in seenEventIds }) {
                 widgetExpanded = true
@@ -203,29 +322,63 @@ class WeilanState(val client: KernelClient) {
         }
     }
 
-    fun createSession(
-        worldId: String, title: String, cardId: String, cardKind: String, personaId: String,
-        seed: String, sim: Boolean, system: Boolean, map: Boolean,
+    /** 对照 SillyTavern / TauriTavern：点角色卡优先打开该角色最近的会话；只有没有会话或明确要求新开时才创建，新会话从角色卡开场白开始。 */
+    fun startStory(
+        card: J.O,
+        promptProfileId: String,
+        forceNew: Boolean = false,
+        onCreated: (() -> Unit)? = null,
     ) {
-        if (worldId.isBlank()) { error = "请填写世界/会话标识（字母数字、-、_）"; return }
+        val cardId = card.str("card_id").orEmpty()
+        val cardName = card.str("name").orEmpty().ifBlank { "未命名角色" }
+        if (cardId.isBlank()) { error = "卡片缺少 card_id，无法开始故事"; return }
         clearMessage()
         runBg {
-            val req = jObj(
-                "world_id" to jStr(worldId.trim()),
-                "session_id" to jStr(worldId.trim()),
-                "title" to jStr(title.ifBlank { "新会话" }),
-                "card_id" to jStr(cardId),
-                "card_kind" to jStr(cardKind),
-                "persona_id" to jStr(personaId),
-                "seed" to jStr(seed.ifBlank { "weilan-$worldId" }),
-                "sim_enabled" to jBool(sim),
-                "system_enabled" to jBool(system),
-                "map_enabled" to jBool(map),
-            )
-            client.call("create_world", req)
             val list = (client.call("list_sessions", jObj()) as J.O).listOfObj("sessions")
-            ui { sessions = list }
-            openSessionSync(worldId.trim())
+                .sortedByDescending { it.str("created_at").orEmpty() }
+            if (!forceNew) {
+                val existing = list.firstOrNull { it.str("card_id") == cardId }
+                if (existing != null) {
+                    val existingSid = existing.str("session_id").orEmpty()
+                    ui { sessions = list }
+                    openSessionSync(existingSid)
+                    ui {
+                        statusText = "已打开《$cardName》的最近故事"
+                        info = "要另开一段可在库或故事首页点「新开一段」，旧故事会保留"
+                        onCreated?.invoke()
+                    }
+                    return@runBg
+                }
+            }
+            val slug = cardId.replace(Regex("[^A-Za-z0-9_-]"), "_").trim('_').take(24).ifBlank { "story" }
+            val sid = "s_${slug}_${System.currentTimeMillis().toString(36)}"
+            val allConnections = (client.call("list_connection_profiles", jObj()) as J.O).listOfObj("profiles")
+            val boundProfile = sessionMeta?.str("profile_id").orEmpty().ifBlank {
+                allConnections.firstOrNull()?.str("profile_id").orEmpty()
+            }
+            val fields = linkedMapOf<String, J>(
+                "world_id" to jStr(sid),
+                "session_id" to jStr(sid),
+                "title" to jStr(cardName),
+                "card_id" to jStr(cardId),
+                "card_kind" to jStr(card.str("kind") ?: "character"),
+                "persona_id" to jStr(sessionMeta?.str("persona_id").orEmpty()),
+                "seed" to jStr("weilan-$sid"),
+                "prompt_profile_id" to jStr(promptProfileId.ifBlank { "default" }),
+                // 角色卡绑定的世界书对该角色的所有会话生效，不冻结成新建时的快照。
+                "lorebooks" to J.A(emptyList()),
+            )
+            if (boundProfile.isNotBlank()) fields["profile_id"] = jStr(boundProfile)
+            client.call("create_world", J.O(fields))
+            val refreshed = (client.call("list_sessions", jObj()) as J.O).listOfObj("sessions")
+                .sortedByDescending { it.str("created_at").orEmpty() }
+            ui { sessions = refreshed }
+            openSessionSync(sid)
+            ui {
+                statusText = "已按《$cardName》开始新故事"
+                info = "已带入当前提示词预设与角色绑定世界书；角色卡开场白已作为第一条消息"
+                onCreated?.invoke()
+            }
         }
     }
 
@@ -235,10 +388,16 @@ class WeilanState(val client: KernelClient) {
         val msgs = (client.call("list_messages", jObj("session_id" to jStr(id))) as J.O).listOfObj("messages")
         val evs = (client.call("list_system_events", jObj("session_id" to jStr(id))) as J.O).listOfObj("events")
         val slice = runCatching { client.call("get_state_slice", jObj("session_id" to jStr(id))) as J.O }.getOrNull()
+        val active = runCatching { client.call("get_active_draft", jObj("session_id" to jStr(id))) as J.O }.getOrNull()
+        val restoredDraft = active?.obj("draft")
+        val restoredVariants = active?.listOfObj("variants").orEmpty()
         ui {
             currentSessionId = id; sessionMeta = meta; messages = msgs; events = evs
-            worldView = slice; draftId = null; retryDraftId = null; variants = emptyList()
-            statusText = "会话已创建"; error = null
+            worldView = slice
+            draftId = restoredDraft?.str("draft_id"); retryDraftId = null
+            variants = restoredVariants; variantIndex = (restoredVariants.size - 1).coerceAtLeast(0)
+            restoredDraft?.str("player_input")?.let { lastInputForDraft = it }
+            statusText = "故事已创建"; error = null
         }
     }
 
@@ -279,35 +438,115 @@ class WeilanState(val client: KernelClient) {
         )
     }
 
-    private fun httpMessages(sid: String, playerInput: String): List<Pair<String, String>> {
+    private fun jsonPath(root: J?, vararg path: String): J? {
+        var cur: J? = root
+        for (key in path) cur = (cur as? J.O)?.get(key)
+        return cur
+    }
+
+    private fun jsonText(root: J?, vararg path: String): String = when (val v = jsonPath(root, *path)) {
+        is J.S -> v.v
+        is J.N -> if (v.v == v.v.toLong().toDouble()) v.v.toLong().toString() else v.v.toString()
+        is J.B -> if (v.v) "true" else "false"
+        else -> ""
+    }
+
+    private fun jsonStrings(root: J?, key: String): List<String> {
+        val array = (root as? J.O)?.get(key) as? J.A ?: return emptyList()
+        return array.v.mapNotNull { (it as? J.S)?.v }.filter { it.isNotBlank() }
+    }
+
+    private fun cardPromptBlock(detail: J.O?): String {
+        val payload = detail?.obj("payload")
+        val name = jsonText(payload, "identity", "name").ifBlank { jsonText(payload, "name") }
+        val age = jsonText(payload, "identity", "age")
+        val description = jsonText(payload, "psychology", "description").ifBlank { jsonText(payload, "description") }
+        val personality = jsonText(payload, "psychology", "personality").ifBlank { jsonText(payload, "personality") }
+        val scenario = jsonText(payload, "psychology", "scenario").ifBlank { jsonText(payload, "scenario") }
+        val mesExample = jsonText(payload, "static_layer", "mes_example").ifBlank { jsonText(payload, "mes_example") }
+        val systemPrompt = jsonText(payload, "static_layer", "system_prompt").ifBlank { jsonText(payload, "system_prompt") }
+        val postHistory = jsonText(payload, "static_layer", "post_history_instructions")
+            .ifBlank { jsonText(payload, "post_history_instructions") }
+        return buildString {
+            append("你在演绎角色卡《").append(name.ifBlank { title.ifBlank { "角色" } }).append("》。")
+            append("保持角色口吻，不替玩家决定行动。")
+            if (age.isNotBlank()) append("\n[年龄] ").append(age)
+            if (description.isNotBlank()) append("\n[角色描述]\n").append(description.take(3000))
+            if (personality.isNotBlank()) append("\n[性格]\n").append(personality.take(1500))
+            if (scenario.isNotBlank()) append("\n[场景]\n").append(scenario.take(1500))
+            if (mesExample.isNotBlank()) append("\n[对话示例]\n").append(mesExample.take(1500))
+            if (systemPrompt.isNotBlank()) append("\n[角色卡系统提示]\n").append(systemPrompt.take(2000))
+            if (postHistory.isNotBlank()) append("\n[历史后指令]\n").append(postHistory.take(1500))
+        }
+    }
+
+    private fun lorePromptBlock(sessionId: String, scanText: String, draftId: String): String {
+        // 与 SillyTavern 角色世界书一致：绑定到卡的世界书对所有故事生效；但「哪些条目进入提示词」
+        // 统一交给微澜内核裁决（关键词/常驻、递归、包含组、概率、Sticky/Cooldown/Delay、优先级与预算）。
+        // turn_id 用 draft_id，与内核 generate_variant 记录激活用的查询保持同一随机种子。
+        val preview = runCatching {
+            client.call(
+                "query_lore_preview",
+                jObj(
+                    "session_id" to jStr(sessionId),
+                    "text" to jStr(scanText),
+                    "budget_chars" to jLong(1200),
+                    "turn_id" to jStr(draftId),
+                ),
+            ) as J.O
+        }.getOrNull() ?: return ""
+        val text = preview.str("text").orEmpty().trim()
+        return if (text.isBlank()) "" else "\n[世界书条目]\n$text"
+    }
+
+    private fun httpMessages(sid: String, playerInput: String, draftId: String): List<Pair<String, String>> {
+        val opened = runCatching {
+            (client.call("open_world", jObj("session_id" to jStr(sid))) as J.O).obj("session")
+        }.getOrNull()
+        val cardId = opened?.str("card_id").orEmpty()
+        val detail = if (cardId.isNotBlank()) {
+            runCatching { client.call("get_card", jObj("card_id" to jStr(cardId))) as J.O }.getOrNull()
+        } else null
         val slice = runCatching { client.call("get_state_slice", jObj("session_id" to jStr(sid))) as J.O }.getOrNull()
         val worldText = slice?.str("text") ?: ""
+        val historyRaw = (client.call("list_messages", jObj("session_id" to jStr(sid))) as J.O).listOfObj("messages")
+            .filter { it.bool("included_in_context") != false }
+        val history = historyRaw.takeLast(20).map { m ->
+            val role = when (m.str("role")) { "player" -> "user"; "narrator", "comment", "system" -> "system"; else -> "assistant" }
+            role to (m.str("text") ?: "")
+        }
+        val scanText = history.takeLast(6).joinToString("\n") { it.second } + "\n" + playerInput
+        val promptProfileId = opened?.str("prompt_profile_id")?.ifBlank { "default" } ?: "default"
+        val prompt = runCatching {
+            (client.call("get_prompt_profile", jObj("profile_id" to jStr(promptProfileId))) as J.O)
+        }.getOrNull()
+        val slots = prompt?.obj("slots")
+        val mainPrompt = (slots?.get("main_prompt") as? J.S)?.v.orEmpty()
+        val authorNote = (slots?.get("author_note") as? J.S)?.v.orEmpty()
+        val postHistory = (slots?.get("post_history_instructions") as? J.S)?.v.orEmpty()
         val system = buildString {
-            append("你在演绎角色卡《").append(title.ifBlank { "角色" }).append("》。保持角色口吻，不替玩家决定行动。")
+            append(cardPromptBlock(detail))
             if (worldText.isNotBlank()) { append("\n[玩家可见世界摘要]\n").append(worldText.take(1800)) }
+            append(lorePromptBlock(sid, scanText, draftId))
+            if (mainPrompt.isNotBlank()) append("\n[主提示词]\n").append(mainPrompt.take(2000))
+            if (authorNote.isNotBlank()) append("\n[作者注记]\n").append(authorNote.take(1200))
+            if (postHistory.isNotBlank()) append("\n[历史后指令]\n").append(postHistory.take(1500))
             append("\n[输出协议]\n正常叙事可按 <world_effects>{\"ops\":[]}</world_effects> 附带结构化效果；无效果可省略。")
         }
-        val history = (client.call("list_messages", jObj("session_id" to jStr(sid))) as J.O).listOfObj("messages")
-            .filter { it.bool("included_in_context") != false }
-            .takeLast(20)
-            .map { m ->
-                val role = when (m.str("role")) { "player" -> "user"; "narrator", "comment", "system" -> "system"; else -> "assistant" }
-                role to (m.str("text") ?: "")
-            }
         return listOf("system" to system) + history + ("user" to playerInput)
     }
 
     private fun generateNow(sid: String, did: String, continueVariantId: String?, playerInput: String) {
         val profile = resolveProfile(sid)
         if (profile == null) {
-            ui { error = "尚未配置连接档案，请到「更多 → 连接」创建并绑定"; retryDraftId = did; statusText = "等待连接档案" }
+            ui { error = "尚未配置连接档案，请到「设置 → 模型连接」创建并绑定"; retryDraftId = did; statusText = "等待连接档案" }
             return
         }
         val baseError = LlmHttp.validateBase(profile.apiBase)
         if (baseError != null) { ui { error = baseError; retryDraftId = did; statusText = "连接配置错误" }; return }
         val key = secrets[profile.secretRef] ?: ""
         if (profile.apiBase.startsWith("https://") && key.isBlank()) {
-            ui { error = "未在本次会话内存中提供 API 密钥（不会落盘），请先到连接页设置"; retryDraftId = did; statusText = "缺少密钥" }
+            ui { error = "未在本次进程内存中提供 API 密钥（不会落盘），请到「设置 → 模型连接」填写"; retryDraftId = did; statusText = "缺少密钥" }
             return
         }
         cancelFlag.set(false)
@@ -316,7 +555,7 @@ class WeilanState(val client: KernelClient) {
             apiBase = profile.apiBase,
             apiKey = key,
             model = profile.model,
-            messages = httpMessages(sid, playerInput),
+            messages = httpMessages(sid, playerInput, did),
             maxTokens = profile.maxOutputTokens.coerceIn(64, 8192),
             temperature = profile.temperature,
             isCancelled = { cancelFlag.get() },
@@ -348,7 +587,8 @@ class WeilanState(val client: KernelClient) {
     fun send() {
         val text = chatInput.trim()
         if (text.isEmpty()) { error = "请输入内容"; return }
-        val sid = currentSessionId ?: run { error = "请先打开或创建会话"; return }
+        if (draftId != null) { error = "当前有未提交草稿，请先提交选中候选或放弃草稿"; return }
+        val sid = currentSessionId ?: run { error = "请先打开一段故事"; return }
         clearMessage()
         runBg {
             val draft = client.call(
@@ -489,7 +729,7 @@ class WeilanState(val client: KernelClient) {
     fun checkpoint(messageId: String) = runBg {
         val sid = currentSessionId ?: return@runBg
         val res = client.call("checkpoint_from_message", jObj("session_id" to jStr(sid), "epoch" to jLong(epoch), "message_id" to jStr(messageId))) as J.O
-        ui { info = "已创建检查点 ${res.str("snapshot_id")}（未切换会话）" }
+        ui { info = "已创建检查点 ${res.str("snapshot_id")}（未切换当前故事）" }
     }
 
     fun branch(messageId: String) = runBg {
@@ -526,7 +766,7 @@ class WeilanState(val client: KernelClient) {
         clearMessage()
         runBg {
             val res = client.call("click_system_action", jObj("session_id" to jStr(sid), "epoch" to jLong(epoch), "event_id" to jStr(eventId), "action" to jStr(action))) as J.O
-            ui { info = "动作已登记待世界模型校验结算（未直接改世界状态）" }
+            ui { info = "动作已登记，由微澜校验后结算（未直接改世界状态）" }
         }
     }
 
@@ -572,14 +812,14 @@ class WeilanState(val client: KernelClient) {
     }
 
     fun bindPersona(personaId: String) = runBg {
-        val sid = currentSessionId ?: throw IllegalStateException("请先打开会话")
+        val sid = currentSessionId ?: throw IllegalStateException("请先打开一段故事")
         client.call("bind_persona", jObj("session_id" to jStr(sid), "persona_id" to jStr(personaId)))
         val opened = client.call("open_world", jObj("session_id" to jStr(sid))) as J.O
         ui { sessionMeta = opened.obj("session"); info = "Persona 已绑定并写入存档快照" }
     }
 
     fun recastPersona(personaId: String, mode: String, messageId: String) = runBg {
-        val sid = currentSessionId ?: throw IllegalStateException("请先打开会话")
+        val sid = currentSessionId ?: throw IllegalStateException("请先打开一段故事")
         val res = client.call(
             "recast_persona",
             jObj("session_id" to jStr(sid), "epoch" to jLong(epoch), "persona_id" to jStr(personaId), "mode" to jStr(mode), "message_id" to jStr(messageId)),
@@ -634,7 +874,7 @@ class WeilanState(val client: KernelClient) {
             // 只提交 profile（无明文 api_key/password），密钥只留在进程内存 secrets。
             client.call("upsert_connection_profile", jObj("profile" to J.O(fields)))
             if (bindToSession) {
-                val sid = currentSessionId ?: throw IllegalStateException("请先打开会话")
+                val sid = currentSessionId ?: throw IllegalStateException("请先打开一段故事")
                 client.call("set_session_profile", jObj("session_id" to jStr(sid), "profile_id" to jStr(id.trim())))
             }
             val list = (client.call("list_connection_profiles", jObj()) as J.O).listOfObj("profiles")
@@ -669,26 +909,62 @@ class WeilanState(val client: KernelClient) {
 
     fun savePromptProfile(profileId: String, slotsJson: String, depthText: String) {
         val depth = depthText.trim().toIntOrNull()
-        if (depth == null || depth !in 0..64) { error = "author_note_depth 需为 0–64 整数"; return }
+        if (depth == null || depth !in 0..4) { error = "作者注记深度需为 0–4 整数"; return }
         clearMessage()
         runBg {
             val slots = JJson.parse(slotsJson) as? J.O ?: throw IllegalStateException("槽位必须是 JSON 对象")
-            val req = jObj(
-                "session_id" to jStr(currentSessionId ?: ""),
-                "profile" to jObj(
-                    "profile_id" to jStr(profileId.ifBlank { "default" }),
-                    "core_version" to jStr("v1"),
-                    "slots" to slots,
-                    "author_note_depth" to jInt(depth),
-                ),
-            )
-            val saved = client.call("set_prompt_profile", req) as J.O
-            ui { promptProfile = saved; promptSlotsText = saved.obj("slots")?.json() ?: "{}"; info = "提示词档案已保存（固定核心不可关闭）" }
+            val saved = savePromptRequest(profileId, slots, depth)
+            ui {
+                promptProfile = saved
+                promptSlotsText = saved.obj("slots")?.json() ?: "{}"
+                authorNoteDepth = saved.long("author_note_depth")?.toString() ?: depth.toString()
+                info = "提示词档案已保存（固定核心不可关闭）"
+            }
+        }
+    }
+
+    private fun savePromptRequest(profileId: String, slots: J.O, depth: Int): J.O {
+        val req = jObj(
+            "session_id" to jStr(currentSessionId ?: ""),
+            "profile" to jObj(
+                "profile_id" to jStr(profileId.ifBlank { "default" }),
+                "core_version" to jStr("v1"),
+                "slots" to slots,
+                "author_note_depth" to jInt(depth),
+            ),
+        )
+        return client.call("set_prompt_profile", req) as J.O
+    }
+
+    fun savePromptSlot(
+        profileId: String,
+        slotKey: String,
+        text: String,
+        enabled: Boolean,
+        depthText: String,
+        onSaved: (() -> Unit)? = null,
+    ) {
+        if (enabled && text.isBlank()) { error = "启用该槽位时内容不能为空"; return }
+        val depth = depthText.trim().toIntOrNull()
+        if (depth == null || depth !in 0..4) { error = "作者注记深度需为 0–4 整数"; return }
+        clearMessage()
+        runBg {
+            val slots = LinkedHashMap<String, J>()
+            promptProfile?.obj("slots")?.v?.let { slots.putAll(it) }
+            slots[slotKey] = if (enabled) jStr(text.trim()) else J.Null
+            val saved = savePromptRequest(profileId, J.O(slots), depth)
+            ui {
+                promptProfile = saved
+                promptSlotsText = saved.obj("slots")?.json() ?: "{}"
+                authorNoteDepth = saved.long("author_note_depth")?.toString() ?: depth.toString()
+                info = "提示词槽位「${slotKey}」已保存；下一次候选生成起生效"
+                onSaved?.invoke()
+            }
         }
     }
 
     fun exportChat(format: String) = runBg {
-        val sid = currentSessionId ?: throw IllegalStateException("请先打开会话")
+        val sid = currentSessionId ?: throw IllegalStateException("请先打开一段故事")
         val res = client.call("export_chat", jObj("session_id" to jStr(sid), "format" to jStr(format))) as J.O
         ui {
             lastExportName = res.str("filename") ?: "chat.$format"
@@ -726,7 +1002,7 @@ object ErrorText {
         "NOT_FOUND" -> "请求的对象不存在，可能已被移除"
         "CONFLICT" -> "状态已变化，请刷新后重试"
         "EPOCH_MISMATCH" -> "世界已切换，旧响应已丢弃"
-        "BUSY" -> "当前会话已有生成在进行中"
+        "BUSY" -> "当前故事已有生成在进行中"
         "CANCELLED" -> "操作已取消"
         "BUDGET_EXCEEDED" -> "超出当前预算限制"
         "UNSUPPORTED_FORMAT" -> "暂不支持该格式"

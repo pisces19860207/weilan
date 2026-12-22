@@ -1,4 +1,7 @@
 // 微澜（Weilan / ZG Kernel）第一方代码
+// 本文件：零第三方依赖的最小 JSON 模型与编解码（J / JJson 与 jObj/jStr 等工厂）。
+// 口径：只服务手写 FFI 信封、网络请求与界面表单；不承担业务校验（合法性由微澜内核裁决）。
+// 依赖边界：纯 Kotlin 标准库，不引第三方 JSON 库。
 package com.weilan.app
 
 /** 零第三方依赖的最小 JSON 模型与编解码（仅用于手写 FFI 信封与网络请求）。 */
