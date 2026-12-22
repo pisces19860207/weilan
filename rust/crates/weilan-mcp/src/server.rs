@@ -393,4 +393,51 @@ mod tests {
         );
         crate::util::remove_dir_best_effort(&dir);
     }
+
+    #[test]
+    fn lint_worldbook_warns_on_hot_key() {
+        let (server, dir) = test_server("lint-hot");
+        let mut entries = Vec::new();
+        for idx in 0..10 {
+            let mut keys = vec![format!("词条{idx}")];
+            if idx < 2 {
+                keys.push("潮汐".to_string());
+            }
+            entries.push(world_core::Json::object(vec![
+                ("id", Json::from(format!("e-{idx}"))),
+                (
+                    "keys",
+                    world_core::Json::Array(keys.into_iter().map(Json::from).collect()),
+                ),
+                ("content", Json::from(format!("条目正文 {idx}"))),
+            ]));
+        }
+        let book = world_core::Json::object(vec![
+            ("schema_version", Json::from(1u32)),
+            ("lore_id", Json::from("lore-hot")),
+            ("scope", Json::from("world")),
+            ("entries", world_core::Json::Array(entries)),
+        ]);
+        let args = world_core::Json::object(vec![("lorebook", book)]);
+        let result = server
+            .router
+            .call("lint_worldbook", &args, &ctx())
+            .expect("lint 应返回结果");
+        let issues = result
+            .get("issues")
+            .and_then(Json::as_array)
+            .expect("issues");
+        let hot = issues.iter().find(|issue| {
+            issue.get("code").and_then(Json::as_str) == Some("HOT_KEY")
+                && issue.get("severity").and_then(Json::as_str) == Some("warning")
+        });
+        assert!(hot.is_some(), "应提示宽关键词：{issues:?}");
+        let message = hot
+            .and_then(|issue| issue.get("message"))
+            .and_then(Json::as_str)
+            .unwrap();
+        assert!(message.contains("潮汐"));
+        assert!(message.contains("2/10"));
+        crate::util::remove_dir_best_effort(&dir);
+    }
 }

@@ -191,6 +191,19 @@ mod engine_tests {
             .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
     }
 
+    fn import_stored(engine: &mut Engine, bytes: &[u8]) -> String {
+        let req = format!(
+            r#"{{"content_base64":"{}"}}"#,
+            world_card::encode_base64(bytes)
+        );
+        let imported = call(engine, "import_package", &req);
+        imported
+            .get("card_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string()
+    }
+
     #[test]
     fn turn_commit_branch_theme_backup_flow() {
         let root = temp_root("flow");
@@ -402,6 +415,272 @@ mod engine_tests {
                 .and_then(world_core::Json::as_array)
                 .unwrap()
                 .is_empty()
+        );
+        remove_dir_best_effort(&root);
+    }
+
+    #[test]
+    fn m7_world_card_starts_sim_and_blocks_character_catch_up() {
+        let root = temp_root("m7-world-card");
+        let mut engine = Engine::open(&root).unwrap();
+        let world_json = r#"{
+          "schema_version":1,
+          "type":"world",
+          "world_id":"harbor-m7",
+          "name":"雾港",
+          "mode":"fictional",
+          "ruleset":{"module_id":"harbor","params":{"scale":"1:48"}},
+          "initial_state":{"time":"初春·清晨","location":"南岸滩涂","weather":"薄雾转晴"},
+          "tick_config":{"tick_unit":"1 world minute","background_every_n_ticks":1,"focus_radius":2},
+          "system_entities":[{
+            "system_id":"sys-harbor",
+            "name":"码头行会",
+            "rules":{"mode":"daily_check"},
+            "system_rules":[{
+              "rule_id":"dock-tick",
+              "title":"码头潮汐",
+              "event_type":"settlement",
+              "settlement":"tick",
+              "trigger":{"kind":"time","every_minutes":1,"start_minute":0},
+              "effects":[{"var":"points","op":"add","value":1}],
+              "reward_label":"潮汐 +1",
+              "max_triggers":3,
+              "priority":10
+            }]
+          }]
+        }"#;
+        let card_id = import_stored(&mut engine, world_json.as_bytes());
+        assert_eq!(card_id, "world:harbor-m7");
+
+        // 不传 card_kind 时由内容库里的世界卡 kind 推导，自动启用 sim / system。
+        let created = call(
+            &mut engine,
+            "create_world",
+            &format!(
+                r#"{{"world_id":"w-m7","title":"雾港","card_id":"{card_id}","persona_id":"p1"}}"#
+            ),
+        );
+        assert!(created.get("state_hash").is_some());
+        let opened = call(&mut engine, "open_world", r#"{"session_id":"w-m7"}"#);
+        assert_eq!(
+            opened
+                .get("session")
+                .and_then(|s| s.get("sim_enabled"))
+                .and_then(world_core::Json::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            opened
+                .get("session")
+                .and_then(|s| s.get("system_enabled"))
+                .and_then(world_core::Json::as_bool),
+            Some(true)
+        );
+        let slice = call(&mut engine, "get_state_slice", r#"{"session_id":"w-m7"}"#);
+        assert_eq!(
+            slice.get("location").and_then(world_core::Json::as_str),
+            Some("南岸滩涂")
+        );
+        assert_eq!(
+            slice.get("weather").and_then(world_core::Json::as_str),
+            Some("薄雾转晴")
+        );
+        let caught = call(
+            &mut engine,
+            "catch_up",
+            r#"{"session_id":"w-m7","epoch":1,"elapsed_minutes":60}"#,
+        );
+        assert_eq!(
+            caught.get("tick").and_then(world_core::Json::as_u64),
+            Some(60)
+        );
+        assert_eq!(
+            caught
+                .get("clock_minutes")
+                .and_then(world_core::Json::as_u64),
+            Some(60)
+        );
+        let events = call(
+            &mut engine,
+            "list_system_events",
+            r#"{"session_id":"w-m7"}"#,
+        );
+        let event_count = events
+            .get("events")
+            .and_then(world_core::Json::as_array)
+            .map_or(0, Vec::len);
+        assert_eq!(event_count, 3, "离线补算应汇总横跨多个 tick 的系统事件");
+
+        // 角色卡会话不启用世界模拟：catch_up 必须拒绝且状态保持 rev 0。
+        let char_card = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"白露","description":"测试卡"}}"#;
+        let char_card_id = import_stored(&mut engine, char_card.as_bytes());
+        call(
+            &mut engine,
+            "create_world",
+            &format!(
+                r#"{{"world_id":"w-char","title":"白露","card_id":"{char_card_id}","card_kind":"character"}}"#
+            ),
+        );
+        let refused = engine.call(
+            "catch_up",
+            &parse_str(r#"{"session_id":"w-char","epoch":1,"elapsed_minutes":60}"#).unwrap(),
+        );
+        match refused {
+            Err(FfiError::Validation(detail)) => assert_eq!(detail.code, "SIM_DISABLED"),
+            other => panic!("角色卡补算应被拒绝：{other:?}"),
+        }
+        let opened = call(&mut engine, "open_world", r#"{"session_id":"w-char"}"#);
+        assert_eq!(
+            opened.get("rev").and_then(world_core::Json::as_u64),
+            Some(0)
+        );
+        assert_eq!(
+            opened
+                .get("session")
+                .and_then(|s| s.get("sim_enabled"))
+                .and_then(world_core::Json::as_bool),
+            Some(false)
+        );
+        remove_dir_best_effort(&root);
+    }
+
+    #[test]
+    fn m7_variant_cap_and_auto_summary_after_commit() {
+        let root = temp_root("m7-narrate");
+        let mut engine = Engine::open(&root).unwrap();
+        let card = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"白露","description":"测试卡"}}"#;
+        let card_id = import_stored(&mut engine, card.as_bytes());
+        call(
+            &mut engine,
+            "create_world",
+            &format!(
+                r#"{{"world_id":"w-sum","title":"白露","card_id":"{card_id}","card_kind":"character"}}"#
+            ),
+        );
+        let draft = call(
+            &mut engine,
+            "begin_turn",
+            r#"{"session_id":"w-sum","epoch":1,"player_input":"开始"}"#,
+        );
+        let draft_id = draft
+            .get("draft_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        for idx in 0..5 {
+            call(
+                &mut engine,
+                "generate_variant",
+                &format!(
+                    r#"{{"session_id":"w-sum","epoch":1,"draft_id":"{draft_id}","raw_response":"候选 {idx}"}}"#
+                ),
+            );
+        }
+        let limited = engine.call(
+            "generate_variant",
+            &parse_str(&format!(
+                r#"{{"session_id":"w-sum","epoch":1,"draft_id":"{draft_id}","raw_response":"候选 6"}}"#
+            ))
+            .unwrap(),
+        );
+        match limited {
+            Err(FfiError::Validation(detail)) => assert_eq!(detail.code, "VARIANT_LIMIT"),
+            other => panic!("第 6 个候选应被上限拒绝：{other:?}"),
+        }
+        call(
+            &mut engine,
+            "discard_draft",
+            r#"{"session_id":"w-sum","draft_id":"draft-000001"}"#,
+        );
+
+        // 每回合 2 条可用消息；第 15 回合达到 30 条（未超过阈值），第 16 回合 32 条触发摘要。
+        let mut statuses = Vec::new();
+        for turn in 1..=16u64 {
+            let draft = call(
+                &mut engine,
+                "begin_turn",
+                &format!(r#"{{"session_id":"w-sum","epoch":1,"player_input":"第 {turn} 轮"}}"#),
+            );
+            let draft_id = draft
+                .get("draft_id")
+                .and_then(world_core::Json::as_str)
+                .unwrap()
+                .to_string();
+            let variant = call(
+                &mut engine,
+                "generate_variant",
+                &format!(
+                    r#"{{"session_id":"w-sum","epoch":1,"draft_id":"{draft_id}","raw_response":"第 {turn} 轮回复"}}"#
+                ),
+            );
+            let variant_id = variant
+                .get("variant_id")
+                .and_then(world_core::Json::as_str)
+                .unwrap()
+                .to_string();
+            let committed = call(
+                &mut engine,
+                "commit_turn",
+                &format!(
+                    r#"{{"session_id":"w-sum","epoch":1,"draft_id":"{draft_id}","variant_id":"{variant_id}"}}"#
+                ),
+            );
+            statuses.push(
+                committed
+                    .get("summary_status")
+                    .and_then(world_core::Json::as_str)
+                    .unwrap()
+                    .to_string(),
+            );
+        }
+        assert_eq!(statuses[14], "not_due", "30 条时仍未超过阈值");
+        assert_eq!(statuses[15], "updated", "超过 30 条后自动更新摘要");
+        let save = world_store::SaveStore::open(&root, "s_w-sum").unwrap();
+        let summary = save.latest_summary("w-sum").unwrap().expect("应有摘要");
+        assert!(!summary.covers_message_ids.is_empty());
+        remove_dir_best_effort(&root);
+    }
+
+    #[test]
+    fn m7_remove_card_cleans_session_save_files() {
+        let root = temp_root("m7-remove");
+        let mut engine = Engine::open(&root).unwrap();
+        let card = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"白露","description":"测试卡"}}"#;
+        let card_id = import_stored(&mut engine, card.as_bytes());
+        call(
+            &mut engine,
+            "create_world",
+            &format!(
+                r#"{{"world_id":"w-clean","title":"白露","card_id":"{card_id}","card_kind":"character"}}"#
+            ),
+        );
+        assert!(root.join("save_s_w-clean.db").exists());
+        let removed = call(
+            &mut engine,
+            "remove_card",
+            &format!(r#"{{"card_id":"{card_id}"}}"#),
+        );
+        assert!(
+            removed
+                .get("session_save_ids_removed")
+                .and_then(world_core::Json::as_array)
+                .is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some("s_w-clean")))
+        );
+        assert!(
+            removed
+                .get("session_save_cleanup_errors")
+                .and_then(world_core::Json::as_array)
+                .is_some_and(Vec::is_empty)
+        );
+        assert!(!root.join("save_s_w-clean.db").exists());
+        assert!(!root.join("save_s_w-clean.db-wal").exists());
+        assert!(!root.join("save_s_w-clean.db-shm").exists());
+        let sessions = call(&mut engine, "list_sessions", "{}");
+        assert!(
+            sessions
+                .get("sessions")
+                .and_then(world_core::Json::as_array)
+                .is_some_and(Vec::is_empty)
         );
         remove_dir_best_effort(&root);
     }
