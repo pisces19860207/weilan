@@ -1,3 +1,10 @@
+## 2026-12-22 · 账本私有化（T-43）
+
+- 制度总账与在飞表实际内容移入同级私有侧 `..\_weilan-private\docs\`（本机 `C:\Users\guoli\AndroidStudioProjects\_weilan-private`），公开仓同名文件改为占位并注明去向，禁止再往占位文件里补 T-xx 条目或任务行。
+- `tools/check_ledger.py` 改为自动优先读私有侧（`WEILAN_PRIVATE_ROOT` 可覆盖）；GitHub CI 没有私有侧时明确打印 `[SKIP]` 并退 0（同主仓口径，不伪造 PASS）；新增 `--selftest` 用例覆盖「占位＋私有侧缺失 → SKIP」「占位＋私有侧存在 → 照常校验引用」。
+- 同步 `AGENTS.md`、`README.md`、`CLAUDE.md`、`docs/开工纪律.md`、`docs/工作纪律.md`、`docs/CI.md`、`tools/README.md`；私有侧制度总账新增 T-43，在飞表登记 `LEDGER-PRIVATE`。
+- 验证：`check_ledger.py --selftest`、`check_ledger.py`（私有侧可用）、`WEILAN_PRIVATE_ROOT` 指向不存在目录时 SKIP、`ci_checks.py`、`check_first_party_headers.py`、`check_license_registry.py` 全部通过。
+
 ## 2026-12-22 · UI/UX v2 真机复验与三处回归修复
 
 - 真机（Honor PGT-AN10 / Android 17）安装最新 Debug APK 复验 UI/UX v2：四底栏、故事页/库页、阅读页消息气泡与草稿恢复均正常，SQLite 数据与旧会话完整保留。

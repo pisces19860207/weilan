@@ -8,4 +8,4 @@
 2. **不要在主工作树直接改**：一个 agent 一个分支/工作树；`merge --no-ff` 允许。
 3. **世界模型是唯一事实权威**：UI 与 LLM 不直连数据库；回复候选不写状态，只有 `commit_turn` 生效一次。
 
-细则：[`docs/开工纪律.md`](docs/开工纪律.md) · [`docs/工作纪律.md`](docs/工作纪律.md) · [`docs/制度总账.md`](docs/制度总账.md)。
+细则：[`docs/开工纪律.md`](docs/开工纪律.md) · [`docs/工作纪律.md`](docs/工作纪律.md) · 私有侧 `..\_weilan-private\docs\制度总账.md`（公开仓 [`docs/制度总账.md`](docs/制度总账.md) 为占位）。
