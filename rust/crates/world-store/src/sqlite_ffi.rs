@@ -45,15 +45,6 @@ fn sqlite_transient() -> Destructor {
 
 type OpenV2Fn =
     unsafe extern "C" fn(*const c_char, *mut *mut Sqlite3, c_int, *const c_char) -> c_int;
-type ExecCallback =
-    unsafe extern "C" fn(*mut c_void, c_int, *mut *mut c_char, *mut *mut c_char) -> c_int;
-type ExecFn = unsafe extern "C" fn(
-    *mut Sqlite3,
-    *const c_char,
-    Option<ExecCallback>,
-    *mut c_void,
-    *mut *mut c_char,
-) -> c_int;
 type PrepareV2Fn = unsafe extern "C" fn(
     *mut Sqlite3,
     *const c_char,
@@ -82,7 +73,6 @@ type ColumnBytesFn = unsafe extern "C" fn(*mut Sqlite3Stmt, c_int) -> c_int;
 type DbIntFn = unsafe extern "C" fn(*mut Sqlite3) -> c_int;
 type DbI64Fn = unsafe extern "C" fn(*mut Sqlite3) -> i64;
 type LibVersionFn = unsafe extern "C" fn() -> *const c_char;
-type FreeFn = unsafe extern "C" fn(*mut c_void);
 
 /// 最小函数指针表（由 `sqlite_loader` 解析填充）。
 pub(crate) struct SqliteFns {
@@ -90,7 +80,6 @@ pub(crate) struct SqliteFns {
     pub close_v2: CloseV2Fn,
     pub errmsg: ErrmsgFn,
     pub busy_timeout: BusyTimeoutFn,
-    pub exec: ExecFn,
     pub prepare_v2: PrepareV2Fn,
     pub finalize: StmtFn,
     pub reset: StmtFn,
@@ -111,7 +100,6 @@ pub(crate) struct SqliteFns {
     pub changes: DbIntFn,
     pub last_insert_rowid: DbI64Fn,
     pub libversion: LibVersionFn,
-    pub free: FreeFn,
 }
 
 impl SqliteFns {
@@ -125,7 +113,6 @@ impl SqliteFns {
             close_v2: unsafe { sym::<CloseV2Fn>(handle, "sqlite3_close_v2")? },
             errmsg: unsafe { sym::<ErrmsgFn>(handle, "sqlite3_errmsg")? },
             busy_timeout: unsafe { sym::<BusyTimeoutFn>(handle, "sqlite3_busy_timeout")? },
-            exec: unsafe { sym::<ExecFn>(handle, "sqlite3_exec")? },
             prepare_v2: unsafe { sym::<PrepareV2Fn>(handle, "sqlite3_prepare_v2")? },
             finalize: unsafe { sym::<StmtFn>(handle, "sqlite3_finalize")? },
             reset: unsafe { sym::<StmtFn>(handle, "sqlite3_reset")? },
@@ -146,7 +133,6 @@ impl SqliteFns {
             changes: unsafe { sym::<DbIntFn>(handle, "sqlite3_changes")? },
             last_insert_rowid: unsafe { sym::<DbI64Fn>(handle, "sqlite3_last_insert_rowid")? },
             libversion: unsafe { sym::<LibVersionFn>(handle, "sqlite3_libversion")? },
-            free: unsafe { sym::<FreeFn>(handle, "sqlite3_free")? },
         };
         Ok(fns)
     }
@@ -156,6 +142,9 @@ impl SqliteFns {
 pub(crate) struct Connection {
     db: *mut Sqlite3,
     lib: Arc<LoadedLibrary>,
+    /// `sqlite3_open_v2` 的路径参数由 SQLite 保留到连接关闭（WAL/journal 边车文件会延迟拼路径），
+    /// 必须比连接活得更久，不能只放在 `open` 的局部变量里。
+    _path_cstr: CString,
 }
 
 impl Connection {
@@ -182,21 +171,24 @@ impl Connection {
             };
             return Err(StoreError::from_sqlite_rc(rc, &message));
         }
-        let conn = Self { db, lib };
+        let conn = Self {
+            db,
+            lib,
+            _path_cstr: c_path,
+        };
         let busy = unsafe { (conn.lib.fns.busy_timeout)(conn.db, SQLITE_BUSY_TIMEOUT_MS) };
         if busy != SQLITE_OK {
             return Err(conn.last_error(busy));
         }
         conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
-        // 注意：改变状态/返回结果行的 PRAGMA 必须完整执行（exec 会 step 到 DONE），
-        // 只 step 一次拿到 ROW 就 finalize 会令状态切换不落地。
         conn.execute_batch("PRAGMA journal_mode=WAL;")?;
         let journal = {
             let mut stmt = conn.prepare("PRAGMA journal_mode;")?;
-            match stmt.step()? {
-                Step::Row => stmt.column_text(0),
-                Step::Done => String::new(),
+            let mut value = String::new();
+            while let Step::Row = stmt.step()? {
+                value = stmt.column_text(0);
             }
+            value
         };
         if !journal.eq_ignore_ascii_case("wal") {
             return Err(StoreError::io(format!(
@@ -220,29 +212,37 @@ impl Connection {
     }
 
     /// 批量执行内部固定 SQL（不接收外部输入）。
+    ///
+    /// 逐条用 `sqlite3_prepare_v2` + `step` 到 `Done` 执行，不依赖 `sqlite3_exec`：
+    /// 本机 winsqlite3 3.53.4 上 `sqlite3_exec` 曾出现返回 OK 却未执行首条 CREATE、
+    /// 导致新建存档偶发 “no such table: schema_migrations” 的现象（与路径相关，根因未完全定位）；
+    /// 走 prepare/step 路径可稳定建表并完整消费每条语句。
     pub(crate) fn execute_batch(&self, sql: &str) -> Result<(), StoreError> {
         let c_sql = CString::new(sql).map_err(|_| StoreError::validation("SQL 文本包含 NUL"))?;
-        let mut errmsg: *mut c_char = std::ptr::null_mut();
-        let rc = unsafe {
-            (self.lib.fns.exec)(
-                self.db,
-                c_sql.as_ptr(),
-                None,
-                std::ptr::null_mut(),
-                &mut errmsg,
-            )
-        };
-        if rc != SQLITE_OK {
-            let message = if errmsg.is_null() {
-                unsafe { c_string_to_string((self.lib.fns.errmsg)(self.db)) }
-            } else {
-                let text = unsafe { c_string_to_string(errmsg) };
-                unsafe {
-                    (self.lib.fns.free)(errmsg.cast());
-                }
-                text
-            };
-            return Err(StoreError::from_sqlite_rc(rc, &message));
+        let mut cursor: *const c_char = c_sql.as_ptr();
+        loop {
+            let mut stmt: *mut Sqlite3Stmt = std::ptr::null_mut();
+            let mut tail: *const c_char = std::ptr::null();
+            let rc =
+                unsafe { (self.lib.fns.prepare_v2)(self.db, cursor, -1, &mut stmt, &mut tail) };
+            if rc != SQLITE_OK {
+                return Err(self.last_error(rc));
+            }
+            if stmt.is_null() {
+                break;
+            }
+            {
+                let mut statement = Statement {
+                    conn: self,
+                    stmt,
+                    _sql: None,
+                };
+                statement.execute()?;
+            }
+            if tail.is_null() || unsafe { *tail == 0 } {
+                break;
+            }
+            cursor = tail;
         }
         Ok(())
     }
@@ -256,7 +256,11 @@ impl Connection {
         if rc != SQLITE_OK || stmt.is_null() {
             return Err(self.last_error(rc));
         }
-        Ok(Statement { conn: self, stmt })
+        Ok(Statement {
+            conn: self,
+            stmt,
+            _sql: Some(c_sql),
+        })
     }
 
     pub(crate) fn changes(&self) -> i32 {
@@ -283,6 +287,9 @@ impl Drop for Connection {
 pub(crate) struct Statement<'a> {
     conn: &'a Connection,
     stmt: *mut Sqlite3Stmt,
+    /// winsqlite3 会保留 SQL 文本指针直到语句 finalize；必须比语句活得更久，不能只放在 `prepare` 的局部变量里。
+    /// `execute_batch` 中多条语句共享同一个批次 `CString`，由其函数栈帧负责存活，因此为 `None`。
+    _sql: Option<CString>,
 }
 
 /// `step` 返回值。

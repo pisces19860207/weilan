@@ -340,12 +340,14 @@ impl SaveStore {
         let path_str = snapshot_path
             .to_str()
             .ok_or_else(|| StoreError::io("快照路径不是合法 UTF-8"))?;
-        let vacuum_result = {
+        let vacuum_result = (|| -> Result<(), StoreError> {
             let conn = self.conn()?;
             let mut stmt = conn.prepare("VACUUM INTO ?1")?;
             stmt.bind_text(1, path_str)?;
-            stmt.step()
-        };
+            // VACUUM INTO 必须 step 到 DONE，否则目标库事务未收尾，快照文件会被句柄占用而无法删除。
+            while stmt.step()? == Step::Row {}
+            Ok(())
+        })();
         if let Err(err) = vacuum_result {
             let _ = fs::remove_file(&snapshot_path);
             let conn = self.conn()?;

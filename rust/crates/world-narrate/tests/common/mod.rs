@@ -17,14 +17,54 @@ pub struct TempDir {
     path: PathBuf,
 }
 
+fn remove_dir_best_effort(path: &Path) {
+    fn remove(path: &Path) {
+        if path.is_dir() {
+            if let Ok(entries) = fs::read_dir(path) {
+                let children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+                for child in children {
+                    remove(&child);
+                }
+            }
+            for attempt in 0..5 {
+                if fs::remove_dir(path).is_ok() && !path.exists() {
+                    break;
+                }
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+                }
+            }
+        } else if path.exists() {
+            for attempt in 0..5 {
+                let _ = fs::remove_file(path);
+                if !path.exists() {
+                    break;
+                }
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+                }
+            }
+        }
+    }
+    remove(path);
+}
 impl TempDir {
     pub fn new(label: &str) -> Self {
         let id = TEMP_COUNTER.fetch_add(1, Ordering::SeqCst);
         let name = format!("weilan-m4-{}-{}-{}", label, std::process::id(), id);
-        let path = std::env::temp_dir().join(name);
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("创建测试临时目录");
-        Self { path }
+        let fallback = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../rust/target/m4-test-tmp")
+            .join(&name);
+        let candidates = [
+            std::env::temp_dir().join(&name),
+            std::path::absolute(&fallback).unwrap_or(fallback),
+        ];
+        for path in candidates {
+            if fs::create_dir_all(&path).is_ok() {
+                return Self { path };
+            }
+        }
+        panic!("创建测试临时目录失败：{name}");
     }
 
     pub fn path(&self) -> &Path {
@@ -34,7 +74,7 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        remove_dir_best_effort(&self.path);
     }
 }
 

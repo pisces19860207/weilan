@@ -52,9 +52,12 @@ pub fn remove_dir_best_effort(path: &Path) {
 pub fn scratch_dir(name: &str) -> std::path::PathBuf {
     let candidates = [
         std::env::temp_dir().join(name),
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/mcp-test-tmp")
-            .join(name),
+        std::path::absolute(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/mcp-test-tmp")
+                .join(name),
+        )
+        .unwrap_or_else(|_| std::env::temp_dir().join(name)),
     ];
     for path in candidates {
         remove_dir_best_effort(&path);

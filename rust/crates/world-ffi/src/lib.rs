@@ -132,15 +132,56 @@ mod engine_tests {
     use super::*;
     use world_core::json::parse_str;
 
+    fn remove_dir_best_effort(path: &std::path::Path) {
+        fn remove(path: &std::path::Path) {
+            if path.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(path) {
+                    let children: Vec<std::path::PathBuf> =
+                        entries.flatten().map(|e| e.path()).collect();
+                    for child in children {
+                        remove(&child);
+                    }
+                }
+                for attempt in 0..5 {
+                    if std::fs::remove_dir(path).is_ok() && !path.exists() {
+                        break;
+                    }
+                    if attempt < 4 {
+                        std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+                    }
+                }
+            } else if path.exists() {
+                for attempt in 0..5 {
+                    let _ = std::fs::remove_file(path);
+                    if !path.exists() {
+                        break;
+                    }
+                    if attempt < 4 {
+                        std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+                    }
+                }
+            }
+        }
+        remove(path);
+    }
+
     fn temp_root(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        let name = format!(
             "weilan_ffi_{tag}_{}_{}",
             std::process::id(),
             world_core::now_iso8601().replace([':', 'T', 'Z', '-'], "")
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        );
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let fallback = manifest.join("../../target/ffi-test-tmp").join(&name);
+        for dir in [
+            std::env::temp_dir().join(&name),
+            std::path::absolute(&fallback).unwrap_or(fallback),
+        ] {
+            if std::fs::create_dir_all(&dir).is_ok() {
+                return dir;
+            }
+        }
+        panic!("创建临时目录失败：{name}");
     }
 
     fn call(engine: &mut Engine, method: &str, body: &str) -> world_core::Json {
@@ -362,7 +403,7 @@ mod engine_tests {
                 .unwrap()
                 .is_empty()
         );
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_best_effort(&root);
     }
 
     #[test]
@@ -380,7 +421,7 @@ mod engine_tests {
                 .and_then(world_core::Json::as_str),
             Some("NOT_FOUND")
         );
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_best_effort(&root);
     }
 }
 

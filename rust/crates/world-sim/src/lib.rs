@@ -13,6 +13,7 @@ pub mod config;
 pub mod core;
 pub mod field;
 pub mod neuron;
+pub mod params;
 pub mod ranker;
 pub mod scheduler;
 pub mod state;
@@ -24,6 +25,7 @@ pub use core::{
 };
 pub use field::{PulseField, RateField, SpikeField};
 pub use neuron::{NeuronNode, NeuronParams, NeuronRegistry};
+pub use params::{PERF_PARAMS_SCHEMA_VERSION, PerfParams};
 pub use ranker::{RankCandidate, RankedNode, SnnRanker};
 pub use scheduler::{FocusScheduler, ScheduleEntry};
 pub use state::SimState;

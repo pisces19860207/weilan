@@ -235,17 +235,59 @@ fn catch_up_is_discrete_and_bounded() {
     assert_eq!(sim.ticks_simulated, 3);
 }
 
+fn remove_dir_best_effort(path: &Path) {
+    fn remove(path: &Path) {
+        if path.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(path) {
+                let children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+                for child in children {
+                    remove(&child);
+                }
+            }
+            for attempt in 0..5 {
+                if std::fs::remove_dir(path).is_ok() && !path.exists() {
+                    break;
+                }
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+                }
+            }
+        } else if path.exists() {
+            for attempt in 0..5 {
+                let _ = std::fs::remove_file(path);
+                if !path.exists() {
+                    break;
+                }
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(10 * (attempt + 1)));
+                }
+            }
+        }
+    }
+    remove(path);
+}
+
 fn temp_root(tag: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
+    let name = format!(
         "weilan-sim-test-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0)
-    ));
-    std::fs::create_dir_all(&root).expect("创建临时目录");
-    root
+    );
+    let fallback = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../rust/target/sim-test-tmp")
+        .join(&name);
+    for root in [
+        std::env::temp_dir().join(&name),
+        std::path::absolute(&fallback).unwrap_or(fallback),
+    ] {
+        if std::fs::create_dir_all(&root).is_ok() {
+            return root;
+        }
+    }
+    panic!("创建临时目录失败：{name}");
 }
 
 #[test]
@@ -320,7 +362,7 @@ fn commit_sim_outcome_persists_state_events_and_snapshot_roundtrip() {
 
     // 清理。
     drop(save2);
-    let _ = std::fs::remove_dir_all(&root);
+    remove_dir_best_effort(&root);
 }
 
 #[test]
