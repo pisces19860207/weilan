@@ -1,10 +1,19 @@
+## v0.1.0（2026-12-23 首次发布）
+
+- **版本与 tag**：`versionName=0.1.0`、`versionCode=1`；`v0.1.0` tag 落在 `main` 历史内，由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 自动跑全套 CI → 校验 tag 与版本 → 签名构建 → 创建 GitHub Release；发布流程与门禁见 [`docs/发布流程.md`](docs/发布流程.md)。
+- **产物**：`weilan-v0.1.0-arm64-v8a.apk` ＋ `SHA256SUMS`；`minSdk=28`、`targetSdk=37`、`compileSdk=37`、ABI 仅 `arm64-v8a`、NDK `27.2.12479018`；发布前校验签名、16KB 页对齐与 `assets/licenses/` 三份许可文本随包一致。
+- **能力范围**：M0 规格冻结、M1 持久层与导入、M2 人物与关系、M3 世界推演（RateField 全量背景 ＋ 稀疏 LIF SNN ＋ 分层小核心 1/64/128/256）、M4 叙事与候选提交、M5 Compose UI、M6 作者侧 MCP、M7 性能与打磨；真机口径以 Honor PGT-AN10（Android 17）为准，中/低端机型不做承诺。
+- **未验证项（保持未勾）**：`M7-PERF-11`（提示词与参数实测）、`M7-PERF-12`（10 万规模落库体积）、`M2.1-UI` 真机截图。
+- **许可口径**：第一方代码「保留所有权利」；`LICENSE` §二.4 明确允许任何人从官方发布渠道（GitHub Releases）免费下载、在本人设备安装并运行官方安装包用于个人非商业使用，同时补入「本文件未授予任何默示许可，所有未明示授予的权利均由项目所有者保留」（§二.6）。分支 `feat/license-tighten-1461` 的收紧与补回一并落到 `main`，源码许可不因安装包许可放宽。
+- **验证**：`check_release.py --selftest` / `--check-version`、`ci_checks.py`、`check_ledger.py`、`check_first_party_headers.py`、`check_license_registry.py`、`check_language_boundary.py`、`check_unsafe_boundary.py` 全绿后打 tag。
+
 ## 2026-12-23 · 局部体感小核 `world-sim::body_reflex`（M3.2-S2，`feat/m3.2-body-reflex`）
 
 - **新增内核模块**：`rust/crates/world-sim/src/body_reflex.rs`——8 组 × 8 LIF = 64 神经元、33 输入通道（每组 ≤5）、常量权重表（8–52）与组内阈值倍率（600–1300）、相邻组侧抑制、不应期/适应/恢复；输出 `BodyReadout{ touch, heat, arousal, inhibition, recovery, pain, itch, constraint, reflex }` 9 个 0–100 读数 + `flags{tremor, holding_breath, garment_strain}`。G6 按 S1 盘点拆 `pain`/`itch` 双出，神经元数仍 64。
 - **读数口径**：`clamp((组内平均膜电位 + 本组适应量) × 100 / threshold × readout_gain/100, 0, max_readout)` 再过 300‰ 一阶低通——只取膜电位时发放复位会把整组读数打到 0（刺激越强读得越低），加回适应量后随强度单调；偏离与理由见 `docs/M3.2交付.md` §3 与设计稿 v1.72 §11.67「读数整形与权重标定」。
 - **接线**：`lib.rs` 导出类型与常量；`PerfParams.body: BodyParams`（`Default`/`validate`/`to_json`/`from_json` 四处），参数含新增 `adapt_step=60`、`adapt_decay_permille=900`；零第三方 crate。
 - **快照**：64 膜电位 + 64 上次脉冲 tick + 8 适应量 + 8 上一拍读数 + 8 读数低通 + tick，实测 **578 B**（上限 2 KB），往返逐字节稳定。
-- **CLI**：新增 `weilan-cli bench-body [--steps --rounds --input]`，输出单步耗时统计 + 快照字节 + 末端读数；debug 实测 ≈ 33 µs/步（release 与真机待 S3）。
+- **CLI**：新增 `weilan-cli bench-body [--steps --rounds --input]`，输出单步耗时统计 + 快照字节 + 末端读数；主机实测 debug ≈ 33 µs/步、release ≈ 2.4 µs/步（20000 步 × 9 轮），真机待 S3。
 - **测试**：`cargo test -p world-sim --offline` → lib 10 / `body_reflex` 12 / `m3_sim` 12 全绿（确定性、有界不饱和、不应期 5 步、侧抑制、适应后仍可恢复、结构独立性、G6 双出、越界输入、世界真值只读、快照往返、flags、JSON 稳定）。
 - **文档**：新增 `docs/M3.2交付.md`；设计稿 v1.72 §11.67 回填实现口径与实测（v1.70/v1.71 逐字未动）；`docs/待做.md` 勾选 `M3.2-BODY-02` 并写落实；私有账本 `M3.2-S2-BODYREFLEX` 登记后销行。
 - **验证**：`tools/ci_checks.py`、`tools/check_ledger.py`、许可/代码头/语言边界/unsafe 边界/发布门禁全部 PASS；**未打 tag、未发版**；S3（读数接线 + 真机实测）另开派工单。
@@ -18,10 +27,6 @@
 - **`06_男性-双性.txt`**：非单文档 JSON（说明段 + 2 个互斥 `world_book` 模块，1 条 + 15 条），单列「待结构化」节说明格式与处理建议，**未转换、未改后缀**、不计入 199。
 - **同步**：`docs/待做.md` 勾选 `M3.2-BODY-01` 并追加盘点落实行（保留原历史行）、`M3.2-BODY-02` 的 `BodyReadout` 由 8 通道改为 9 通道；私有账本 `M3.2-S1-AUDIT` 登记后销行。
 - **验证**：不写 Rust/Kotlin、不动 `Cargo`、不新建 crate；`tools/ci_checks.py` 与 `tools/check_ledger.py` PASS；**未打 tag、未发版**。
-
-## v0.1.0（待发布）
-
-- 当前 `versionName=0.1.0`、`versionCode=1`；**尚未打 tag、尚未发版**，发版需用户明确确认；发布门禁与流程见 [`docs/发布流程.md`](docs/发布流程.md)。
 
 ## 2026-12-23 · S1–S4 排期与体感 64 核设计（`docs/m3.2-body-reflex-draft`，纯文档）
 
