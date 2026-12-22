@@ -1,0 +1,167 @@
+# Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+# 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: 发布前全套 CI 门禁
+    uses: ./.github/workflows/ci.yml
+
+  validate:
+    name: 校验发布标签与版本
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码（含完整历史，供 main 祖先检查）
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 发布标签必须落在 main 历史内
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "发布 tag ${GITHUB_REF_NAME} 指向的提交不在 origin/main 历史内，拒绝发布。"
+            exit 1
+          fi
+
+      - name: 发布版本门禁（自检 + tag 匹配 + CHANGELOG）
+        run: |
+          python3 tools/check_release.py --selftest
+          python3 tools/check_release.py --tag "${GITHUB_REF_NAME}"
+
+  build:
+    name: 构建签名 Release APK 并发布
+    needs: validate
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: 安装 Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: 安装 Rust 工具链（Android 原生库）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: 安装 Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_VERSION=$(sed -nE 's/^val ndkVersionValue = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          test -n "$NDK_VERSION"
+          test -n "$SDK_ROOT"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "ndk;${NDK_VERSION}"
+          test -d "$SDK_ROOT/ndk/${NDK_VERSION}"
+
+      - name: Gradle 缓存
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-release-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: 检查签名 Secrets 齐全
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?缺少 GitHub Secret ANDROID_KEYSTORE_BASE64}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?缺少 GitHub Secret ANDROID_KEYSTORE_PASSWORD}"
+          : "${ANDROID_KEY_ALIAS:?缺少 GitHub Secret ANDROID_KEY_ALIAS}"
+          : "${ANDROID_KEY_PASSWORD:?缺少 GitHub Secret ANDROID_KEY_PASSWORD}"
+
+      - name: 构建签名 Release APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/weilan-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
+          chmod 600 "$KS"
+          cleanup() { rm -f "$KS"; }
+          trap cleanup EXIT
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:assembleRelease \
+            -Pandroid.injected.signing.store.file="$KS" \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+
+      - name: 校验签名、16KB 对齐、许可随包并生成 SHA256
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n1)
+          test -n "$APK"
+          echo "APK=$APK"
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner | sort -V | tail -n1)
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK"
+          python3 tools/check_16k_alignment.py --selftest
+          python3 tools/check_16k_alignment.py --artifact "$APK"
+          python3 tools/check_license_assets.py --selftest
+          python3 tools/check_license_assets.py --artifact "$APK"
+          mkdir -p release-out
+          OUT="release-out/weilan-${TAG}-arm64-v8a.apk"
+          cp "$APK" "$OUT"
+          (cd release-out && sha256sum "weilan-${TAG}-arm64-v8a.apk" > SHA256SUMS)
+          cat release-out/SHA256SUMS
+
+      - name: 创建 GitHub Release 并上传 APK 与校验和
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，拒绝覆盖。"
+            exit 1
+          fi
+          gh release create "$TAG" \
+            "release-out/weilan-${TAG}-arm64-v8a.apk" \
+            "release-out/SHA256SUMS" \
+            --title "微澜 ${TAG}" \
+            --generate-notes

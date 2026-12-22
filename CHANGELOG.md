@@ -1,3 +1,7 @@
+## v0.1.0（待发布）
+
+- 当前 `versionName=0.1.0`、`versionCode=1`；**尚未打 tag、尚未发版**，发版需用户明确确认；发布门禁与流程见 [`docs/发布流程.md`](docs/发布流程.md)。
+
 ## 2026-12-22 · 待做项清扫（M2.1 / M3.1 / M6 收口 / M7 收口 / 设计稿 v1.71；`feat/todo-sweep`）
 
 - **M2.1 静态**：`spec/schema/entity-card.v1.json` 新增可选 `body_profile` 对象并移除年龄 `allOf` 强制门；`world-character` 31 tests 全绿（新增 `body-profile.json` 夹具 `l1_tags=["薄肌","精瘦"]`）；`world-core` 旧年龄门测试改为 `entity_card_has_no_intimate_age_gate`；`world-rules` 新增 NPC `body_profile` 映射/未识别字段 `unmapped_fields` 测试。
