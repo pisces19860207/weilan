@@ -341,6 +341,22 @@ mod tests {
         ] {
             assert!(names.contains(&required), "缺少工具 {required}");
         }
+        let preview = tools
+            .iter()
+            .find(|t| t.get("name").and_then(Json::as_str) == Some("preview_patch"))
+            .unwrap();
+        let ops = preview
+            .get("inputSchema")
+            .and_then(|s| s.get("properties"))
+            .and_then(|p| p.get("ops"))
+            .unwrap();
+        assert_eq!(ops.get("type").and_then(Json::as_str), Some("array"));
+        assert_eq!(
+            ops.get("items")
+                .and_then(|i| i.get("type"))
+                .and_then(Json::as_str),
+            Some("object")
+        );
 
         let read = world_core::json::parse_str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"resources/read\",\"params\":{\"uri\":\"weilan://spec/theme\"}}").unwrap();
         let resp = server.handle_message(&read, &ctx()).unwrap();

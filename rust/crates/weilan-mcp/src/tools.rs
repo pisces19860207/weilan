@@ -296,7 +296,7 @@ impl ToolRouter {
                     ("target_id", "string"),
                     ("pack_id", "string"),
                     ("theme_id", "string"),
-                    ("ops", "json"),
+                    ("ops", "array"),
                     ("summary", "string"),
                 ],
                 vec!["ops"],
@@ -1964,7 +1964,10 @@ fn schema_object(props: &[(&str, &str)], required: &[&str]) -> Json {
             "string" => Json::object(vec![("type", Json::from("string"))]),
             "number" => Json::object(vec![("type", Json::from("number"))]),
             "boolean" => Json::object(vec![("type", Json::from("boolean"))]),
-            "array" => Json::object(vec![("type", Json::from("array"))]),
+            "array" => Json::object(vec![
+                ("type", Json::from("array")),
+                ("items", Json::object(vec![("type", Json::from("object"))])),
+            ]),
             _ => Json::object(vec![("type", Json::from("object"))]),
         };
         properties.insert((*name).to_string(), schema);
