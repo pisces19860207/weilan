@@ -1,4 +1,7 @@
 // 微澜（Weilan / ZG Kernel）第一方代码
+// 本文件：手写 JNI 薄桥（NativeBridge）与 Kotlin 侧唯一内核入口（KernelClient）。
+// 口径：只做 JSON 字符串转发与错误解包；所有世界状态、世界书裁决、存档与校验都在 Rust 微澜内核。
+// 依赖边界：加载 world_ffi 动态库；UI 不直连 SQLite，也不保存第二份世界状态。
 package com.weilan.kernel
 
 /** 手写 JNI 薄桥：只做字符串/JSON 转发；业务裁决全部在 Rust 内核。 */

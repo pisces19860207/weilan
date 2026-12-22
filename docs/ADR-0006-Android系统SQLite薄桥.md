@@ -1,7 +1,7 @@
 # ADR-0006 · Android 系统 SQLite 薄桥（`SQLiteDatabase` ↔ 内核 SQLite C ABI）
 
 - 日期：2026-12-22
-- 状态：**生效（待真机完整回归）**（替代 ADR-0003 中“Android 预留 dlopen libsqlite.so”的未验证分支）
+- 状态：**生效（2026-12-22 真机核心链路已验证）**（替代 ADR-0003 中“Android 预留 dlopen libsqlite.so”的未验证分支）
 - 影响范围：`rust/crates/world-store/src/sqlite_loader.rs`、`rust/crates/world-ffi/src/android_sqlite.rs`、`app/src/main/java/com/weilan/kernel/AndroidSqliteBridge.kt`
 - 关联：[ADR-0003-系统SQLite薄FFI.md](ADR-0003-系统SQLite薄FFI.md)、[ADR-0005-手写FFI薄桥unsafe边界.md](ADR-0005-手写FFI薄桥unsafe边界.md)
 
@@ -31,5 +31,5 @@ M1 的 `world-store` 在 Windows/Linux 通过动态加载系统 SQLite 库运行
 ## 验证状态
 
 - 代码已交叉编译通过 `aarch64-linux-android`，导出符号 `sqlite3_open_v2` / `sqlite3_prepare_v2` 等可见。
-- 真机首启后已确认错误由 `dlopen` 失败引起，并由本桥替换；**应用全链路（创建会话、聊天、分支、备份）真机验证待用户允许后补做**，在此之前不宣称真机全绿。
-- 已知未覆盖：`VACUUM INTO` 在 Android SQLiteDatabase 的 `execSQL` 路径、复杂 `PRAGMA` 行为、`bind_blob`/`column_blob`（world-store 当前未使用）需真机回归确认；若 `VACUUM INTO` 被 Android 禁止，分支复制将报明确错误，需改为文件复制方案并在 M5 交付文档记录。
+- 真机（Honor PGT-AN10 / Android 17）首启确认「本地存储读写失败」消失；会话/Persona/连接档案持久化、重启恢复、导入角色卡、候选提交、检查点、分支复制（`VACUUM INTO`）与整包备份生成均通过，证明 `SQLiteDatabase` 桥可承接内核读写与 `VACUUM INTO`。详见 `docs/M5交付.md`。
+- 仍未覆盖：真实云端 HTTPS 长测、备份文件恢复选择器、世界卡探索 10 分钟；`bind_blob`/`column_blob`（world-store 当前未使用）未真机触发。若 `VACUUM INTO` 在其它机型受限，分支复制会报明确错误，需改为文件复制方案并记录。

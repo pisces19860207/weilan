@@ -1,4 +1,7 @@
 // 微澜（Weilan / ZG Kernel）第一方代码
+// 本文件：Android 平台 SQLite 薄桥（AndroidSqliteBridge，ADR-0006），把 Rust world-store 的 SQLite C ABI 调用转到系统 SQLiteDatabase。
+// 口径：不做业务裁决、不保存第二份世界状态，只转发 SQL 与结果；错误文本不返回数据库绝对路径。
+// 依赖边界：仅依赖 Android SDK 自带 SQLite 与 org.json；调用方为手写 JNI 薄桥。
 package com.weilan.kernel
 
 import android.database.Cursor
@@ -119,19 +122,15 @@ object AndroidSqliteBridge {
                 val changed = db.compileStatement(sql).use { it.executeUpdateDelete() }
                 return if (changed < 0) 0 else changed.toInt()
             }
-            "CREATE", "DROP", "ALTER", "VACUUM", "ATTACH", "DETACH", "REINDEX", "ANALYZE", "PRAGMA" -> {
-                // PRAGMA 可能返回结果行（如 journal_mode=WAL），execSQL 拒绝返回行的语句时回退到 rawQuery。
-                try {
-                    db.execSQL(sql)
-                    return -1
-                } catch (ex: Throwable) {
-                    val msg = ex.message ?: ""
-                    if (keyword == "PRAGMA" && msg.contains("Queries can be performed", ignoreCase = true)) {
-                        collectRows(db, sql, rows)
-                        return -1
-                    }
-                    throw ex
-                }
+            "CREATE", "DROP", "ALTER", "VACUUM", "ATTACH", "DETACH", "REINDEX", "ANALYZE" -> {
+                db.execSQL(sql)
+                return -1
+            }
+            "PRAGMA" -> {
+                // PRAGMA 既可能返回结果行（journal_mode），也可能只是设置开关（foreign_keys）；
+                // 统一走 rawQuery：无结果行时 rawQuery 也会 step 到 DONE，副作用照常生效。
+                collectRows(db, sql, rows)
+                return -1
             }
             else -> {
                 collectRows(db, sql, rows)
