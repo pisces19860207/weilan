@@ -8,10 +8,13 @@ package com.weilan.app
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,19 +38,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val settingsEntries = listOf(
-    Triple("connections", "模型连接", "接口地址、模型与密钥引用；密钥只存本次进程内存，不落盘、不进备份。"),
-    Triple("themes", "外观主题", "默认「日光纸」亮底高对比；可导入酒馆兼容的声明式主题包，不执行 CSS/JS。"),
-    Triple("backup", "备份与恢复", "导出当前故事聊天记录（JSONL / TXT），或做整包备份与恢复（不含 API 密钥）。"),
-    Triple("system", "系统与关于", "App 内系统挂件自动弹出、微澜内核契约版本、开源许可与关于信息。"),
-)
-
-/** 设置首页：四组入口，点进去是独立子页，返回键回到本页。 */
+/** 设置首页：模型连接、阅读外观、数据、系统与关于四组卡片；低频配置不占主流程。 */
 @Composable
 internal fun SettingsScreen(state: WeilanState) {
     var page by remember { mutableStateOf<String?>(null) }
@@ -56,50 +56,196 @@ internal fun SettingsScreen(state: WeilanState) {
         "backup" -> BackupScreen(state) { page = null }
         "system" -> SystemScreen(state, onOpenLicenses = { page = "licenses" }) { page = null }
         "licenses" -> LicenseScreen { page = "system" }
-        else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
-            Spacer(Modifier.height(8.dp))
-            Text("设置", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Text("这些是全局配置，不影响故事里已经提交的历史。", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
-            settingsEntries.forEach { (key, title, desc) ->
-                WeilanCard(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { page = key },
-                ) {
-                    Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-                            Text(desc, fontSize = 12.sp, color = Muted, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp))
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Text("›", fontSize = 24.sp, color = Teal)
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            WeilanCard(Modifier.fillMaxWidth(), containerColor = SurfaceMuted) {
-                Column(Modifier.padding(14.dp)) {
-                    Text("微澜 Weilan", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-                    Text(
-                        "第一方代码保留所有权利；第三方依赖与许可证统一登记在仓库 licenses/ 与安装包内许可说明中。",
-                        fontSize = 12.sp, color = Muted, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(28.dp))
+        else -> SettingsHome(state) { page = it }
+    }
+}
+
+@Composable
+private fun SettingsHome(state: WeilanState, onOpen: (String) -> Unit) {
+    val conn = state.connections.firstOrNull()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+        Spacer(Modifier.height(8.dp))
+        SettingGroup("模型连接") {
+            SettingRow(
+                icon = "◈",
+                title = conn?.str("name")?.ifBlank { null } ?: "还没有模型连接",
+                subtitle = if (conn != null) {
+                    "${conn.str("api_base").orEmpty().take(28)} · ${conn.str("model").orEmpty()}"
+                } else "配置 OpenAI 兼容接口；密钥只存在本次进程内存",
+                trailing = { if (conn != null) MetaChip("已配置", active = true) else MetaChip("未配置", warn = true) },
+                onClick = { onOpen("connections") },
+            )
+            SettingRow(
+                icon = "＋",
+                title = "管理连接档案",
+                subtitle = "地址、模型、API Key 只存在本机",
+                onClick = { onOpen("connections") },
+            )
         }
+        SettingGroup("阅读外观") {
+            SettingRow(
+                icon = "◐",
+                title = "日光纸",
+                subtitle = "暖纸底 · 深墨字 · 强光下仍清楚",
+                trailing = { MetaChip("当前", active = true) },
+                onClick = { onOpen("themes") },
+            )
+            ThemeSwatches()
+            BodySizePreview()
+            SettingRow(
+                icon = "◑",
+                title = "导入主题",
+                subtitle = "兼容 SillyTavern CSS；只映射颜色与字体，不执行 JS",
+                onClick = { onOpen("themes") },
+            )
+        }
+        SettingGroup("数据") {
+            SettingRow(
+                icon = "⇩",
+                title = "导出备份",
+                subtitle = "当前故事聊天记录或整包备份（不含密钥）",
+                onClick = { onOpen("backup") },
+            )
+            SettingRow(
+                icon = "⇧",
+                title = "导入备份",
+                subtitle = "从系统文件选择器恢复备份；覆盖前会先列出冲突项",
+                onClick = { onOpen("backup") },
+            )
+            SettingRow(
+                icon = "▦",
+                title = "存储占用",
+                subtitle = "本机 · 由系统管理（卡、世界书、会话、设置）",
+                onClick = { onOpen("backup") },
+            )
+        }
+        SettingGroup("系统与关于") {
+            SettingRow(
+                icon = "◎",
+                title = "系统与关于",
+                subtitle = "系统挂件、内核契约版本与关于信息",
+                onClick = { onOpen("system") },
+            )
+            SettingRow(
+                icon = "§",
+                title = "许可与第三方声明",
+                subtitle = "安装包内随附的第一方许可与第三方依赖正文",
+                onClick = { onOpen("licenses") },
+            )
+        }
+        Notice(
+            "微澜不运行任意脚本或 DOM 扩展；导入卡与主题只读取声明式字段。",
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Text(
+            "微澜 Weilan · 第一方代码保留所有权利；第三方依赖与许可证统一登记在仓库 licenses/ 与安装包内。",
+            style = WeilanType.Meta, modifier = Modifier.padding(top = 8.dp, bottom = 28.dp),
+        )
+    }
+}
+
+@Composable
+private fun SettingGroup(label: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Text(
+            label, fontSize = 10.5.sp, lineHeight = 15.sp, color = Muted,
+            fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp,
+            modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
+        )
+        WeilanCard(Modifier.fillMaxWidth()) {
+            Column {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(
+    icon: String,
+    title: String,
+    subtitle: String,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().let { m -> if (onClick != null) m.clickable { onClick() } else m }
+            .padding(horizontal = 11.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(Paper),
+            contentAlignment = Alignment.Center,
+        ) { Text(icon, fontSize = 13.sp, color = InkSoft) }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = WeilanType.Meta, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
+        if (onClick != null) {
+            Spacer(Modifier.width(6.dp))
+            LineGlyph("arrow", Color(0xFFA89B89), Modifier.size(15.dp))
+        }
+    }
+}
+
+@Composable
+private fun ThemeSwatches() {
+    val colors = listOf(Paper, Color(0xFFF3EFE6), Color(0xFFE9EFEA), Color(0xFF2B2723))
+    Row(
+        Modifier.fillMaxWidth().padding(start = 49.dp, end = 12.dp, bottom = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        colors.forEachIndexed { index, color ->
+            Box(
+                Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp)).background(color)
+                    .border(if (index == 0) 2.dp else 1.dp, if (index == 0) Teal else LineSoft, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.TopEnd,
+            ) {
+                if (index == 0) {
+                    Text("✓", color = Teal, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(4.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BodySizePreview() {
+    Column(Modifier.fillMaxWidth().padding(start = 49.dp, end = 12.dp, bottom = 11.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("正文大小", style = WeilanType.Caption, modifier = Modifier.weight(1f))
+            Text("偏大 · 15sp", style = WeilanType.Caption)
+        }
+        Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(16.dp)) {
+            val cy = size.height / 2f
+            drawLine(Line, Offset(0f, cy), Offset(size.width, cy), strokeWidth = 4.dp.toPx())
+            drawLine(Teal, Offset(0f, cy), Offset(size.width * 0.58f, cy), strokeWidth = 4.dp.toPx())
+            drawCircle(Teal, radius = 7.dp.toPx(), center = Offset(size.width * 0.58f, cy))
+            drawCircle(Color.White, radius = 3.dp.toPx(), center = Offset(size.width * 0.58f, cy))
+        }
+        Text(
+            "正文 15sp · 行高约 1.9；阳光下可读基线，主题包不覆盖此基线。",
+            style = WeilanType.Meta, modifier = Modifier.padding(top = 5.dp),
+        )
     }
 }
 
 @Composable
 private fun SettingsSubHeader(title: String, subtitle: String, onBack: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SmallButton("‹ 返回") { onBack() }
-        Spacer(Modifier.width(10.dp))
+        IconBtn("back", "返回设置", onClick = onBack)
+        Spacer(Modifier.width(4.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Text(subtitle, fontSize = 12.sp, color = Muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(title, style = WeilanType.AppBarTitle)
+            Text(subtitle, style = WeilanType.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -450,7 +596,7 @@ private fun LicenseScreen(onBack: () -> Unit) {
         if (selected !in cache) {
             val name = docs.firstOrNull { it.first == selected }?.third ?: return@LaunchedEffect
             val text = runCatching {
-                ctx.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                ctx.assets.open("licenses/$name").bufferedReader(Charsets.UTF_8).use { it.readText() }
             }.getOrElse { "未找到许可文本（assets/licenses/$name）。" }
             cache = cache + (selected to text)
         }

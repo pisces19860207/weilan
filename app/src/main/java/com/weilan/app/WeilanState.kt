@@ -123,7 +123,8 @@ class WeilanState(val client: KernelClient) {
     }
 
     fun bootstrap() = runBg {
-        val sessions = (client.call("list_sessions", jObj()) as J.O).listOfObj("sessions")
+        val sessionData = client.call("list_sessions", jObj()) as J.O
+        val sessions = sessionData.listOfObj("sessions")
         val cards = (client.call("list_cards", jObj()) as J.O).listOfObj("cards")
         val lore = runCatching {
             (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
@@ -133,7 +134,8 @@ class WeilanState(val client: KernelClient) {
         val themeList = (themeData["themes"] as? J.A)?.v?.mapNotNull { it as? J.O } ?: emptyList()
         val conns = (client.call("list_connection_profiles", jObj()) as J.O).listOfObj("profiles")
         val prompt = client.call("get_prompt_profile", jObj("profile_id" to jStr("default"))) as J.O
-        val current = currentSessionId
+        val current = sessionData.str("current")?.ifBlank { null } ?: currentSessionId
+            ?: sessions.sortedByDescending { it.str("created_at").orEmpty() }.firstOrNull()?.str("session_id")
         ui {
             this.sessions = sessions; this.cards = cards; this.loreBooks = lore; this.personas = personas
             themes = themeList; activeTheme = themeData.str("active")
