@@ -1,3 +1,11 @@
+## 2026-12-22 · 新增依赖与许可证登记门禁（尽量不用第三方）
+
+- 新增 `licenses/dependencies.json`：机器可读登记表，登记当前 10 个 Gradle 依赖坐标、2 个构建插件与 1 份许可证正文（含 SHA256）；规则明确「尽量不用第三方，新增任何依赖/许可证正文必须先登记」。
+- 新增 `tools/check_license_registry.py`（纯 Python 标准库）：核对 Gradle 依赖/插件与登记表双向一致、`licenses/*.txt` 双向一致与 SHA256、`THIRD-PARTY-LICENSES.md` / `licenses/README.md` 登记文字；`rust/Cargo.lock` 出现 `registry+`/`git+` 直接判红；动态/非字面量 Gradle 依赖直接判红防绕过；`--selftest` 用合成正负例验证「已登记判绿、新依赖/新许可证/第三方 Rust crate/新插件均判红」。
+- `THIRD-PARTY-LICENSES.md` 补齐精确 Maven 坐标、Kotlin Compose 编译器插件 id 与 T-40 变更规则；`licenses/README.md`、`tools/README.md`、`docs/CI.md`、`docs/制度总账.md`（新增 T-40）、`docs/在飞.md`（LICENSE-REG 已销）同步。
+- `.github/workflows/ci.yml` 的 `discipline` job 在 `ci_checks.py` 后新增「许可证与依赖登记门禁（自检 + 实检）」；未新增任何第三方依赖。
+- 验证：`check_license_registry.py --selftest` 与实检通过（10 个 Gradle 依赖、2 个构建插件、1 份许可证正文；Rust 第三方来源 0 个）。
+
 ## 2026-12-22 · APK 许可文本随包 CI 门禁
 
 - 新增 `tools/check_license_assets.py`（纯 Python 标准库）：检查 APK 内 `assets/licenses/LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt` 齐全、非空、与仓库真源逐字节一致且 Apache 正文 SHA256 未漂移；`--selftest` 验证缺文件/空文件/旧内容/无资产均判红。

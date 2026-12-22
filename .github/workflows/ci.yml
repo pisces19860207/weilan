@@ -32,6 +32,11 @@ jobs:
       - name: 检查纪律、文档链接与禁止入库文件
         run: python tools/ci_checks.py
 
+      - name: 许可证与依赖登记门禁（自检 + 实检）
+        run: |
+          python3 tools/check_license_registry.py --selftest
+          python3 tools/check_license_registry.py
+
       - name: 账本一致性门禁（自检 + 实检）
         run: |
           python tools/check_ledger.py --selftest

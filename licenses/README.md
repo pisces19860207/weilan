@@ -1,7 +1,9 @@
 # 许可证正文（licenses/）
 
-> 本目录存放随仓库与 APK 分发的第三方许可证正文；第一方许可见仓库根 [`LICENSE`](../LICENSE)，
-> 对外贡献规则见 [`CLA.md`](../CLA.md)，组件清单与义务说明见 [`THIRD-PARTY-LICENSES.md`](../THIRD-PARTY-LICENSES.md)。
+> 本目录存放随仓库与 APK 分发的第三方许可证正文，以及机器可核对的依赖登记表 [`dependencies.json`](dependencies.json)；
+> 第一方许可见仓库根 [`LICENSE`](../LICENSE)，对外贡献规则见 [`CLA.md`](../CLA.md)，
+> 组件清单与义务说明见 [`THIRD-PARTY-LICENSES.md`](../THIRD-PARTY-LICENSES.md)。
+> **新增依赖或许可证正文前必须先登记**：`tools/check_license_registry.py` 会在 CI 对未登记项、摘要漂移、第三方 Rust crate 直接判红（T-40）。
 >
 > **判据**：当前 APK 或仓库确实带有该组件吗？有 ⇒ 随附正文；没有 ⇒ 不放进本目录（避免误导成已随包）。
 > 版本与依赖来源记录在 `THIRD-PARTY-LICENSES.md`，核对日期 2026-12-22。

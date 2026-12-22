@@ -28,6 +28,19 @@
 - 全部 Markdown 相对链接指向真实存在的本地文件；
 - 跟踪文件不超过 10 MiB。
 
+随后运行许可证与依赖登记门禁（T-40）：
+
+```bash
+python3 tools/check_license_registry.py --selftest
+python3 tools/check_license_registry.py
+```
+
+- 尽量不用第三方：`rust/Cargo.lock` 出现 `registry+` / `git+` 第三方 crate 来源直接判红；
+- Gradle 依赖坐标与构建插件必须出现在 `licenses/dependencies.json`，且坐标/插件 id 与许可证写进 `THIRD-PARTY-LICENSES.md`；新增未登记依赖或插件判红；
+- `licenses/*.txt` 与 `dependencies.json` 的 `licenseFiles` 双向一致、SHA256 匹配，且文件名登记在 `licenses/README.md` 与 `THIRD-PARTY-LICENSES.md`；未登记的新许可证正文判红；
+- 动态/非字面量依赖（变量或 `gradle/libs.versions.toml`）无法核对，直接判红，防绕过登记；
+- `--selftest` 用合成正负例先证明：已登记判绿、新依赖/新许可证/第三方 Rust crate/新插件均判红。
+
 随后运行账本一致性门禁（T-27）：
 
 ```bash
@@ -43,6 +56,8 @@ python tools/check_ledger.py
 
 ```powershell
 python tools\ci_checks.py
+python tools\check_license_registry.py --selftest
+python tools\check_license_registry.py
 python tools\check_ledger.py --selftest
 python tools\check_ledger.py
 ```
