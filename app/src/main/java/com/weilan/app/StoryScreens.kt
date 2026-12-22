@@ -294,8 +294,9 @@ private fun StartFromShelf(
     onOpenReading: () -> Unit,
     onGoLibrary: () -> Unit,
 ) {
-    val shelfCards = state.cards.take(4)
-    SectionTitle("从书架开始", trailing = "共 ${state.cards.size} 张卡")
+    val allCards = state.cards.filter { it.str("kind") != "lorebook" }
+    val shelfCards = allCards.take(4)
+    SectionTitle("从书架开始", trailing = "共 ${allCards.size} 张卡")
     shelfCards.forEach { card ->
         val name = card.str("name")?.ifBlank { null } ?: "未命名卡"
         val kind = card.str("kind") ?: "character"

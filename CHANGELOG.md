@@ -2,6 +2,15 @@
 
 - 当前 `versionName=0.1.0`、`versionCode=1`；**尚未打 tag、尚未发版**，发版需用户明确确认；发布门禁与流程见 [`docs/发布流程.md`](docs/发布流程.md)。
 
+## 2026-12-23 · 真机收尾补测（`UI-POLISH-01/05/06/07/08`、`M7-PERF-06/10` 完成）
+
+- **真机环境**：Honor PGT-AN10（`AD3J023824001723`，Android 17，1312×2848）；debug APK 由本轮源码重建安装，截图归档 `docs/实机验收-2026-12-22/01`~`37`。
+- **UI/真机**：标题衬线系统回退 `NotoSerifCJK-Regular.ttc`、PIL 对比度标题 16.32:1 / 正文 16.18:1（户外强光仪器未测）；软键盘输入/候选/放弃草稿；UI 导入独立世界书并编辑保存；从书架逐卡开始 + 重启恢复；真实 HTTPS `deepseek-flash` 候选采用、飞行模式 `NETWORK_ERROR` 状态保持、重试成功；PiP 未声明/未实现，按 Home 仅退后台全屏。
+- **4K/10K 世界书**：4K（4000 条）导入 43.59s、10K（10000 条）约 5 分钟；修复 Android SQLite CursorWindow 单行 2MB 限制（`world-store::load_lorebook_json` 从条目行重建）；`BLUETIDE` 注入命中 `[lore:4000]`/`[lore:10000]`，tap→Mock 705/659ms，候选采用 `rev 0→1`。
+- **长会话**：`M7Lore` 50 轮后 101 条（DB `chat_messages=101`、`rev=50`、`memory_summaries=36`）；双向 16 次滑动 849 帧、janky 18（2.12%）、P50 8 / P90 15 / P95 16 / P99 27 ms；输入→键盘 421ms、发送 tap→Mock 484ms。
+- **备份/卸载**：导出约 3.7s、28 files、`contains_keys=false`、无密钥；恢复约 3.6s 且修复 UI 未同步（`importBackupContent` 重读库数据并重开当前会话）；非法备份不破坏数据；白露卸载报告清理 card/lorebook/存档，修复 `save_sidecar_files` 漏删 `-journal` 与 `delete_session` 漏删独占存档；再卸载 10K/4K 无 `save_s_*.db`/`-journal` 残留。
+- **回归与清理**：`cargo test -p world-store -p world-ffi --offline --lib`：world-ffi 8 passed、world-store 19 passed（新增独立世界书导入、`delete_session` 清理存档与 `-journal` 断言）；临时快照/脚本/构建产物/Mock 进程/adb reverse 清理；`M7-PERF-11/12` 保持未勾；**未打 tag、未发版**。
+
 ## 2026-12-22 · 待做项清扫（M2.1 / M3.1 / M6 收口 / M7 收口 / 设计稿 v1.71；`feat/todo-sweep`）
 
 - **M2.1 静态**：`spec/schema/entity-card.v1.json` 新增可选 `body_profile` 对象并移除年龄 `allOf` 强制门；`world-character` 31 tests 全绿（新增 `body-profile.json` 夹具 `l1_tags=["薄肌","精瘦"]`）；`world-core` 旧年龄门测试改为 `entity_card_has_no_intimate_age_gate`；`world-rules` 新增 NPC `body_profile` 映射/未识别字段 `unmapped_fields` 测试。

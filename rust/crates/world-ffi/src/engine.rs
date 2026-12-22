@@ -526,14 +526,31 @@ impl Engine {
             ])),
             "delete_session" => {
                 let s = self.session(req)?;
+                let save_id = s.save_id.clone();
                 self.sessions.remove(&s.session_id);
                 if self.current.as_deref() == Some(s.session_id.as_str()) {
                     self.current = None;
                 }
                 self.save_index()?;
+                // M7-PERF-10：删除会话时回收其独占的动态存档，避免 UI 删除故事后留下孤儿 save_s_*.db。
+                let mut removed_files = Vec::new();
+                let mut cleanup_errors = Vec::new();
+                if !self.sessions.values().any(|x| x.save_id == save_id) {
+                    if let Ok(store) = self.store() {
+                        match store.remove_save_files(&save_id) {
+                            Ok(files) => {
+                                removed_files =
+                                    files.into_iter().map(Json::from).collect::<Vec<_>>();
+                            }
+                            Err(err) => cleanup_errors.push(Json::from(err.code().to_string())),
+                        }
+                    }
+                }
                 Ok(Json::object(vec![
                     ("session_id", Json::from(s.session_id)),
                     ("deleted", Json::from(true)),
+                    ("session_save_files_removed", Json::Array(removed_files)),
+                    ("session_save_cleanup_errors", Json::Array(cleanup_errors)),
                 ]))
             }
             "checkpoint_from_message" => self.checkpoint(req),
@@ -1786,7 +1803,13 @@ impl Engine {
         } else {
             return Err(verr("MISSING_FIELD", "缺少导入内容"));
         };
-        let pkg = world_card::import_package(&bytes).map_err(card_err)?;
+        let pkg = match world_card::import_package(&bytes) {
+            Ok(pkg) => pkg,
+            Err(card_error) => match world_card::import_lorebook_bytes(&bytes) {
+                Ok(pkg) => pkg,
+                Err(_) => return Err(card_err(card_error)),
+            },
+        };
         let mut report = pkg.report.to_json();
         let requires_confirm = !pkg.report.conflicts.is_empty();
         if let Some(o) = report.as_object().cloned() {
@@ -1797,8 +1820,22 @@ impl Engine {
             o.insert("stored".into(), Json::from(store_it));
             if store_it {
                 let store = self.store()?;
-                let result = store.import_card(&pkg).map_err(store_err)?;
-                o.insert("card".into(), result.to_json());
+                if pkg.kind == "lorebook" {
+                    let outcome = store.import_lorebook(None, &pkg).map_err(store_err)?;
+                    o.insert("lore_id".into(), Json::from(outcome.lore_id.clone()));
+                    o.insert("lore_books".into(), Json::from(outcome.lore_books as u64));
+                    o.insert(
+                        "lore_entries".into(),
+                        Json::from(outcome.lore_entries as u64),
+                    );
+                    o.insert(
+                        "created_placeholder_card".into(),
+                        Json::from(outcome.created_placeholder_card),
+                    );
+                } else {
+                    let result = store.import_card(&pkg).map_err(store_err)?;
+                    o.insert("card".into(), result.to_json());
+                }
             }
             report = Json::Object(o);
         }

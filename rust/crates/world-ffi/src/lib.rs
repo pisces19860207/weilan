@@ -205,6 +205,59 @@ mod engine_tests {
     }
 
     #[test]
+    fn standalone_lorebook_imports_and_lists_via_ffi() {
+        let root = temp_root("lorebook");
+        let mut engine = Engine::open(&root).unwrap();
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../spec/fixtures/import/world-book-mcp-lorebook.json"
+        ))
+        .unwrap();
+        let req = format!(
+            r#"{{"content_base64":"{}"}}"#,
+            world_card::encode_base64(&bytes)
+        );
+        let imported = call(&mut engine, "import_package", &req);
+        assert_eq!(
+            imported.get("kind").and_then(world_core::Json::as_str),
+            Some("lorebook")
+        );
+        assert_eq!(
+            imported.get("stored").and_then(world_core::Json::as_bool),
+            Some(true)
+        );
+        let card_id = imported
+            .get("card_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap();
+        assert!(card_id.starts_with("lorebook:"));
+        assert!(
+            imported
+                .get("lore_entries")
+                .and_then(world_core::Json::as_u64)
+                .unwrap_or(0)
+                > 0
+        );
+        let listed = call(&mut engine, "list_lorebooks", "{}");
+        let books = listed
+            .get("books")
+            .and_then(world_core::Json::as_array)
+            .unwrap();
+        assert!(
+            books
+                .iter()
+                .any(|b| b.get("card_id").and_then(world_core::Json::as_str) == Some(card_id))
+        );
+        // 重复导入同一独立世界书 → 冲突，不产生第二份数据。
+        let duplicate = engine
+            .call("import_package", &parse_str(&req).unwrap())
+            .unwrap_err();
+        assert!(matches!(duplicate, crate::FfiError::Conflict(_)));
+        drop(engine);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn turn_commit_branch_theme_backup_flow() {
         let root = temp_root("flow");
         let mut engine = Engine::open(&root).unwrap();
@@ -675,6 +728,67 @@ mod engine_tests {
         assert!(!root.join("save_s_w-clean.db").exists());
         assert!(!root.join("save_s_w-clean.db-wal").exists());
         assert!(!root.join("save_s_w-clean.db-shm").exists());
+        assert!(!root.join("save_s_w-clean.db-journal").exists());
+        let sessions = call(&mut engine, "list_sessions", "{}");
+        assert!(
+            sessions
+                .get("sessions")
+                .and_then(world_core::Json::as_array)
+                .is_some_and(Vec::is_empty)
+        );
+        remove_dir_best_effort(&root);
+    }
+
+    #[test]
+    fn m7_delete_session_cleans_session_save_files() {
+        let root = temp_root("m7-delete-session");
+        let mut engine = Engine::open(&root).unwrap();
+        let card = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"白露","description":"测试卡"}}"#;
+        let card_id = import_stored(&mut engine, card.as_bytes());
+        call(
+            &mut engine,
+            "create_world",
+            &format!(
+                r#"{{"world_id":"w-del","title":"白露","card_id":"{card_id}","card_kind":"character"}}"#
+            ),
+        );
+        let sessions = call(&mut engine, "list_sessions", "{}");
+        let session = sessions
+            .get("sessions")
+            .and_then(world_core::Json::as_array)
+            .and_then(|list| list.first())
+            .expect("应创建会话");
+        let session_id = session
+            .get("session_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap();
+        let save_id = session
+            .get("save_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap();
+        let save_path = root.join(format!("save_{save_id}.db"));
+        assert!(save_path.exists());
+        let removed = call(
+            &mut engine,
+            "delete_session",
+            &format!(r#"{{"session_id":"{session_id}"}}"#),
+        );
+        assert_eq!(
+            removed.get("deleted").and_then(world_core::Json::as_bool),
+            Some(true)
+        );
+        assert!(
+            removed
+                .get("session_save_files_removed")
+                .and_then(world_core::Json::as_array)
+                .is_some_and(|files| files
+                    .iter()
+                    .any(|v| v.as_str().is_some_and(|name| name.starts_with("save_"))))
+        );
+        assert!(!save_path.exists());
+        assert!(!root.join(format!("save_{save_id}.db-wal")).exists());
+        assert!(!root.join(format!("save_{save_id}.db-shm")).exists());
+        assert!(!root.join(format!("save_{save_id}.db-journal")).exists());
         let sessions = call(&mut engine, "list_sessions", "{}");
         assert!(
             sessions
