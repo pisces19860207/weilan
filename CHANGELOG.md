@@ -1,3 +1,14 @@
+## 2026-12-22 · M7 真机补测（Honor PGT-AN10：关键路径 / 1000 条世界书 / 多候选 / 断网重试）
+
+- 真机环境：Honor PGT-AN10（`AD3J023824001723`，Android 17，1312×2848），`com.weilan.app` `0.1.0 DEBUG`（debug APK 34,292,227 B，20:18:36 `adb install -r` 安装）；连接为本机回环 Mock（`adb reverse tcp:18080 tcp:18080` → `http://127.0.0.1:18080/v1`，固定非流式回复，**非真实 HTTPS**）；帧统计用 `adb shell dumpsys gfxinfo com.weilan.app`，会话 DB 经 `run-as ... cat` 拉回主机 Python `sqlite3` 只读核对。
+- 启动/打开会话：冷启动 5 次 562/551/539/547/554 ms（P50 551，P95 562 ms）、热启动 36/32/46/33/40 ms（P95 46 ms）；打开会话（白露，5 次）单帧 101/93/93/97/113 ms（P95 113 ms）；M7Lore（1,000 条目 + rev 61）单帧 150 ms；首次空数据从书架进阅读页 7 帧、janky 2（28.57%）、P95 150 ms。
+- 大世界书（`m7-lore-card.json` 1,000 条目，605 kB）：导入完成提示约 14.5 s（含 UI/DB，非精确 API 计时），`content.db` 3,911,680 B（2 卡 + 1,001 条 `lore_entries`），会话存档 DB 143,360 B；发送/重生成 tap→Mock 352–530 ms（白露小世界书重生成 34–54 ms）；`dock` 键命中 100 条，按 `grp-0`/`grp-10` 包含组各取 1 条 → 实际注入 2 条 / 422 字（`sys_chars=583`、`req_chars=776`）；扫描窗口含 `dock` 时发送 `lore0550` 仍注入同 2 条。帧统计：重生成 54 帧/janky 4（7.41%）/P95 24 ms；发送 59 帧/janky 7（11.86%）/P95 29 ms；提交 18 帧/janky 12（66.67%）/P95 34 ms，`rev 0→1`。
+- 多候选与零副作用：「继续写」候选 1/1→6/6，无 5 上限提示/截断（真机确认 `M7-PERF-03` 未强制）；候选 6/6 时 DB：`save_meta.current_rev=1`、`world_state.rev=1`、`chat_messages=3`、`event_log=1`、`turn_drafts.draft-000002=ready`、6 个 `reply_variants`；放弃后 `discarded`，rev/消息/事件不变。
+- 真机失败演练（本地回环 Mock 停服，非 HTTPS）：发送 `failtest` 约 5,009 ms 提示「网络不可用或连接失败，请检查网络后重试（NETWORK_ERROR）」+「生成失败，状态未变」，无候选、`rev` 保持 61；恢复 Mock 点「重试」生成候选 1/1（未提交，`rev` 仍 61），放弃后 DB `draft-000003=discarded`、`chat_messages=3`、`world_state.rev=61`、`system_events=0`。
+- 世界页与缺口：Android 导入 `spec/fixtures/world-card.v1.json`（`type: world`）返回「暂不支持该格式」（`import_package` 仅认 `chara_card_v2/v3`）→ 真机无 sim 启用会话，单回合本地推演（NPC/系统事件）、挂件弹出、完整世界页【未验证】（`M7-PERF-08`）；角色卡会话世界页打开 49 帧/janky 2.04%/P95 10 ms，但「离线补算 60 分钟」仍可点：`tick=61 时钟=60 分钟；core=0；readouts=0`，`rev 1→61`，`system_events=0`、无挂件（与“不启用世界页”提示矛盾，`M7-PERF-09`）。
+- 稳定性：`logcat -b crash -d` 无 `com.weilan`；`logcat -d -t 800` 无 `FATAL EXCEPTION`/`ANR in`；`dumpsys activity processes` 正常前台进程无 ANR；无 ANR/冻屏，但发送/提交存在短时 janky（P95 34 ms）记为体验观察。
+- 文档：更新 `docs/M7性能基线与参数.md`（§1/§2/§3.5/新增 §3.6/§5/§6）、`docs/M7交付.md`（§0/§1/§2.4/新增 §2.5/§3/§4/§5/§6）、`docs/待做.md`（更新 `M7-PERF-01/03/06`，新增 `M7-PERF-08/09`）、`docs/设计稿索引.md`、`README.md`；设计稿 v1.70 未改；私有账本登记并销行 `M7-DEVICE-BENCH`。**仅文档改动，不改源码/FFI/Schema/世界书 value、不引第三方依赖；仍未打 tag、未发版。**
+
 ## 2026-12-22 · unsafe 边界 CI 门禁
 
 - 新增 `tools/check_unsafe_boundary.py`（纯 Python 标准库）：扫描 `rust/` 下全部已跟踪 `.rs` 文件，白名单外任何可执行代码中的 `unsafe` 直接判红（注释说明不算）；白名单仅限 `world-ffi/src/jni.rs`、`world-ffi/src/android_sqlite.rs`、`world-store/src/sqlite_ffi.rs`、`world-store/src/sqlite_loader.rs` 四个 FFI / 动态加载薄层。
