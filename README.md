@@ -50,13 +50,21 @@ python tools\preflight.py --install-hooks
 
 ```powershell
 python tools\ci_checks.py
+python tools\check_first_party_headers.py --selftest
+python tools\check_first_party_headers.py
+python tools\check_language_boundary.py --selftest
+python tools\check_language_boundary.py
+python tools\check_unsafe_boundary.py --selftest
+python tools\check_unsafe_boundary.py
 python tools\check_license_registry.py --selftest
 python tools\check_license_registry.py
+python tools\check_release.py --selftest
+python tools\check_release.py --check-version
 python tools\check_ledger.py --selftest
 python tools\check_ledger.py
 ```
 
-CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 生效，含许可口径（T-38）、许可证与第三方依赖登记（T-40）、发布版本/CHANGELOG（T-45）与账本一致性（T-27）门禁；制度总账与在飞表已按主仓口径转私有侧，公开仓只留占位，本地 `check_ledger.py` 优先读 `..\_weilan-private\docs\`，CI 无私有侧时明确 SKIP 退 0（T-43）；Rust job 自 M0 起实际运行格式、Clippy、单测与 Schema/夹具校验，M1 起额外确认/安装系统 SQLite 并探测运行时版本；Android job 在对应工程建立后自动激活，并在 `assembleDebug` 后校验 16KB 页对齐（T-33）与 APK 许可文本随包（T-39）；发布流程由 `.github/workflows/release.yml` 在 `v*` tag 上自动跑全套 CI、校验版本、签名构建并创建 GitHub Release（当前未打 tag、未发版），详见 [`docs/CI.md`](docs/CI.md) 与 [`docs/发布流程.md`](docs/发布流程.md)。
+CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 生效，含许可口径（T-38）、许可证与第三方依赖登记（T-40）、第一方文件头（T-41）、代码语言边界（T-46：仅 Rust 底子 + Kotlin 外壳 + Compose UI，禁 Java/XML 布局/传统 View 体系）、发布版本/CHANGELOG（T-45）与账本一致性（T-27）门禁；制度总账与在飞表已按主仓口径转私有侧，公开仓只留占位，本地 `check_ledger.py` 优先读 `..\_weilan-private\docs\`，CI 无私有侧时明确 SKIP 退 0（T-43）；Rust job 自 M0 起实际运行格式、Clippy、单测与 Schema/夹具校验，M1 起额外确认/安装系统 SQLite 并探测运行时版本；Android job 在对应工程建立后自动激活，并在 `assembleDebug` 后校验 16KB 页对齐（T-33）与 APK 许可文本随包（T-39）；发布流程由 `.github/workflows/release.yml` 在 `v*` tag 上自动跑全套 CI、校验版本、签名构建并创建 GitHub Release（当前未打 tag、未发版），详见 [`docs/CI.md`](docs/CI.md) 与 [`docs/发布流程.md`](docs/发布流程.md)。
 
 M1 无头验收命令（详见 [`docs/M1交付.md`](docs/M1交付.md)）：
 

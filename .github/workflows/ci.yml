@@ -50,6 +50,11 @@ jobs:
           python3 tools/check_first_party_headers.py --selftest
           python3 tools/check_first_party_headers.py
 
+      - name: 代码语言边界门禁（Rust 内核 + Kotlin 外壳 + Compose UI）
+        run: |
+          python3 tools/check_language_boundary.py --selftest
+          python3 tools/check_language_boundary.py
+
       - name: unsafe 边界门禁（自检 + 实检）
         run: |
           python3 tools/check_unsafe_boundary.py --selftest

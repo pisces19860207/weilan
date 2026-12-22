@@ -64,6 +64,29 @@ python3 tools/check_first_party_headers.py
 - 第三方 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`、`rust/Cargo.lock` 不盖第一方章，避免把专有声明误加到第三方文件上；
 - `--selftest` 用合成正负例先证明：合规判绿、缺头判红、只写一半判红、`--fix` 补齐且不挤走 shebang、错位判红。
 
+> 第一方代码、许可证、第三方许可证的门禁分工（全部在 CI `discipline`/Android job 生效）：
+>
+> | 门禁 | 脚本 | 防什么 |
+> |---|---|---|
+> | 第一方代码头/声明（T-41） | `check_first_party_headers.py` | 第一方文件缺版权与「第一方代码」声明；第三方文件误盖第一方章 |
+> | 第一方许可口径（T-38） | `ci_checks.py` | `LICENSE`/`CLA.md`/`THIRD-PARTY-LICENSES.md`/`licenses/Apache-2.0.txt` 与 APK 许可装配漂移 |
+> | 第三方许可证与依赖登记（T-40） | `check_license_registry.py` | 新增 Gradle 依赖/插件/许可证正文未登记；第三方 Rust crate 混入 |
+> | APK 许可随包（T-39） | `check_license_assets.py` | 打出的 APK 缺少/篡改第一方与第三方许可文本 |
+> | 代码语言边界（T-46） | `check_language_boundary.py` | 产品代码混入 Rust/Kotlin/Compose 之外的语言、XML 布局或传统 View 框架 |
+
+随后运行代码语言边界门禁（T-46）：
+
+```bash
+python3 tools/check_language_boundary.py --selftest
+python3 tools/check_language_boundary.py
+```
+
+- 第一方产品代码只允许 **Rust 内核（`rust/**`）+ Kotlin 外壳（`app/src/**`）+ Jetpack Compose UI**；
+- 禁止 `app/` 出现 `.java`、`.c/.cpp`、`.js/.ts`、`.py`、`.rs` 等非 Kotlin 源码，禁止 `rust/` 出现非 Rust 产品源码；禁止 Groovy `.gradle`；
+- 禁止 `res/layout*` XML 布局与 `android.widget.` / `android.view.` / AppCompat / Fragment / RecyclerView / Material Views / `findViewById` / `setContentView` / `R.layout` 等传统 View 体系；
+- 要求 `app/build.gradle.kts` 保留 Compose 插件、`compose = true`、`androidx.compose` 依赖，且 `app/src/main` 有 Compose `setContent` 入口；
+- `--selftest` 覆盖 Java、XML 布局、View 导入、`rust/` 下 Python、`app/` 下 Rust/JS、缺 Compose 开关等负例。
+
 随后运行 unsafe 边界门禁：
 
 ```bash
