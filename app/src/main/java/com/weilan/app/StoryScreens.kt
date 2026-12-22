@@ -255,13 +255,13 @@ internal fun ReadingScreen(
             }
             state.messages.forEach { m ->
                 val mid = m.str("message_id") ?: ""
-                val role = m.str("role") ?: "character"
-                val isPlayer = role == "player"
+                val role = m.str("role") ?: "assistant"
+                val isPlayer = role == "player" || role == "user"
                 val visible = m.bool("included_in_context") != false
                 val opened = openMessage == mid
                 val bubbleColor = when (role) {
-                    "player" -> TealSoft
-                    "narrator", "comment" -> Sand
+                    "player", "user" -> TealSoft
+                    "narrator", "comment", "system" -> Sand
                     else -> Surface
                 }
                 Box(
@@ -318,6 +318,12 @@ internal fun ReadingScreen(
                             if (state.variants.isEmpty()) "正在等待候选…" else "候选 ${state.variantIndex + 1}/${state.variants.size}",
                             fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Teal, modifier = Modifier.weight(1f),
                         )
+                        SmallButton(
+                            "采用",
+                            enabled = state.variants.isNotEmpty() && !state.busy,
+                            selected = state.variants.isNotEmpty() && !state.busy,
+                        ) { state.commitSelected() }
+                        Spacer(Modifier.width(6.dp))
                         SmallButton("放弃", destructive = true) { state.discardDraft() }
                     }
                     val current = state.currentVariant()
@@ -429,9 +435,10 @@ private fun ReadingTopBar(state: WeilanState, onBack: () -> Unit) {
 }
 
 private fun roleLabel(role: String): String = when (role) {
-    "player" -> "玩家"
-    "character" -> "角色"
+    "player", "user" -> "玩家"
+    "character", "assistant" -> "角色"
     "narrator" -> "旁白"
     "comment" -> "批注"
+    "system" -> "系统"
     else -> role
 }

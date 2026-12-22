@@ -1,3 +1,9 @@
+## 2026-12-22 · UI/UX v2 真机复验与三处回归修复
+
+- 真机（Honor PGT-AN10 / Android 17）安装最新 Debug APK 复验 UI/UX v2：四底栏、故事页/库页、阅读页消息气泡与草稿恢复均正常，SQLite 数据与旧会话完整保留。
+- 修复三处 UI/UX v2 回归：① 阅读页候选区新增「采用」按钮（调用 `commitSelected()`），提交后世界 `rev` 递增且消息落库；② 阅读页角色标签与气泡兼容内核返回的 `user/assistant/system`（玩家气泡右对齐），库页角色显示正常；③ `WeilanState.httpMessages` 将 `user` 映射为 `user`（原只识别 `player`，导致玩家历史消息被当成 assistant 发给模型）。真机复测请求角色序列为 `system / assistant / user / assistant / user / assistant / user`，候选生成与提交 `rev=2、rev=3` 均成功。
+- 验证：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --offline -- -D warnings`、`cargo test --workspace --all-features --offline`（158 passed / 0 failed）、`validate-fixtures`（M0 报告无 diff）、`ci_checks.py`、`check_ledger.py --selftest`、`check_ledger.py`、`check_16k_alignment.py --selftest/--artifact`、`gradlew --no-daemon testDebugUnitTest lint assembleDebug` 全部通过。
+
 ## 2026-12-22 · 第一方代码头与专有声明门禁
 
 - 为全部第一方源码、构建脚本、工具脚本、CI 配置、Manifest 与 XML 资源补齐统一文件头：版权声明 `Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.` + 「本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。」；保留原有的职责/口径/依赖边界说明并补充测试与构建脚本说明。

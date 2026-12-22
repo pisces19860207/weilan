@@ -514,7 +514,7 @@ class WeilanState(val client: KernelClient) {
         val historyRaw = (client.call("list_messages", jObj("session_id" to jStr(sid))) as J.O).listOfObj("messages")
             .filter { it.bool("included_in_context") != false }
         val history = historyRaw.takeLast(20).map { m ->
-            val role = when (m.str("role")) { "player" -> "user"; "narrator", "comment", "system" -> "system"; else -> "assistant" }
+            val role = when (m.str("role")) { "player", "user" -> "user"; "narrator", "comment", "system" -> "system"; else -> "assistant" }
             role to (m.str("text") ?: "")
         }
         val scanText = history.takeLast(6).joinToString("\n") { it.second } + "\n" + playerInput
