@@ -245,10 +245,27 @@ fn materialize_sql(stmt: &StmtState) -> String {
                 }
             }
             b'?' => {
-                let val = stmt.binds.get(next_bind).cloned().unwrap_or(BindVal::Null);
-                next_bind += 1;
-                out.push_str(&sql_literal(&val));
+                // 支持 SQLite 编号占位符 `?1`/`?2`，否则残留的数字会被拼进 SQL 字面量。
                 i += 1;
+                let mut explicit: Option<usize> = None;
+                let mut number = 0usize;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    number = number
+                        .saturating_mul(10)
+                        .saturating_add((bytes[i] - b'0') as usize);
+                    explicit = Some(number.saturating_sub(1));
+                    i += 1;
+                }
+                let bind_pos = match explicit {
+                    Some(pos) => pos,
+                    None => {
+                        let pos = next_bind;
+                        next_bind += 1;
+                        pos
+                    }
+                };
+                let val = stmt.binds.get(bind_pos).cloned().unwrap_or(BindVal::Null);
+                out.push_str(&sql_literal(&val));
             }
             _ => {
                 // 按 UTF-8 字符推进，避免多字节被拆散

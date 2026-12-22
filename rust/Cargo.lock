@@ -49,6 +49,7 @@ dependencies = [
  "world-card",
  "world-character",
  "world-core",
+ "world-lore",
  "world-narrate",
  "world-patch",
  "world-rules",

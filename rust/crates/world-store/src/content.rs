@@ -7,7 +7,7 @@ use crate::migration::{apply_migrations, content_migrations};
 use crate::save::{save_db_path, snapshots_dir, validate_save_id};
 use crate::sqlite_ffi::{Connection, Step};
 use crate::{SaveStore, Store, Tx};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -328,6 +328,639 @@ impl ContentStore {
             });
         }
         Ok(out)
+    }
+
+    /// 读取单张卡的完整内容（摘要字段 + 归一化 payload），供 Android 高频微调使用。
+    pub fn load_card_detail(&self, card_id: &str) -> Result<Json, StoreError> {
+        let summary = self
+            .list_cards()?
+            .into_iter()
+            .find(|card| card.card_id == card_id)
+            .ok_or_else(|| StoreError::not_found("角色卡不存在"))?;
+        let mut detail = match summary.to_json() {
+            Json::Object(map) => map,
+            _ => BTreeMap::new(),
+        };
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload_json FROM cards WHERE card_id = ?1")?;
+        stmt.bind_text(1, card_id)?;
+        if stmt.step()? != Step::Row {
+            return Err(StoreError::not_found("角色卡不存在"));
+        }
+        let raw = stmt.column_text(0);
+        let payload =
+            parse_str(&raw).map_err(|err| StoreError::io(format!("卡片 JSON 损坏：{err}")))?;
+        detail.insert("payload".to_string(), payload);
+        Ok(Json::Object(detail))
+    }
+
+    /// 就地修改角色卡的常用字段；只改内容库与实体快照，不回溯已提交存档。
+    pub fn update_card_fields(&self, card_id: &str, patch: &Json) -> Result<Json, StoreError> {
+        let patch_obj = patch
+            .as_object()
+            .ok_or_else(|| StoreError::validation("卡片修改内容必须是对象"))?;
+        let current = self.load_card_detail(card_id)?;
+        let mut root = current
+            .get("payload")
+            .and_then(Json::as_object)
+            .cloned()
+            .ok_or_else(|| StoreError::io("卡片 payload 结构损坏"))?;
+
+        let mut new_name = current
+            .get("name")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if let Some(name) = patch_obj.get("name").and_then(Json::as_str) {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return Err(StoreError::validation("角色名不能为空"));
+            }
+            new_name = trimmed.to_string();
+            ensure_object(&mut root, "identity")
+                .insert("name".to_string(), Json::from(trimmed.to_string()));
+        }
+        if let Some(age) = patch_obj.get("age") {
+            let value = if age.is_null() {
+                Json::Null
+            } else if let Some(number) = age.as_u64() {
+                Json::from(number)
+            } else {
+                return Err(StoreError::validation("年龄必须是整数或留空"));
+            };
+            ensure_object(&mut root, "identity").insert("age".to_string(), value);
+        }
+
+        for field in ["description", "personality", "scenario"] {
+            if let Some(value) = patch_obj.get(field).and_then(Json::as_str) {
+                ensure_object(&mut root, "psychology")
+                    .insert(field.to_string(), Json::from(value.to_string()));
+                if let Some(Json::Object(sections)) = root.get_mut("sections") {
+                    if let Some(Json::Object(psychology)) = sections.get_mut("psychology") {
+                        psychology.insert(field.to_string(), Json::from(value.to_string()));
+                    }
+                }
+            }
+        }
+        for field in [
+            "first_mes",
+            "mes_example",
+            "system_prompt",
+            "post_history_instructions",
+        ] {
+            if let Some(value) = patch_obj.get(field).and_then(Json::as_str) {
+                ensure_object(&mut root, "static_layer")
+                    .insert(field.to_string(), Json::from(value.to_string()));
+            }
+        }
+        if let Some(tags) = patch_obj.get("tags") {
+            let items = tags
+                .as_array()
+                .ok_or_else(|| StoreError::validation("标签必须是字符串数组"))?;
+            let mut parsed = Vec::with_capacity(items.len());
+            for item in items {
+                let text = item
+                    .as_str()
+                    .ok_or_else(|| StoreError::validation("标签必须是字符串数组"))?
+                    .trim();
+                if !text.is_empty() {
+                    parsed.push(Json::from(text.to_string()));
+                }
+            }
+            root.insert("tags".to_string(), Json::Array(parsed));
+        }
+        // 角色卡里高频微调的备注/备用开场白/版本字段，同时写入顶层与 static_layer，
+        // 让导入的 SillyTavern 卡在微澜里也能完整改回去。
+        for field in ["creator_notes", "character_version"] {
+            if let Some(Json::String(text)) = patch_obj.get(field) {
+                root.insert(field.to_string(), Json::from(text.clone()));
+                ensure_object(&mut root, "static_layer")
+                    .insert(field.to_string(), Json::from(text.clone()));
+            }
+        }
+        if let Some(value) = patch_obj.get("alternate_greetings") {
+            let items = value
+                .as_array()
+                .ok_or_else(|| StoreError::validation("备用开场白必须是字符串数组"))?;
+            let mut greetings = Vec::with_capacity(items.len());
+            for item in items {
+                let text = item
+                    .as_str()
+                    .ok_or_else(|| StoreError::validation("备用开场白必须是字符串数组"))?
+                    .trim();
+                if !text.is_empty() {
+                    greetings.push(Json::from(text.to_string()));
+                }
+            }
+            root.insert(
+                "alternate_greetings".to_string(),
+                Json::Array(greetings.clone()),
+            );
+            ensure_object(&mut root, "static_layer")
+                .insert("alternate_greetings".to_string(), Json::Array(greetings));
+        }
+
+        let updated = Json::Object(root);
+        world_character::EntityCard::from_json(&updated)
+            .map_err(|err| StoreError::validation(format!("卡片字段校验失败：{err}")))?;
+        let payload_json = updated.to_json_string();
+        let content_hash = sha256_hex(payload_json.as_bytes());
+        let tx = Tx::begin_immediate(&self.conn)?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE cards SET name = ?1, payload_json = ?2, content_hash = ?3 WHERE card_id = ?4",
+            )?;
+            stmt.bind_text(1, &new_name)?;
+            stmt.bind_text(2, &payload_json)?;
+            stmt.bind_text(3, &content_hash)?;
+            stmt.bind_text(4, card_id)?;
+            stmt.execute()?;
+        }
+        {
+            let mut stmt =
+                tx.prepare("UPDATE entities SET payload_json = ?1 WHERE card_id = ?2")?;
+            stmt.bind_text(1, &payload_json)?;
+            stmt.bind_text(2, card_id)?;
+            stmt.execute()?;
+        }
+        tx.commit()?;
+        self.load_card_detail(card_id)
+    }
+
+    /// 展开编辑一条世界书条目：校验后同步 lore_books / lore_entries / lore_index。
+    pub fn update_lore_entry(
+        &self,
+        card_id: &str,
+        lore_id: &str,
+        entry_id: &str,
+        patch: &Json,
+    ) -> Result<Json, StoreError> {
+        let patch_obj = patch
+            .as_object()
+            .ok_or_else(|| StoreError::validation("世界书条目修改内容必须是对象"))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload_json FROM lore_books WHERE card_id = ?1 AND lore_id = ?2")?;
+        stmt.bind_text(1, card_id)?;
+        stmt.bind_text(2, lore_id)?;
+        if stmt.step()? != Step::Row {
+            return Err(StoreError::not_found("世界书不存在"));
+        }
+        let raw = stmt.column_text(0);
+        drop(stmt);
+        let book_json =
+            parse_str(&raw).map_err(|err| StoreError::io(format!("世界书 JSON 损坏：{err}")))?;
+        let mut book = book_json
+            .as_object()
+            .cloned()
+            .ok_or_else(|| StoreError::io("世界书 payload 结构损坏"))?;
+        let mut entries = book
+            .get("entries")
+            .and_then(Json::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let position = entries
+            .iter()
+            .position(|entry| entry.get("id").and_then(Json::as_str) == Some(entry_id))
+            .ok_or_else(|| StoreError::not_found("世界书条目不存在"))?;
+        let mut entry = entries[position]
+            .as_object()
+            .cloned()
+            .ok_or_else(|| StoreError::io("世界书条目不合法"))?;
+
+        if let Some(title) = patch_obj.get("title").and_then(Json::as_str) {
+            let trimmed = title.trim();
+            if trimmed.is_empty() {
+                entry.remove("title");
+            } else {
+                entry.insert("title".to_string(), Json::from(trimmed.to_string()));
+            }
+        }
+        // 评论/备注、命名空间：空值表示移除，保持与导入归一化后的形状一致。
+        for field in ["comment", "namespace"] {
+            if let Some(value) = patch_obj.get(field) {
+                if value.is_null() {
+                    entry.remove(field);
+                } else if let Some(text) = value.as_str() {
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        entry.remove(field);
+                    } else {
+                        entry.insert(field.to_string(), Json::from(trimmed.to_string()));
+                    }
+                } else {
+                    return Err(StoreError::validation(format!(
+                        "{field} 必须是字符串或留空"
+                    )));
+                }
+            }
+        }
+        if let Some(recursion) = patch_obj.get("recursion") {
+            if recursion.is_null() {
+                entry.remove("recursion");
+            } else if recursion.is_object() {
+                entry.insert("recursion".to_string(), recursion.clone());
+            } else {
+                return Err(StoreError::validation("recursion 必须是对象或留空"));
+            }
+        }
+        if let Some(timed) = patch_obj.get("timed") {
+            if timed.is_null() {
+                entry.remove("timed");
+            } else if timed.is_object() {
+                entry.insert("timed".to_string(), timed.clone());
+            } else {
+                return Err(StoreError::validation("timed 必须是对象或留空"));
+            }
+        }
+        for field in ["inclusion_group", "position"] {
+            if let Some(value) = patch_obj.get(field) {
+                if value.is_null() {
+                    entry.remove(field);
+                } else if let Some(text) = value.as_str() {
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        entry.remove(field);
+                    } else {
+                        entry.insert(field.to_string(), Json::from(trimmed.to_string()));
+                    }
+                } else {
+                    return Err(StoreError::validation(format!(
+                        "{field} 必须是字符串或留空"
+                    )));
+                }
+            }
+        }
+        if let Some(depth) = patch_obj.get("depth") {
+            if depth.is_null() {
+                entry.remove("depth");
+            } else if let Some(value) = depth.as_i64() {
+                if value < 0 {
+                    return Err(StoreError::validation("depth 必须是非负整数"));
+                }
+                entry.insert("depth".to_string(), Json::from(value));
+            } else {
+                return Err(StoreError::validation("depth 必须是非负整数或留空"));
+            }
+        }
+        if let Some(regex_keys) = patch_obj.get("regex_keys") {
+            if regex_keys.is_null() {
+                entry.remove("regex_keys");
+            } else if let Some(value) = regex_keys.as_bool() {
+                if value {
+                    entry.insert("regex_keys".to_string(), Json::Bool(true));
+                } else {
+                    entry.remove("regex_keys");
+                }
+            } else {
+                return Err(StoreError::validation("regex_keys 必须是布尔值"));
+            }
+        }
+        for field in ["keys", "aliases"] {
+            if let Some(value) = patch_obj.get(field) {
+                let items = value
+                    .as_array()
+                    .ok_or_else(|| StoreError::validation(format!("{field} 必须是字符串数组")))?;
+                let mut parsed = Vec::with_capacity(items.len());
+                for item in items {
+                    let text = item
+                        .as_str()
+                        .ok_or_else(|| StoreError::validation(format!("{field} 必须是字符串数组")))?
+                        .trim();
+                    if !text.is_empty() {
+                        parsed.push(Json::from(text.to_string()));
+                    }
+                }
+                entry.insert(field.to_string(), Json::Array(parsed));
+            }
+        }
+        if let Some(content) = patch_obj.get("content").and_then(Json::as_str) {
+            entry.insert("content".to_string(), Json::from(content.to_string()));
+        }
+        if let Some(priority) = patch_obj.get("priority") {
+            let value = priority
+                .as_i64()
+                .ok_or_else(|| StoreError::validation("优先级必须是整数"))?;
+            if !(-1000..=1000).contains(&value) {
+                return Err(StoreError::validation("优先级范围是 -1000..=1000"));
+            }
+            entry.insert("priority".to_string(), Json::from(value));
+        }
+        if let Some(probability) = patch_obj.get("probability") {
+            if probability.is_null() {
+                entry.remove("probability");
+            } else {
+                let value = probability
+                    .as_f64()
+                    .ok_or_else(|| StoreError::validation("触发概率必须是数字"))?;
+                if !(0.0..=1.0).contains(&value) {
+                    return Err(StoreError::validation("触发概率必须在 0%–100% 之间"));
+                }
+                let number =
+                    Json::from_f64(value).ok_or_else(|| StoreError::validation("触发概率非法"))?;
+                entry.insert("probability".to_string(), number);
+            }
+        }
+        let mut conditions = entry
+            .get("conditions")
+            .and_then(Json::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(enabled) = patch_obj.get("enabled").and_then(Json::as_bool) {
+            if enabled {
+                conditions.remove("enabled");
+            } else {
+                conditions.insert("enabled".to_string(), Json::Bool(false));
+            }
+        }
+        if let Some(constant) = patch_obj.get("constant").and_then(Json::as_bool) {
+            if constant {
+                conditions.insert("constant".to_string(), Json::Bool(true));
+            } else {
+                conditions.remove("constant");
+            }
+        }
+        entry.insert("conditions".to_string(), Json::Object(conditions));
+
+        let updated_entry = Json::Object(entry);
+        entries[position] = updated_entry.clone();
+        book.insert("entries".to_string(), Json::Array(entries));
+        let updated_book = Json::Object(book);
+        let parsed = parse_lorebook(&updated_book).map_err(|errs| {
+            StoreError::validation(format!("世界书校验失败：{}", errs.join("；")))
+        })?;
+        let priority = updated_entry
+            .get("priority")
+            .and_then(Json::as_i64)
+            .unwrap_or(0);
+        let group = updated_entry
+            .get("inclusion_group")
+            .and_then(Json::as_str)
+            .map(str::to_string);
+        let book_payload = updated_book.to_json_string();
+        let entry_payload = updated_entry.to_json_string();
+        let tx = Tx::begin_immediate(&self.conn)?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE lore_books SET payload_json = ?1 WHERE card_id = ?2 AND lore_id = ?3",
+            )?;
+            stmt.bind_text(1, &book_payload)?;
+            stmt.bind_text(2, card_id)?;
+            stmt.bind_text(3, lore_id)?;
+            stmt.execute()?;
+        }
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE lore_entries SET scope = ?1, priority = ?2, inclusion_group = ?3, payload_json = ?4 \
+                 WHERE card_id = ?5 AND lore_id = ?6 AND entry_id = ?7",
+            )?;
+            stmt.bind_text(1, parsed.scope.as_str())?;
+            stmt.bind_i64(2, priority)?;
+            stmt.bind_opt_text(3, group.as_deref())?;
+            stmt.bind_text(4, &entry_payload)?;
+            stmt.bind_text(5, card_id)?;
+            stmt.bind_text(6, lore_id)?;
+            stmt.bind_text(7, entry_id)?;
+            stmt.execute()?;
+        }
+        {
+            let mut stmt = tx.prepare(
+                "DELETE FROM lore_index WHERE card_id = ?1 AND lore_id = ?2 AND entry_id = ?3",
+            )?;
+            stmt.bind_text(1, card_id)?;
+            stmt.bind_text(2, lore_id)?;
+            stmt.bind_text(3, entry_id)?;
+            stmt.execute()?;
+        }
+        for (kind, field) in [("key", "keys"), ("alias", "aliases")] {
+            if let Some(items) = updated_entry.get(field).and_then(Json::as_array) {
+                for item in items {
+                    let term = item.as_str().unwrap_or_default().trim().to_lowercase();
+                    if term.is_empty() {
+                        continue;
+                    }
+                    let mut stmt = tx.prepare(
+                        "INSERT OR IGNORE INTO lore_index(card_id, term, lore_id, entry_id, kind) \
+                         VALUES(?1, ?2, ?3, ?4, ?5)",
+                    )?;
+                    stmt.bind_text(1, card_id)?;
+                    stmt.bind_text(2, &term)?;
+                    stmt.bind_text(3, lore_id)?;
+                    stmt.bind_text(4, entry_id)?;
+                    stmt.bind_text(5, kind)?;
+                    stmt.execute()?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(Json::object(vec![
+            ("card_id", Json::from(card_id.to_string())),
+            ("lore_id", Json::from(lore_id.to_string())),
+            ("entry", updated_entry),
+        ]))
+    }
+
+    /// 向世界书追加一条条目：校验整本世界书后同步 lore_books / lore_entries / lore_index。
+    pub fn create_lore_entry(
+        &self,
+        card_id: &str,
+        lore_id: &str,
+        entry: &Json,
+    ) -> Result<Json, StoreError> {
+        let entry_obj = entry
+            .as_object()
+            .ok_or_else(|| StoreError::validation("新条目必须是对象"))?;
+        let entry_id = entry_obj
+            .get("id")
+            .and_then(Json::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| StoreError::validation("新条目必须填写 id"))?
+            .to_string();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload_json FROM lore_books WHERE card_id = ?1 AND lore_id = ?2")?;
+        stmt.bind_text(1, card_id)?;
+        stmt.bind_text(2, lore_id)?;
+        if stmt.step()? != Step::Row {
+            return Err(StoreError::not_found("世界书不存在"));
+        }
+        let raw = stmt.column_text(0);
+        drop(stmt);
+        let book_json =
+            parse_str(&raw).map_err(|err| StoreError::io(format!("世界书 JSON 损坏：{err}")))?;
+        let mut book = book_json
+            .as_object()
+            .cloned()
+            .ok_or_else(|| StoreError::io("世界书 payload 结构损坏"))?;
+        let mut entries = book
+            .get("entries")
+            .and_then(Json::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if entries
+            .iter()
+            .any(|item| item.get("id").and_then(Json::as_str) == Some(entry_id.as_str()))
+        {
+            return Err(StoreError::validation("条目 id 已存在"));
+        }
+        entries.push(entry.clone());
+        book.insert("entries".to_string(), Json::Array(entries));
+        let updated_book = Json::Object(book);
+        let parsed = parse_lorebook(&updated_book).map_err(|errs| {
+            StoreError::validation(format!("世界书校验失败：{}", errs.join("；")))
+        })?;
+        let normalized = parsed.to_json();
+        let entry_payload = normalized
+            .get("entries")
+            .and_then(Json::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|item| item.get("id").and_then(Json::as_str) == Some(entry_id.as_str()))
+            })
+            .cloned()
+            .ok_or_else(|| StoreError::io("新条目归一化后丢失"))?;
+        let priority = entry_payload
+            .get("priority")
+            .and_then(Json::as_i64)
+            .unwrap_or(0);
+        let group = entry_payload
+            .get("inclusion_group")
+            .and_then(Json::as_str)
+            .map(str::to_string);
+
+        let tx = Tx::begin_immediate(&self.conn)?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE lore_books SET payload_json = ?1, scope = ?2 WHERE card_id = ?3 AND lore_id = ?4",
+            )?;
+            stmt.bind_text(1, &normalized.to_json_string())?;
+            stmt.bind_text(2, parsed.scope.as_str())?;
+            stmt.bind_text(3, card_id)?;
+            stmt.bind_text(4, lore_id)?;
+            stmt.execute()?;
+        }
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO lore_entries(card_id, lore_id, entry_id, scope, priority, inclusion_group, payload_json) \
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            stmt.bind_text(1, card_id)?;
+            stmt.bind_text(2, lore_id)?;
+            stmt.bind_text(3, &entry_id)?;
+            stmt.bind_text(4, parsed.scope.as_str())?;
+            stmt.bind_i64(5, priority)?;
+            stmt.bind_opt_text(6, group.as_deref())?;
+            stmt.bind_text(7, &entry_payload.to_json_string())?;
+            stmt.execute()?;
+        }
+        for (kind, field) in [("key", "keys"), ("alias", "aliases")] {
+            if let Some(items) = entry_payload.get(field).and_then(Json::as_array) {
+                for item in items {
+                    let term = item.as_str().unwrap_or_default().trim().to_lowercase();
+                    if term.is_empty() {
+                        continue;
+                    }
+                    let mut stmt = tx.prepare(
+                        "INSERT OR IGNORE INTO lore_index(card_id, term, lore_id, entry_id, kind) \
+                         VALUES(?1, ?2, ?3, ?4, ?5)",
+                    )?;
+                    stmt.bind_text(1, card_id)?;
+                    stmt.bind_text(2, &term)?;
+                    stmt.bind_text(3, lore_id)?;
+                    stmt.bind_text(4, &entry_id)?;
+                    stmt.bind_text(5, kind)?;
+                    stmt.execute()?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(Json::object(vec![
+            ("card_id", Json::from(card_id.to_string())),
+            ("lore_id", Json::from(lore_id.to_string())),
+            ("entry", entry_payload),
+        ]))
+    }
+
+    /// 删除一条世界书条目；世界书至少保留一条条目（清空整本请卸载整张卡）。
+    pub fn delete_lore_entry(
+        &self,
+        card_id: &str,
+        lore_id: &str,
+        entry_id: &str,
+    ) -> Result<Json, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload_json FROM lore_books WHERE card_id = ?1 AND lore_id = ?2")?;
+        stmt.bind_text(1, card_id)?;
+        stmt.bind_text(2, lore_id)?;
+        if stmt.step()? != Step::Row {
+            return Err(StoreError::not_found("世界书不存在"));
+        }
+        let raw = stmt.column_text(0);
+        drop(stmt);
+        let book_json =
+            parse_str(&raw).map_err(|err| StoreError::io(format!("世界书 JSON 损坏：{err}")))?;
+        let mut book = book_json
+            .as_object()
+            .cloned()
+            .ok_or_else(|| StoreError::io("世界书 payload 结构损坏"))?;
+        let entries = book
+            .get("entries")
+            .and_then(Json::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let position = entries
+            .iter()
+            .position(|entry| entry.get("id").and_then(Json::as_str) == Some(entry_id))
+            .ok_or_else(|| StoreError::not_found("世界书条目不存在"))?;
+        if entries.len() <= 1 {
+            return Err(StoreError::validation("世界书至少保留一条条目"));
+        }
+        let mut kept = entries;
+        kept.remove(position);
+        book.insert("entries".to_string(), Json::Array(kept));
+        let updated_book = Json::Object(book);
+        let parsed = parse_lorebook(&updated_book).map_err(|errs| {
+            StoreError::validation(format!("世界书校验失败：{}", errs.join("；")))
+        })?;
+        let normalized = parsed.to_json();
+        let tx = Tx::begin_immediate(&self.conn)?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE lore_books SET payload_json = ?1 WHERE card_id = ?2 AND lore_id = ?3",
+            )?;
+            stmt.bind_text(1, &normalized.to_json_string())?;
+            stmt.bind_text(2, card_id)?;
+            stmt.bind_text(3, lore_id)?;
+            stmt.execute()?;
+        }
+        {
+            let mut stmt = tx.prepare(
+                "DELETE FROM lore_entries WHERE card_id = ?1 AND lore_id = ?2 AND entry_id = ?3",
+            )?;
+            stmt.bind_text(1, card_id)?;
+            stmt.bind_text(2, lore_id)?;
+            stmt.bind_text(3, entry_id)?;
+            stmt.execute()?;
+        }
+        {
+            let mut stmt = tx.prepare(
+                "DELETE FROM lore_index WHERE card_id = ?1 AND lore_id = ?2 AND entry_id = ?3",
+            )?;
+            stmt.bind_text(1, card_id)?;
+            stmt.bind_text(2, lore_id)?;
+            stmt.bind_text(3, entry_id)?;
+            stmt.execute()?;
+        }
+        tx.commit()?;
+        Ok(Json::object(vec![
+            ("card_id", Json::from(card_id.to_string())),
+            ("lore_id", Json::from(lore_id.to_string())),
+            ("deleted", Json::from(entry_id.to_string())),
+        ]))
     }
 
     /// 某张卡的行数读数（卡不存在时返回全 0）。
@@ -1189,6 +1822,19 @@ fn notes_to_json(notes: &[world_lore::CompatNote]) -> String {
             .collect(),
     )
     .to_json_string()
+}
+
+fn ensure_object<'a>(
+    map: &'a mut BTreeMap<String, Json>,
+    key: &str,
+) -> &'a mut BTreeMap<String, Json> {
+    if !matches!(map.get(key), Some(Json::Object(_))) {
+        map.insert(key.to_string(), Json::Object(BTreeMap::new()));
+    }
+    match map.get_mut(key) {
+        Some(Json::Object(value)) => value,
+        _ => unreachable!("刚写入的 Json::Object 必定存在"),
+    }
 }
 
 fn insert_lorebook_tx(

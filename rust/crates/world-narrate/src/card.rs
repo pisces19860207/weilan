@@ -106,17 +106,20 @@ impl CardStatic {
             name: first_non_empty(&[&["name"], &["identity", "name"]]),
             description: first_non_empty(&[
                 &["description"],
+                &["psychology", "description"],
                 &["sections", "description"],
                 &["sections", "psychology", "description"],
                 &["sections", "background", "description"],
             ]),
             personality: first_non_empty(&[
                 &["personality"],
+                &["psychology", "personality"],
                 &["sections", "personality"],
                 &["sections", "psychology", "personality"],
             ]),
             scenario: first_non_empty(&[
                 &["scenario"],
+                &["psychology", "scenario"],
                 &["sections", "scenario"],
                 &["sections", "psychology", "scenario"],
             ]),

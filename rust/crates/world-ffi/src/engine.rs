@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use world_card::{decode_base64, encode_base64};
 use world_character::{Persona, PersonaSnapshot};
 use world_core::json::parse_str;
-use world_core::{ConnectionProfile, Json, PromptProfile, WorldState, now_iso8601};
+use world_core::{
+    ChatMessage, ConnectionProfile, Json, MessageRole, PromptProfile, WorldState, now_iso8601,
+};
 use world_narrate::transport::CancelFlag;
 use world_narrate::{CardStatic, MockLlmBackend, TurnContext};
 use world_rules::{PerceptionFilter, build_player_view};
@@ -255,15 +257,22 @@ fn card_err(err: world_card::CardError) -> FfiError {
     }
 }
 fn narrate_err(err: world_narrate::NarrateError) -> FfiError {
-    let text = err.to_string();
-    if text.contains("不存在") {
-        FfiError::NotFound("对象不存在".into())
-    } else if text.contains("冲突") || text.contains("已提交") {
-        FfiError::Conflict("状态已变化".into())
-    } else if text.contains("忙碌") {
-        FfiError::Busy
-    } else {
-        verr("NARRATE", "回合校验失败")
+    match err {
+        world_narrate::NarrateError::NotFound(_) => FfiError::NotFound("对象不存在".into()),
+        world_narrate::NarrateError::Conflict { .. } => FfiError::Conflict("状态已变化".into()),
+        world_narrate::NarrateError::Busy(_) => FfiError::Busy,
+        world_narrate::NarrateError::EpochMismatch { expected, actual } => {
+            FfiError::EpochMismatch { expected, actual }
+        }
+        world_narrate::NarrateError::Validation { code, message } => {
+            FfiError::Validation(crate::ErrorDetail {
+                code: code.to_string(),
+                message,
+                path: None,
+            })
+        }
+        world_narrate::NarrateError::Store(_) => FfiError::Io("本地存储读写失败".into()),
+        world_narrate::NarrateError::Llm(_) => verr("NARRATE", "模型调用失败"),
     }
 }
 fn patch_err(err: world_patch::PatchError) -> FfiError {
@@ -444,6 +453,22 @@ impl Engine {
         ConnectionProfile::from_json(&raw).map_err(|_| FfiError::Io("默认连接档案不可用".into()))
     }
     fn card_static(&self, s: &SessionMeta, save: &SaveStore) -> Result<CardStatic, FfiError> {
+        // 角色卡的静态字段以内容库里的当前 payload 为准，保存微调后下一回合即可生效。
+        if !s.card_id.is_empty() {
+            if let Ok(store) = self.store() {
+                if let Ok(detail) = store.content().load_card_detail(&s.card_id) {
+                    if let Some(payload) = detail.get("payload") {
+                        let normalized = world_character::EntityCard::from_json(payload)
+                            .map(|card| card.to_json())
+                            .unwrap_or_else(|_| payload.clone());
+                        let card = CardStatic::from_imported_card(&normalized);
+                        if !card.name.is_empty() {
+                            return Ok(card);
+                        }
+                    }
+                }
+            }
+        }
         let mut name = if s.title.is_empty() {
             "角色".to_string()
         } else {
@@ -515,6 +540,7 @@ impl Engine {
             "begin_turn" => self.begin_turn(req),
             "generate_variant" | "continue_message" => self.generate_variant(req),
             "list_variants" => self.list_variants(req),
+            "get_active_draft" => self.get_active_draft(req),
             "commit_turn" => self.commit_turn(req),
             "discard_draft" => self.discard_draft(req),
             "cancel_generation" => self.cancel_generation(req),
@@ -548,6 +574,13 @@ impl Engine {
             "inspect_package" => self.import_package(req, false),
             "remove_card" => self.remove_card(req),
             "list_cards" => self.list_cards(),
+            "get_card" => self.get_card(req),
+            "update_card" => self.update_card(req),
+            "list_lorebooks" => self.list_lorebooks(req),
+            "update_lore_entry" => self.update_lore_entry(req),
+            "create_lore_entry" => self.create_lore_entry(req),
+            "delete_lore_entry" => self.delete_lore_entry(req),
+            "query_lore_preview" => self.query_lore_preview(req),
             "list_themes" => self.list_themes(),
             "import_theme" => self.import_theme(req),
             "apply_theme" => self.apply_theme(req),
@@ -559,6 +592,26 @@ impl Engine {
                 kind: "method".into(),
                 reason: format!("未知 FFI 方法：{method}"),
             }),
+        }
+    }
+
+    fn card_greeting(&self, card_id: &str) -> Option<String> {
+        if card_id.is_empty() {
+            return None;
+        }
+        let store = self.store().ok()?;
+        let detail = store.content().load_card_detail(card_id).ok()?;
+        let payload = detail.get("payload")?;
+        let text = payload
+            .get("static_layer")
+            .and_then(|v| v.get("first_mes"))
+            .and_then(Json::as_str)
+            .or_else(|| payload.get("first_mes").and_then(Json::as_str))
+            .unwrap_or("");
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(text.to_string())
         }
     }
 
@@ -580,6 +633,19 @@ impl Engine {
         let card_id = opt_str(req, "card_id").unwrap_or("").to_string();
         let card_kind = opt_str(req, "card_kind").unwrap_or("character").to_string();
         let persona_id = opt_str(req, "persona_id").unwrap_or("").to_string();
+        let lorebooks: Vec<String> = req
+            .get("lorebooks")
+            .and_then(Json::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Json::as_str)
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
         let sim_enabled = req
             .get("sim_enabled")
             .and_then(Json::as_bool)
@@ -635,6 +701,31 @@ impl Engine {
         save.set_meta_value("created_at", &now_iso8601())
             .map_err(store_err)?;
         let _ = save.init_or_get_epoch(1).map_err(store_err)?;
+        // 与 SillyTavern/TauriTavern 一致：新聊天以角色卡开场白作为第一条角色消息，
+        // 而不是让聊天页空着或把开场白塞进系统提示词。
+        if let Some(greeting) = self.card_greeting(&card_id) {
+            let now = now_iso8601();
+            let tx = save.begin().map_err(store_err)?;
+            tx.set_counter("msg_seq", 1).map_err(store_err)?;
+            tx.insert_message(&ChatMessage {
+                message_id: "msg-000001".to_string(),
+                session_id: session_id.clone(),
+                role: MessageRole::Assistant,
+                speaker_id: if card_id.is_empty() {
+                    None
+                } else {
+                    Some(card_id.clone())
+                },
+                text: greeting.clone(),
+                raw_text: greeting,
+                included_in_context: true,
+                turn_id: None,
+                variant_id: None,
+                created_at: now,
+            })
+            .map_err(store_err)?;
+            tx.commit().map_err(store_err)?;
+        }
         let meta = SessionMeta {
             session_id: session_id.clone(),
             world_id: world_id.clone(),
@@ -644,7 +735,7 @@ impl Engine {
             card_id,
             card_kind,
             persona_id,
-            lorebooks: Vec::new(),
+            lorebooks,
             sim_enabled,
             system_enabled,
             map_enabled,
@@ -791,9 +882,12 @@ impl Engine {
         child_meta.acked_events.clear();
         child_meta.subscribers.clear();
         child_meta.created_at = now_iso8601();
-        // 仅在子副本中截断指定消息之后的聊天；父存档保持不变。
+        // 仅在子副本中把消息归属到新会话，并截断指定消息之后的聊天；父存档保持不变。
+        child
+            .reassign_session_messages(&s.session_id, &new_session)
+            .map_err(store_err)?;
         if child.get_message(&message_id).map_err(store_err)?.is_some() {
-            let msgs = child.list_messages(&s.session_id).map_err(store_err)?;
+            let msgs = child.list_messages(&new_session).map_err(store_err)?;
             let mut after = false;
             for m in msgs {
                 if m.message_id == message_id {
@@ -870,6 +964,28 @@ impl Engine {
         Ok(Json::object(vec![
             ("draft_id", Json::from(draft_id.to_string())),
             ("variants", Json::Array(variants)),
+        ]))
+    }
+
+    fn get_active_draft(&self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let save = self.save_of(&s)?;
+        let draft = save.active_draft(&s.session_id).map_err(store_err)?;
+        let (draft_json, variants_json) = match draft {
+            Some(d) => {
+                let variants: Vec<Json> = save
+                    .list_variants(&d.draft_id)
+                    .map_err(store_err)?
+                    .iter()
+                    .map(|v| v.to_json())
+                    .collect();
+                (d.to_json(), variants)
+            }
+            None => (Json::Null, Vec::new()),
+        };
+        Ok(Json::object(vec![
+            ("draft", draft_json),
+            ("variants", Json::Array(variants_json)),
         ]))
     }
 
@@ -1562,6 +1678,180 @@ impl Engine {
             .map(|c| c.to_json())
             .collect();
         Ok(Json::object(vec![("cards", Json::Array(cards))]))
+    }
+
+    fn get_card(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let card_id = req_str(req, "card_id")?;
+        let store = self.store()?;
+        store.content().load_card_detail(card_id).map_err(store_err)
+    }
+
+    fn update_card(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let card_id = req_str(req, "card_id")?;
+        let patch = req
+            .get("patch")
+            .ok_or_else(|| verr("MISSING_FIELD", "缺少 patch"))?;
+        let store = self.store()?;
+        store
+            .content()
+            .update_card_fields(card_id, patch)
+            .map_err(store_err)
+    }
+
+    fn list_lorebooks(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let filter = opt_str(req, "card_id").map(str::to_string);
+        let store = self.store()?;
+        let mut books = Vec::new();
+        for card in store.list_cards().map_err(store_err)? {
+            if filter
+                .as_deref()
+                .is_some_and(|wanted| wanted != card.card_id)
+            {
+                continue;
+            }
+            for (lore_id, payload) in store.load_lorebooks(&card.card_id).map_err(store_err)? {
+                let entries = payload
+                    .get("entries")
+                    .and_then(Json::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let scope = payload
+                    .get("scope")
+                    .and_then(Json::as_str)
+                    .unwrap_or("character")
+                    .to_string();
+                books.push(Json::object(vec![
+                    ("card_id", Json::from(card.card_id.clone())),
+                    ("card_name", Json::from(card.name.clone())),
+                    ("lore_id", Json::from(lore_id)),
+                    ("scope", Json::from(scope)),
+                    ("entries", Json::Array(entries)),
+                ]));
+            }
+        }
+        Ok(Json::object(vec![("books", Json::Array(books))]))
+    }
+
+    fn update_lore_entry(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let card_id = req_str(req, "card_id")?;
+        let lore_id = req_str(req, "lore_id")?;
+        let entry_id = req_str(req, "entry_id")?;
+        let patch = req
+            .get("patch")
+            .ok_or_else(|| verr("MISSING_FIELD", "缺少 patch"))?;
+        let store = self.store()?;
+        store
+            .content()
+            .update_lore_entry(card_id, lore_id, entry_id, patch)
+            .map_err(store_err)
+    }
+
+    fn create_lore_entry(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let card_id = req_str(req, "card_id")?;
+        let lore_id = req_str(req, "lore_id")?;
+        let entry = req
+            .get("entry")
+            .ok_or_else(|| verr("MISSING_FIELD", "缺少 entry"))?;
+        let store = self.store()?;
+        store
+            .content()
+            .create_lore_entry(card_id, lore_id, entry)
+            .map_err(store_err)
+    }
+
+    fn delete_lore_entry(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let card_id = req_str(req, "card_id")?;
+        let lore_id = req_str(req, "lore_id")?;
+        let entry_id = req_str(req, "entry_id")?;
+        let store = self.store()?;
+        store
+            .content()
+            .delete_lore_entry(card_id, lore_id, entry_id)
+            .map_err(store_err)
+    }
+
+    /// 由微澜内核统一挑选要进入提示词的世界书条目：
+    /// 读取当前存档的世界书状态与已提交消息计数，调用 world-lore 的完整裁决
+    /// （关键词/常驻、递归、包含组、概率、Sticky/Cooldown/Delay、优先级与预算）。
+    /// UI 与模型客户端不再自行拼装或理解世界书规则，只使用内核返回的正文。
+    fn query_lore_preview(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        let save = self.save_of(&s)?;
+        let world = save
+            .load_state()
+            .map_err(store_err)?
+            .ok_or_else(|| FfiError::NotFound("世界状态不存在".into()))?;
+        let state = save.lore_state().map_err(store_err)?;
+        let message_index = save.committed_message_count().map_err(store_err)? as i64;
+        let text = opt_str(req, "text").unwrap_or("").to_string();
+        let budget_chars = req
+            .get("budget_chars")
+            .and_then(Json::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(1400)
+            .clamp(64, 8000);
+        let turn_id = opt_str(req, "turn_id").unwrap_or("preview").to_string();
+        let store = self.store()?;
+        let mut sources: Vec<world_lore::LoreSource> = Vec::new();
+        if s.card_id.is_empty() {
+            for card in store.list_cards().map_err(store_err)? {
+                for (_, payload) in store.load_lorebooks(&card.card_id).map_err(store_err)? {
+                    if let Ok(book) = world_lore::parse_lorebook(&payload) {
+                        sources.push(world_lore::LoreSource {
+                            card_id: card.card_id.clone(),
+                            book,
+                        });
+                    }
+                }
+            }
+        } else {
+            for (_, payload) in store.load_lorebooks(&s.card_id).map_err(store_err)? {
+                if let Ok(book) = world_lore::parse_lorebook(&payload) {
+                    sources.push(world_lore::LoreSource {
+                        card_id: s.card_id.clone(),
+                        book,
+                    });
+                }
+            }
+        }
+        let query = world_lore::LoreQuery {
+            card_id: if s.card_id.is_empty() {
+                None
+            } else {
+                Some(s.card_id.clone())
+            },
+            text,
+            seed: format!("{}:{}", world.state.world_id, world.state.seed),
+            turn_id,
+            message_index,
+            budget_chars,
+            ..world_lore::LoreQuery::default()
+        };
+        let slice = world_lore::query_lore(&sources, &query, Some(&state));
+        let hits: Vec<Json> = slice
+            .hits
+            .iter()
+            .map(|hit| {
+                Json::object(vec![
+                    ("card_id", Json::from(hit.card_id.clone())),
+                    ("lore_id", Json::from(hit.lore_id.clone())),
+                    ("entry_id", Json::from(hit.entry_id.clone())),
+                    ("priority", Json::from(hit.priority)),
+                    ("content", Json::from(hit.content.clone())),
+                ])
+            })
+            .collect();
+        let rendered = slice
+            .hits
+            .iter()
+            .map(|hit| format!("[lore:{}] {}", hit.entry_id, hit.content.trim()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(Json::object(vec![
+            ("text", Json::from(rendered)),
+            ("hits", Json::Array(hits)),
+            ("message_index", Json::from(message_index)),
+        ]))
     }
 
     fn list_themes(&mut self) -> Result<Json, FfiError> {

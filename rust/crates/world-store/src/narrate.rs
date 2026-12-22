@@ -444,6 +444,21 @@ impl SaveStore {
         }
         tx.commit()
     }
+
+    /// 分支复制后把聊天消息归属到子会话（只改子副本；返回迁移行数）。
+    pub fn reassign_session_messages(
+        &self,
+        old_session_id: &str,
+        new_session_id: &str,
+    ) -> Result<u64, StoreError> {
+        let conn = self.connection_ref()?;
+        let mut stmt =
+            conn.prepare("UPDATE chat_messages SET session_id = ?2 WHERE session_id = ?1")?;
+        stmt.bind_text(1, old_session_id)?;
+        stmt.bind_text(2, new_session_id)?;
+        stmt.execute()?;
+        Ok(conn.changes().max(0) as u64)
+    }
 }
 
 fn row_to_draft(stmt: &crate::sqlite_ffi::Statement<'_>) -> Result<Option<TurnDraft>, StoreError> {
@@ -812,6 +827,7 @@ impl<'a> Tx<'a> {
         Ok(())
     }
 
+    /// 分支复制后把聊天消息归属到子会话（只改子副本；返回迁移行数）。
     pub fn insert_summary(&self, summary: &MemorySummary) -> Result<(), StoreError> {
         let covers = Json::Array(
             summary

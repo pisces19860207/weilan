@@ -19,3 +19,4 @@ world-rules = { path = "../world-rules" }
 world-patch = { path = "../world-patch" }
 world-narrate = { path = "../world-narrate" }
 world-theme = { path = "../world-theme" }
+world-lore = { path = "../world-lore" }
