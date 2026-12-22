@@ -18,10 +18,22 @@ dependencies = [
 [[package]]
 name = "weilan-mcp"
 version = "0.1.0"
+dependencies = [
+ "world-card",
+ "world-core",
+ "world-lore",
+ "world-patch",
+ "world-sim",
+ "world-theme",
+]
 
 [[package]]
 name = "weilan-mcp-bin"
 version = "0.1.0"
+dependencies = [
+ "weilan-mcp",
+ "world-core",
+]
 
 [[package]]
 name = "world-card"

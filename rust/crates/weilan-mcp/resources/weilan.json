@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "pack_id": "demo-pack",
+  "name": "示例内容包",
+  "starting_situation": {
+    "location": "南岸滩涂",
+    "time": "黄昏",
+    "present": ["player", "char:shen-yan"]
+  },
+  "relations": [
+    {"from": "char:shen-yan", "to": "player", "label": "陌生", "value": 0}
+  ],
+  "items": [
+    {"id": "dry-wood", "name": "干柴", "owner": "player", "count": 1}
+  ],
+  "places": [
+    {"id": "south-shore", "name": "南岸滩涂", "tags": ["滩涂", "潮汐"]}
+  ],
+  "anchors": [
+    {"id": "opening-fire", "when": "turn-1", "summary": "火堆旁初见"}
+  ],
+  "variables": []
+}

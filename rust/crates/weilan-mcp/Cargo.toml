@@ -1,8 +1,19 @@
 # Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
 # 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
+# 本文件职责：weilan-mcp 作者侧 MCP 库的 Rust 包清单；仅依赖 workspace 路径 crate 与 std。
+# 口径：全自研零第三方（T-29）；不引入 serde / tokio / hyper / regex 等 crates.io 依赖。
+# 依赖边界：校验逻辑复用 world-card / world-lore / world-patch / world-theme / world-sim / world-core。
 [package]
 name = "weilan-mcp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+
+[dependencies]
+world-core = { path = "../world-core" }
+world-card = { path = "../world-card" }
+world-lore = { path = "../world-lore" }
+world-patch = { path = "../world-patch" }
+world-sim = { path = "../world-sim" }
+world-theme = { path = "../world-theme" }
