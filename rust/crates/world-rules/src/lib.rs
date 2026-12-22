@@ -6,6 +6,7 @@
 //! 不写死题材规则、不碰 LLM、不直连 UI；所有推演确定性、由世界模型显式驱动。
 #![forbid(unsafe_code)]
 
+pub mod causality;
 pub mod error;
 pub mod npc;
 pub mod perception;
@@ -13,6 +14,7 @@ pub mod physiology;
 pub mod relationship;
 pub mod rule;
 pub mod science;
+pub mod science_tables;
 pub mod system;
 
 /// 供 M0 workspace 冒烟测试引用的 crate 标识。

@@ -4,8 +4,10 @@
 //!
 //! - 最小必填：姓名 + 角色类型；`age` 可为 `None`（兼容历史导入卡与默认 Player）；
 //! - 未知顶层/分区字段原样保留在 `extra` / `sections`，不在往返中丢失；
-//! - 亲密分区内容（anchor.genitals / anchor.kinks / 旧 intimate / intimacy_preferences）
-//!   在 `age == None` 或 `< 18` 时拒绝（`INTIMATE_REQUIRES_ADULT`）；
+//! - `age` 仅可选自填，不做年龄核验/身份校验，也不作为亲密内容必填门槛；
+//! - 未知顶层/分区字段原样保留在 `extra` / `sections`，不在往返中丢失；
+//! - 可选 `body_profile`（体貌与第二性征/外生殖器解剖/生殖与泌尿健康/敏感度）
+//!   由 Persona/角色卡/NPC 共用，缺项保持未设定、不编造；
 //! - 不设 `orientation` 字段：原文只进 `extra_notes` 等自由文本，不转枚举标签、不参与匹配；
 //! - 未填字段保持未设定，不补造。
 #![forbid(unsafe_code)]
@@ -103,6 +105,8 @@ pub struct EntityCard {
     pub sections: BTreeMap<String, Json>,
     pub anchor: Option<AnchorProfile>,
     pub preferences: Option<Preferences>,
+    /// 可选的男性身体/生理静态档案（与 Persona/角色卡/NPC 共用；缺项不补造）。
+    pub body_profile: Option<Json>,
     pub tags: Vec<String>,
     /// 自由补充文本（如旧“性取向”原文改写而来）。
     pub extra_notes: Option<String>,
@@ -133,6 +137,7 @@ impl EntityCard {
             sections: BTreeMap::new(),
             anchor: None,
             preferences: None,
+            body_profile: None,
             tags: Vec::new(),
             extra_notes: None,
             extra: BTreeMap::new(),
@@ -151,6 +156,7 @@ impl EntityCard {
             sections: BTreeMap::new(),
             anchor: None,
             preferences: None,
+            body_profile: None,
             tags: Vec::new(),
             extra_notes: None,
             extra: BTreeMap::new(),
@@ -187,6 +193,10 @@ impl EntityCard {
 
     pub fn preferences(&self) -> Option<&Preferences> {
         self.preferences.as_ref()
+    }
+
+    pub fn body_profile(&self) -> Option<&Json> {
+        self.body_profile.as_ref()
     }
 
     /// 是否包含亲密分区内容（年龄门禁依据）。
@@ -226,6 +236,13 @@ impl EntityCard {
 
         let identity = parse_identity(obj.get("identity"))?;
 
+        let body_profile = match obj.get("body_profile") {
+            None | Some(Json::Null) => None,
+            Some(Json::Object(map)) => Some(Json::Object(map.clone())),
+            Some(_) => {
+                return Err(CharacterError::validation("body_profile 必须是对象"));
+            }
+        };
         let mut sections = BTreeMap::new();
         for name in DETAIL_SECTIONS {
             if let Some(section) = obj.get(name) {
@@ -286,6 +303,7 @@ impl EntityCard {
                 || key == "identity"
                 || key == "anchor"
                 || key == "preferences"
+                || key == "body_profile"
                 || key == "tags"
                 || key == "extra_notes"
                 || DETAIL_SECTIONS.contains(&key.as_str())
@@ -428,6 +446,7 @@ impl EntityCard {
             sections,
             anchor,
             preferences,
+            body_profile,
             tags,
             extra_notes,
             extra,
@@ -467,6 +486,9 @@ impl EntityCard {
         if let Some(preferences) = &self.preferences {
             obj.insert("preferences".to_string(), preferences.to_json());
         }
+        if let Some(body_profile) = &self.body_profile {
+            obj.insert("body_profile".to_string(), body_profile.clone());
+        }
         if !self.tags.is_empty() {
             obj.insert(
                 "tags".to_string(),
@@ -484,7 +506,7 @@ impl EntityCard {
                 || DETAIL_SECTIONS.contains(&key.as_str())
                 || matches!(
                     key.as_str(),
-                    "anchor" | "preferences" | "tags" | "extra_notes"
+                    "anchor" | "preferences" | "body_profile" | "tags" | "extra_notes"
                 )
             {
                 continue;
@@ -513,12 +535,12 @@ impl EntityCard {
         if let Some(preferences) = &self.preferences {
             preferences.validate()?;
         }
-        if self.has_intimate_content() && !self.is_adult() {
-            return Err(CharacterError::new(
-                codes::INTIMATE_REQUIRES_ADULT,
-                "年龄未填或未满 18 岁时不得填写亲密分区内容",
-            ));
+        if let Some(body_profile) = &self.body_profile {
+            if !body_profile.is_object() {
+                return Err(CharacterError::validation("body_profile 必须是对象"));
+            }
         }
+        // 年龄仅可选自填，不做强制拦截/核验；亲密字段不再要求年龄必填。
         Ok(())
     }
 }

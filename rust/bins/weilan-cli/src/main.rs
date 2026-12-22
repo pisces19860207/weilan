@@ -1118,7 +1118,13 @@ fn main() {
         Some(cmd)
             if matches!(
                 cmd,
-                "m7-params" | "bench-lore" | "bench-sim" | "bench-store" | "llm-drill"
+                "m7-params"
+                    | "bench-lore"
+                    | "bench-sim"
+                    | "bench-store"
+                    | "llm-drill"
+                    | "headless-century"
+                    | "bench-neuron"
             ) =>
         {
             m7_bench::dispatch(cmd, &args[1..]).unwrap_or(2)

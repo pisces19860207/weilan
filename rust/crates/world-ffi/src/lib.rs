@@ -389,11 +389,37 @@ mod engine_tests {
                 >= 2
         );
 
-        // 卸载卡清理：级联删除后会话索引清理
-        let _ = call(
+        // 卸载卡清理：级联删除后会话索引与会话存档文件均清理
+        let removed = call(
             &mut engine,
             "remove_card",
             &format!(r#"{{"card_id":"{card_id}"}}"#),
+        );
+        let session_dbs = removed
+            .get("session_save_dbs_removed")
+            .and_then(world_core::Json::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            !session_dbs.is_empty(),
+            "卸载报告应列出被清理的会话存档：{removed:?}"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with("save_s_"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "卸载后不应残留会话存档：{leftovers:?}"
+        );
+        assert!(
+            removed
+                .get("session_cleanup_failures")
+                .and_then(world_core::Json::as_array)
+                .is_some_and(|a| a.is_empty()),
+            "会话存档清理不应有失败项"
         );
         let after = call(&mut engine, "list_sessions", "{}");
         assert!(
@@ -402,6 +428,260 @@ mod engine_tests {
                 .and_then(world_core::Json::as_array)
                 .unwrap()
                 .is_empty()
+        );
+        remove_dir_best_effort(&root);
+    }
+
+    #[test]
+    fn variant_limit_and_auto_summary_trigger() {
+        let root = temp_root("limits");
+        let mut engine = Engine::open(&root).unwrap();
+        let import_req = format!(
+            r#"{{"content_base64":"{}"}}"#,
+            world_card::encode_base64(
+                r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"限额角色","description":"测试卡"}}"#.as_bytes()
+            )
+        );
+        let imported = call(&mut engine, "import_package", &import_req);
+        let card_id = imported
+            .get("card")
+            .and_then(|c| c.get("card_id"))
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        call(
+            &mut engine,
+            "create_world",
+            &format!(
+                r#"{{"world_id":"w1","title":"限额角色","card_id":"{card_id}","card_kind":"character"}}"#
+            ),
+        );
+        let draft = call(
+            &mut engine,
+            "begin_turn",
+            r#"{"session_id":"w1","epoch":1,"player_input":"第一回合"}"#,
+        );
+        let draft_id = draft
+            .get("draft_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        let mut last_variant = String::new();
+        for i in 0..5 {
+            let variant = call(
+                &mut engine,
+                "generate_variant",
+                &format!(
+                    r#"{{"session_id":"w1","epoch":1,"draft_id":"{draft_id}","raw_response":"候选正文 {i}"}}"#
+                ),
+            );
+            last_variant = variant
+                .get("variant_id")
+                .and_then(world_core::Json::as_str)
+                .unwrap()
+                .to_string();
+        }
+        let sixth = parse_str(&format!(
+            r#"{{"session_id":"w1","epoch":1,"draft_id":"{draft_id}","raw_response":"第六个候选"}}"#
+        ))
+        .unwrap();
+        match engine.call("generate_variant", &sixth) {
+            Err(FfiError::Validation(detail)) => assert_eq!(detail.code, "VARIANT_LIMIT_REACHED"),
+            other => panic!("第 6 个候选应被硬拒绝，实际：{other:?}"),
+        }
+        let active = call(&mut engine, "get_active_draft", r#"{"session_id":"w1"}"#);
+        assert_eq!(
+            active
+                .get("variants")
+                .and_then(world_core::Json::as_array)
+                .map(|a| a.len()),
+            Some(5)
+        );
+        let first_commit = call(
+            &mut engine,
+            "commit_turn",
+            &format!(
+                r#"{{"session_id":"w1","epoch":1,"draft_id":"{draft_id}","variant_id":"{last_variant}"}}"#
+            ),
+        );
+        assert_eq!(
+            first_commit
+                .get("summary_updated")
+                .and_then(world_core::Json::as_bool),
+            Some(false),
+            "2 条消息不应触发摘要"
+        );
+
+        let mut last_summary_flag = false;
+        for turn in 2..=16u32 {
+            let draft = call(
+                &mut engine,
+                "begin_turn",
+                &format!(r#"{{"session_id":"w1","epoch":1,"player_input":"玩家第 {turn} 回合"}}"#),
+            );
+            let did = draft
+                .get("draft_id")
+                .and_then(world_core::Json::as_str)
+                .unwrap()
+                .to_string();
+            let variant = call(
+                &mut engine,
+                "generate_variant",
+                &format!(
+                    r#"{{"session_id":"w1","epoch":1,"draft_id":"{did}","raw_response":"角色第 {turn} 回合回应"}}"#
+                ),
+            );
+            let vid = variant
+                .get("variant_id")
+                .and_then(world_core::Json::as_str)
+                .unwrap()
+                .to_string();
+            let committed = call(
+                &mut engine,
+                "commit_turn",
+                &format!(
+                    r#"{{"session_id":"w1","epoch":1,"draft_id":"{did}","variant_id":"{vid}"}}"#
+                ),
+            );
+            let flag = committed
+                .get("summary_updated")
+                .and_then(world_core::Json::as_bool)
+                .unwrap_or(false);
+            if turn < 16 {
+                assert!(
+                    !flag,
+                    "第 {turn} 回合（{} 条消息）不应触发 >30 阈值",
+                    turn * 2
+                );
+            }
+            last_summary_flag = flag;
+        }
+        assert!(last_summary_flag, "第 16 回合 32 条消息应触发自动摘要");
+        let save = world_store::SaveStore::open(&root, "s_w1").unwrap();
+        let summary = save
+            .latest_summary("w1")
+            .unwrap()
+            .expect("提交后应落一条 MemorySummary");
+        assert_eq!(summary.covers_message_ids.len(), 20);
+        assert_eq!(summary.source_rev, Some(16));
+        assert_eq!(summary.generator, "deterministic");
+        assert!(summary.text.contains("玩家第 2 回合"));
+        remove_dir_best_effort(&root);
+    }
+
+    #[test]
+    fn catch_up_is_rejected_when_sim_disabled() {
+        let root = temp_root("simdisabled");
+        let mut engine = Engine::open(&root).unwrap();
+        let import_req = format!(
+            r#"{{"content_base64":"{}"}}"#,
+            world_card::encode_base64(
+                r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"角色卡","description":"仅角色"}}"#.as_bytes()
+            )
+        );
+        let imported = call(&mut engine, "import_package", &import_req);
+        let card_id = imported
+            .get("card")
+            .and_then(|c| c.get("card_id"))
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        call(
+            &mut engine,
+            "create_world",
+            &format!(
+                r#"{{"world_id":"w1","title":"角色卡","card_id":"{card_id}","card_kind":"character"}}"#
+            ),
+        );
+        let before = call(&mut engine, "open_world", r#"{"session_id":"w1"}"#);
+        assert_eq!(
+            before.get("rev").and_then(world_core::Json::as_u64),
+            Some(0)
+        );
+        let req = parse_str(r#"{"session_id":"w1","epoch":1,"elapsed_minutes":60}"#).unwrap();
+        match engine.call("catch_up", &req) {
+            Err(FfiError::Validation(detail)) => assert_eq!(detail.code, "SIM_DISABLED"),
+            other => panic!("未启用推演的会话应拒绝补算，实际：{other:?}"),
+        }
+        let after = call(&mut engine, "open_world", r#"{"session_id":"w1"}"#);
+        assert_eq!(
+            after.get("rev").and_then(world_core::Json::as_u64),
+            Some(0),
+            "被拒绝的补算不得推进 rev"
+        );
+        assert_eq!(
+            after
+                .get("tick")
+                .and_then(world_core::Json::as_u64)
+                .or_else(|| {
+                    after
+                        .get("world")
+                        .and_then(|w| w.get("tick"))
+                        .and_then(world_core::Json::as_u64)
+                })
+                .unwrap_or(0),
+            0,
+            "被拒绝的补算不得推进 tick"
+        );
+        remove_dir_best_effort(&root);
+    }
+
+    #[test]
+    fn world_card_imports_and_enables_sim_and_system_by_default() {
+        let root = temp_root("worldcard");
+        let mut engine = Engine::open(&root).unwrap();
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../spec/fixtures/world-card.v1.json"),
+        )
+        .unwrap();
+        let import_req = format!(
+            r#"{{"content_base64":"{}"}}"#,
+            world_card::encode_base64(&bytes)
+        );
+        let imported = call(&mut engine, "import_package", &import_req);
+        assert_eq!(
+            imported.get("kind").and_then(world_core::Json::as_str),
+            Some("world")
+        );
+        let card_id = imported
+            .get("card")
+            .and_then(|c| c.get("card_id"))
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        assert_eq!(card_id, "card:world:canglan-001");
+        let cards = call(&mut engine, "list_cards", "{}");
+        assert!(
+            cards
+                .get("cards")
+                .and_then(world_core::Json::as_array)
+                .unwrap()
+                .iter()
+                .any(|c| c.get("kind").and_then(world_core::Json::as_str) == Some("world"))
+        );
+        call(
+            &mut engine,
+            "create_world",
+            &format!(
+                r#"{{"world_id":"w_world","title":"苍蓝大陆·落难滩","card_id":"{card_id}","card_kind":"world"}}"#
+            ),
+        );
+        let opened = call(&mut engine, "open_world", r#"{"session_id":"w_world"}"#);
+        let session = opened.get("session").expect("open_world 返回 session");
+        assert_eq!(
+            session
+                .get("sim_enabled")
+                .and_then(world_core::Json::as_bool),
+            Some(true),
+            "世界卡会话应默认启用本地推演"
+        );
+        assert_eq!(
+            session
+                .get("system_enabled")
+                .and_then(world_core::Json::as_bool),
+            Some(true),
+            "世界卡会话应默认启用系统实体"
         );
         remove_dir_best_effort(&root);
     }

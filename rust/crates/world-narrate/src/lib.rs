@@ -26,8 +26,9 @@ pub const CRATE_NAME: &str = "world-narrate";
 
 pub use card::{CardStatic, MacroContext, StrippedMacro, expand_macros, render_card_layer};
 pub use compress::{
-    DeterministicCompactor, LlmSummaryCompactor, SummaryCompactor, SummaryRequest,
-    SummaryUpdateOutcome, regenerate_summary, update_summary_after_commit,
+    DeterministicCompactor, LlmSummaryCompactor, SUMMARY_KEEP_RECENT, SUMMARY_TRIGGER_MESSAGES,
+    SummaryCompactor, SummaryRequest, SummaryUpdateOutcome, maybe_update_summary_after_commit,
+    regenerate_summary, should_update_summary, update_summary_after_commit, usable_message_count,
 };
 pub use effects::{ParsedOutput, parse_model_output, strip_reserved_tags, strip_to_text};
 pub use error::{LlmError, NarrateError};
@@ -42,10 +43,10 @@ pub use prompt::{
     StateSlice, TokenEstimator, WORLD_PROTOCOL_TEXT, validate_prompt_profile,
 };
 pub use service::{
-    TurnContext, begin_continue, begin_turn, delete_message, discard_draft, edit_message_text,
-    edit_player_input, generate_continue_variant, generate_variant, generate_variant_streaming,
-    generate_variant_with_preview, impersonate, list_variants, parse_fixture_messages,
-    preview_turn, set_message_included, try_update_summary,
+    MAX_VARIANTS_PER_DRAFT, TurnContext, begin_continue, begin_turn, delete_message, discard_draft,
+    edit_message_text, edit_player_input, generate_continue_variant, generate_variant,
+    generate_variant_streaming, generate_variant_with_preview, impersonate, list_variants,
+    parse_fixture_messages, preview_turn, set_message_included, try_update_summary,
 };
 pub use transport::{
     CancelFlag, HttpRequest, HttpResponse, HttpTransport, MockReply, MockTransport,

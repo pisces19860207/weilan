@@ -12,11 +12,13 @@
 pub mod config;
 pub mod core;
 pub mod field;
+pub mod higher;
 pub mod neuron;
 pub mod params;
 pub mod ranker;
 pub mod scheduler;
 pub mod state;
+pub mod world_loop;
 
 pub use config::SimConfig;
 pub use core::{
@@ -24,11 +26,18 @@ pub use core::{
     encode_core_drive,
 };
 pub use field::{PulseField, RateField, SpikeField};
+pub use higher::{
+    EmotionCell, EmotionField, LodPolicy, NeuronHint, NpcCandidate, RelationshipGraph,
+    WorkingMemory, neuron_tick_hint, page_slice, select_active_npcs,
+};
 pub use neuron::{NeuronNode, NeuronParams, NeuronRegistry};
 pub use params::{PERF_PARAMS_SCHEMA_VERSION, PerfParams};
 pub use ranker::{RankCandidate, RankedNode, SnnRanker};
 pub use scheduler::{FocusScheduler, ScheduleEntry};
 pub use state::SimState;
+pub use world_loop::{
+    WorldLoopConfig, WorldLoopState, run_world_loop, step_world_day, summarize_loop,
+};
 pub use world_rules::npc::{CoreReadout, NeuronProfile, NeuronTier};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -451,6 +460,7 @@ pub fn sim_tick(
             };
             let options = NpcAutonomyOptions {
                 event_interval_minutes: interval,
+                max_active_npcs: cfg.max_active_npcs,
             };
             let npc_outcome = advance_npc_autonomy_with_readouts(
                 &mut work_world,
@@ -477,6 +487,7 @@ pub fn sim_tick(
             activity: Activity::Light,
             ambient_temp_c_x10: 220,
             player_location: player_location.clone(),
+            ..PhysiologyUpdateContext::default()
         };
         let phys = update_physiology(&mut work_world, &ctx, None)?;
         stats.physiology_updates = phys.updated.len();

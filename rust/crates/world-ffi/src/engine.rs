@@ -1034,6 +1034,13 @@ impl Engine {
         let variant_id = req_str(req, "variant_id")?;
         let mut save = self.save_of(&s)?;
         let res = world_patch::commit_turn(&mut save, draft_id, variant_id).map_err(patch_err)?;
+        // 已提交可用消息 >30 条时自动派生摘要（保留最近 12 条）；摘要失败不阻塞回合结果。
+        let summary_updated = world_narrate::maybe_update_summary_after_commit(
+            &mut save,
+            &world_narrate::DeterministicCompactor::default(),
+            &s.session_id,
+            res.new_rev,
+        );
         Ok(Json::object(vec![
             ("world_id", Json::from(s.world_id)),
             ("session_id", Json::from(s.session_id)),
@@ -1049,6 +1056,7 @@ impl Engine {
             ),
             ("parse_status", Json::from(res.parse_status.as_str())),
             ("effects_applied", Json::from(res.effects_applied as u64)),
+            ("summary_updated", Json::from(summary_updated)),
         ]))
     }
 
@@ -1159,6 +1167,9 @@ impl Engine {
     fn catch_up(&mut self, req: &Json) -> Result<Json, FfiError> {
         let s = self.session(req)?;
         self.check_epoch(&s, req)?;
+        if !s.sim_enabled {
+            return Err(verr("SIM_DISABLED", "当前会话未启用世界推演，不能离线补算"));
+        }
         let minutes = req
             .get("elapsed_minutes")
             .and_then(Json::as_u64)
@@ -1650,12 +1661,54 @@ impl Engine {
     fn remove_card(&mut self, req: &Json) -> Result<Json, FfiError> {
         let card_id = req_str(req, "card_id")?;
         let store = self.store()?;
-        let report = store.remove_card(card_id).map_err(store_err)?;
-        // 清理引用该卡的会话索引，避免卸载后残留会话指向已删除存档。
-        let removed_worlds: BTreeSet<String> = self
+        // 卸载前记录引用该卡的会话存档 id（含分支子会话），store.remove_card 只清理卡内容对应的存档。
+        let removed_sessions: Vec<SessionMeta> = self
             .sessions
             .values()
             .filter(|s| s.card_id == card_id)
+            .cloned()
+            .collect();
+        let session_save_ids: BTreeSet<String> = removed_sessions
+            .iter()
+            .map(|s| s.save_id.clone())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let report = store.remove_card(card_id).map_err(store_err)?;
+        // 清理被移除会话的存档库（含 WAL/SHM）与快照目录，避免卸载后残留 save_s_*.db。
+        let mut session_save_dbs_removed: Vec<String> = Vec::new();
+        let mut session_snapshots_removed: Vec<String> = Vec::new();
+        let mut session_cleanup_failures: Vec<String> = Vec::new();
+        for save_id in &session_save_ids {
+            // 只接受安全字符，防止路径穿越。
+            if save_id.is_empty()
+                || save_id.len() > 64
+                || !save_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                session_cleanup_failures.push(save_id.clone());
+                continue;
+            }
+            for suffix in ["", "-wal", "-shm"] {
+                let name = format!("save_{save_id}.db{suffix}");
+                let path = self.root.join(&name);
+                match fs::remove_file(&path) {
+                    Ok(()) => session_save_dbs_removed.push(name),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => session_cleanup_failures.push(name),
+                }
+            }
+            let snapshots = self.root.join("snapshots").join(save_id);
+            if snapshots.exists() {
+                match fs::remove_dir_all(&snapshots) {
+                    Ok(()) => session_snapshots_removed.push(format!("snapshots/{save_id}")),
+                    Err(_) => session_cleanup_failures.push(format!("snapshots/{save_id}")),
+                }
+            }
+        }
+        // 清理引用该卡的会话索引，避免卸载后残留会话指向已删除存档。
+        let removed_worlds: BTreeSet<String> = removed_sessions
+            .iter()
             .map(|s| s.world_id.clone())
             .collect();
         self.sessions
@@ -1668,7 +1721,39 @@ impl Engine {
             }
         }
         self.save_index()?;
-        Ok(report.to_json())
+        let mut report_json = report.to_json();
+        if let Some(obj) = report_json.as_object().cloned() {
+            let mut obj = obj;
+            obj.insert(
+                "session_save_dbs_removed".into(),
+                Json::Array(
+                    session_save_dbs_removed
+                        .into_iter()
+                        .map(Json::from)
+                        .collect(),
+                ),
+            );
+            obj.insert(
+                "session_snapshots_removed".into(),
+                Json::Array(
+                    session_snapshots_removed
+                        .into_iter()
+                        .map(Json::from)
+                        .collect(),
+                ),
+            );
+            obj.insert(
+                "session_cleanup_failures".into(),
+                Json::Array(
+                    session_cleanup_failures
+                        .into_iter()
+                        .map(Json::from)
+                        .collect(),
+                ),
+            );
+            report_json = Json::Object(obj);
+        }
+        Ok(report_json)
     }
 
     fn list_cards(&mut self) -> Result<Json, FfiError> {

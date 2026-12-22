@@ -634,7 +634,7 @@ impl ToolRouter {
 
     fn validate_card(&self, args: &Json) -> Result<Json, McpError> {
         let (bytes, source) = self.card_bytes_from_args(args)?;
-        let imported = world_card::import_package(&bytes)
+        let imported = import_package_or_lorebook(&bytes)
             .map_err(|err| McpError::new(err.code(), format!("角色卡校验失败：{err}")))?;
         Ok(Json::object(vec![
             ("ok", Json::from(true)),
@@ -656,7 +656,7 @@ impl ToolRouter {
 
     fn parse_card(&self, args: &Json) -> Result<Json, McpError> {
         let (bytes, source) = self.card_bytes_from_args(args)?;
-        let imported = world_card::import_package(&bytes)
+        let imported = import_package_or_lorebook(&bytes)
             .map_err(|err| McpError::new(err.code(), format!("角色卡解析失败：{err}")))?;
         let assets: Vec<Json> = imported
             .assets
@@ -683,6 +683,16 @@ impl ToolRouter {
             ("lorebooks", Json::Array(imported.lorebooks)),
             ("assets", Json::Array(assets)),
             ("report", imported.report.to_json()),
+            (
+                "repair_suggestions",
+                import_repair_suggestions(&imported.report.to_json()),
+            ),
+            (
+                "report_digest",
+                Json::from(sha256_hex(
+                    imported.report.to_json().to_json_string().as_bytes(),
+                )),
+            ),
         ]))
     }
 
@@ -783,7 +793,7 @@ impl ToolRouter {
 
     fn normalize_card(&self, args: &Json) -> Result<Json, McpError> {
         let (bytes, _source) = self.card_bytes_from_args(args)?;
-        let imported = world_card::import_package(&bytes)
+        let imported = import_package_or_lorebook(&bytes)
             .map_err(|err| McpError::new(err.code(), format!("角色卡归一化失败：{err}")))?;
         let name = imported
             .card
@@ -791,14 +801,30 @@ impl ToolRouter {
             .and_then(|v| v.get("name"))
             .and_then(Json::as_str)
             .unwrap_or("未命名角色");
-        let v3 = normalized_to_v3(&imported.card, name);
+        let report_json = imported.report.to_json();
         Ok(Json::object(vec![
             ("schema_version", Json::from(1u64)),
             ("card_id", Json::from(imported.card_id.clone())),
+            ("kind", Json::from(imported.kind.clone())),
+            (
+                "exportable_v3",
+                if imported.kind == "world" || imported.kind == "lorebook" {
+                    Json::Null
+                } else {
+                    normalized_to_v3(&imported.card, name)
+                },
+            ),
             ("normalized_card", imported.card),
             ("lorebooks", Json::Array(imported.lorebooks)),
-            ("exportable_v3", v3),
-            ("report", imported.report.to_json()),
+            ("report", report_json.clone()),
+            (
+                "repair_suggestions",
+                import_repair_suggestions(&report_json),
+            ),
+            (
+                "report_digest",
+                Json::from(sha256_hex(report_json.to_json_string().as_bytes())),
+            ),
         ]))
     }
 
@@ -1052,6 +1078,33 @@ impl ToolRouter {
                             "SINGLE_CHAR_KEY",
                             Some(&eid),
                             format!("单字关键词「{trimmed}」命中范围过宽（积分刺客风险）"),
+                        ));
+                    }
+                }
+            }
+            // 宽关键词警示：单个关键词命中 ≥10% 条目时，递归阶段会按 已激活数 × 总条目数 放大匹配成本。
+            let total_entries = book.entries.len();
+            if total_entries >= 10 {
+                let mut key_hits: BTreeMap<String, usize> = BTreeMap::new();
+                for entry in &book.entries {
+                    let mut seen_in_entry = BTreeSet::new();
+                    for key in entry.keys.iter().chain(entry.aliases.iter()) {
+                        let normalized = key.trim().to_lowercase();
+                        if normalized.is_empty() || !seen_in_entry.insert(normalized.clone()) {
+                            continue;
+                        }
+                        *key_hits.entry(normalized).or_insert(0) += 1;
+                    }
+                }
+                for (key, hits) in key_hits {
+                    if hits * 10 >= total_entries {
+                        issues.push(issue(
+                            "warning",
+                            "BROAD_KEYWORD",
+                            None,
+                            format!(
+                                "关键词「{key}」命中 {hits}/{total_entries} 条（≥10% 条目）；递归/大世界书检索延迟可能放大，建议收窄关键词或拆分世界书"
+                            ),
                         ));
                     }
                 }
@@ -1694,15 +1747,30 @@ impl ToolRouter {
                 .ok_or_else(|| McpError::validation("内容包缺少 card"))?;
             let imported = world_card::import_package(card.to_json_string().as_bytes())
                 .map_err(|err| McpError::new(err.code(), format!("内容包卡导入失败：{err}")))?;
+            let report = imported.report.to_json();
             return Ok(Json::object(vec![
                 ("pack_id", Json::from(pack_id)),
-                ("report", imported.report.to_json()),
+                ("repair_suggestions", import_repair_suggestions(&report)),
+                (
+                    "report_digest",
+                    Json::from(sha256_hex(report.to_json_string().as_bytes())),
+                ),
+                ("report", report),
             ]));
         }
         let (bytes, _source) = self.card_bytes_from_args(args)?;
-        let imported = world_card::import_package(&bytes)
+        let imported = import_package_or_lorebook(&bytes)
             .map_err(|err| McpError::new(err.code(), format!("导入失败：{err}")))?;
-        Ok(Json::object(vec![("report", imported.report.to_json())]))
+        let report = imported.report.to_json();
+        Ok(Json::object(vec![
+            ("repair_suggestions", import_repair_suggestions(&report)),
+            (
+                "report_digest",
+                Json::from(sha256_hex(report.to_json_string().as_bytes())),
+            ),
+            ("summary", import_report_summary(&report)),
+            ("report", report),
+        ]))
     }
 
     fn audit_tail(&self, args: &Json) -> Result<Json, McpError> {
@@ -1716,6 +1784,141 @@ impl ToolRouter {
             ("entries", Json::Array(entries)),
         ]))
     }
+}
+
+/// 角色卡导入优先；非 V2/V3 格式时回退独立世界书导入，让作者侧报告工具覆盖两类素材。
+fn import_package_or_lorebook(
+    bytes: &[u8],
+) -> Result<world_card::ImportedPackage, world_card::CardError> {
+    match world_card::import_package(bytes) {
+        Ok(pkg) => Ok(pkg),
+        Err(err) => match world_card::import_lorebook_bytes(bytes) {
+            Ok(pkg) => Ok(pkg),
+            Err(_) => Err(err),
+        },
+    }
+}
+
+/// 根据导入报告生成确定性的修复建议（只读、可审计，不修改原报告或任何文件）。
+fn import_repair_suggestions(report: &Json) -> Json {
+    fn suggestion(priority: &str, code: &str, field: &str, action: String) -> Json {
+        Json::object(vec![
+            ("priority", Json::from(priority)),
+            ("code", Json::from(code)),
+            ("field", Json::from(field)),
+            ("action", Json::from(action)),
+        ])
+    }
+    let mut suggestions: Vec<Json> = Vec::new();
+    if let Some(conflicts) = report.get("conflicts").and_then(Json::as_array) {
+        for (index, conflict) in conflicts.iter().enumerate() {
+            let field = conflict
+                .get("field")
+                .and_then(Json::as_str)
+                .unwrap_or("conflict");
+            let message = conflict
+                .get("message")
+                .and_then(Json::as_str)
+                .unwrap_or("导入存在冲突项");
+            suggestions.push(suggestion(
+                "P0",
+                "RESOLVE_CONFLICT",
+                &format!("conflicts[{index}].{field}"),
+                format!("先处理冲突：{message}"),
+            ));
+        }
+    }
+    if let Some(warnings) = report.get("warnings").and_then(Json::as_array) {
+        for warning in warnings {
+            let code = warning
+                .get("code")
+                .and_then(Json::as_str)
+                .unwrap_or("WARNING");
+            let field = warning.get("field").and_then(Json::as_str).unwrap_or("");
+            let message = warning.get("message").and_then(Json::as_str).unwrap_or("");
+            if code.ends_with("_REQUIRES_ADULT") {
+                suggestions.push(suggestion(
+                    "P1",
+                    "REMOVE_LEGACY_ADULT_GATE",
+                    field,
+                    format!("旧版强制年龄拦截已移除；按可选字段处理：{message}"),
+                ));
+                continue;
+            }
+            let action = match code {
+                "IGNORED_RUNTIME_EXTENSION" => {
+                    "扩展脚本不会执行；如需保留请改写为标准 V2/V3 字段".to_string()
+                }
+                "MISSING_INITIAL_VALUE" | "MISSING_WORLD_FIELD" | "AGE_MISSING_AS_NULL" => {
+                    format!("补充缺失初值或确认使用默认值：{message}")
+                }
+                "IGNORED_LORE_FIELD" | "IGNORED_WORLD_FIELD" => {
+                    format!("未映射字段已记入 skipped_items；确认可忽略或迁移到标准字段：{message}")
+                }
+                _ => format!("检查并修复：{message}"),
+            };
+            let priority = if code == "CONFLICT" { "P0" } else { "P2" };
+            suggestions.push(suggestion(priority, code, field, action));
+        }
+    }
+    if let Some(missing) = report
+        .get("missing_initial_values")
+        .and_then(Json::as_array)
+    {
+        for field in missing {
+            if let Some(name) = field.as_str() {
+                let already = suggestions.iter().any(|s| {
+                    s.get("field").and_then(Json::as_str) == Some(name)
+                        || s.get("action")
+                            .and_then(Json::as_str)
+                            .is_some_and(|a| a.contains(name))
+                });
+                if !already {
+                    suggestions.push(suggestion(
+                        "P2",
+                        "FILL_INITIAL_VALUE",
+                        name,
+                        format!("缺少初值 {name}；请补充或确认使用平台默认值"),
+                    ));
+                }
+            }
+        }
+    }
+    if suggestions.is_empty() {
+        suggestions.push(suggestion(
+            "P3",
+            "NO_ACTION",
+            "",
+            "未发现需修复项".to_string(),
+        ));
+    }
+    Json::Array(suggestions)
+}
+
+fn import_report_summary(report: &Json) -> Json {
+    let count = |key: &str| -> u64 {
+        report
+            .get(key)
+            .and_then(Json::as_array)
+            .map_or(0, |items| items.len() as u64)
+    };
+    Json::object(vec![
+        ("kind", report.get("kind").cloned().unwrap_or(Json::Null)),
+        (
+            "format_version",
+            report.get("format_version").cloned().unwrap_or(Json::Null),
+        ),
+        ("warnings", Json::from(count("warnings"))),
+        ("ignored_fields", Json::from(count("ignored_fields"))),
+        ("skipped_items", Json::from(count("skipped_items"))),
+        ("conflicts", Json::from(count("conflicts"))),
+        (
+            "missing_initial_values",
+            Json::from(count("missing_initial_values")),
+        ),
+        ("resources", Json::from(count("resources"))),
+        ("mapped_fields", Json::from(count("mapped_fields"))),
+    ])
 }
 
 fn issue(severity: &str, code: &str, entry_id: Option<&str>, message: impl Into<String>) -> Json {
@@ -2106,4 +2309,176 @@ pub fn write_export_json(ws: &Workspace, rel: &str, value: &Json) -> Result<Stri
     let target = ws.resolve_write(rel, ALLOWED_WRITE_PREFIXES)?;
     write_json_atomic(&target, value)?;
     Ok(rel.to_string())
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+
+    #[test]
+    fn world_card_import_report_is_deterministic_with_repair_suggestions() {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../spec/fixtures/world-card.v1.json"),
+        )
+        .unwrap();
+        let first = world_card::import_package(&bytes).unwrap();
+        let second = world_card::import_package(&bytes).unwrap();
+        assert_eq!(first.kind, "world");
+        let report = first.report.to_json();
+        assert_eq!(
+            report.to_json_string(),
+            second.report.to_json().to_json_string()
+        );
+        assert_eq!(
+            import_repair_suggestions(&report).to_json_string(),
+            import_repair_suggestions(&second.report.to_json()).to_json_string()
+        );
+        let summary = import_report_summary(&report);
+        assert_eq!(summary.get("kind").and_then(Json::as_str), Some("world"));
+        assert_eq!(summary.get("warnings").and_then(Json::as_u64), Some(0));
+    }
+
+    #[test]
+    fn warnings_become_actionable_repair_suggestions() {
+        let card = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"修复样本","description":"d","extensions":{"tavern_helper":{"scripts":["x"]}}}}"#;
+        let pkg = world_card::import_package(card.as_bytes()).unwrap();
+        let suggestions = import_repair_suggestions(&pkg.report.to_json());
+        let list = suggestions.as_array().unwrap();
+        assert!(
+            list.iter()
+                .any(|s| s.get("code").and_then(Json::as_str) == Some("IGNORED_RUNTIME_EXTENSION"))
+        );
+        assert!(
+            list.iter()
+                .all(|s| s.get("action").and_then(Json::as_str).is_some())
+        );
+    }
+
+    #[test]
+    fn external_export_fixtures_pass_author_tools_deterministically() {
+        let dir = crate::util::scratch_dir(&format!(
+            "weilan-mcp-import-fixtures-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let ws = Workspace::open(&dir).expect("workspace");
+        let router = ToolRouter::new(ws);
+        let ctx = RequestContext::new("test", "127.0.0.1", None);
+        let fixtures = [
+            (
+                include_str!("../../../../spec/fixtures/import/world-book-mcp-card-v2.json"),
+                "character_card_v2",
+                "v2",
+                "card:st-v2:闻溪",
+            ),
+            (
+                include_str!("../../../../spec/fixtures/import/world-book-mcp-card-v3.json"),
+                "character_card_v3",
+                "v3",
+                "card:st-v3:闻溪",
+            ),
+            (
+                include_str!("../../../../spec/fixtures/import/yongsheng-compat-card.json"),
+                "character_card_v3",
+                "v3",
+                "card:st-v3:修真世界模拟器（脱敏夹具）",
+            ),
+        ];
+        for (source, kind, version, card_id) in fixtures {
+            let card = world_core::json::parse_str(source).expect("fixture JSON");
+            let args = Json::object(vec![("card", card)]);
+            let parsed = router.call("parse_card", &args, &ctx).expect("parse_card");
+            assert_eq!(parsed.get("kind").and_then(Json::as_str), Some(kind));
+            assert_eq!(
+                parsed.get("format_version").and_then(Json::as_str),
+                Some(version)
+            );
+            assert_eq!(parsed.get("card_id").and_then(Json::as_str), Some(card_id));
+            let parsed_again = router
+                .call("parse_card", &args, &ctx)
+                .expect("parse_card repeat");
+            assert_eq!(parsed, parsed_again, "parse_card 同输入同输出");
+
+            let validated = router
+                .call("validate_card", &args, &ctx)
+                .expect("validate_card");
+            assert_eq!(validated.get("ok").and_then(Json::as_bool), Some(true));
+            assert_eq!(
+                validated.get("card_id").and_then(Json::as_str),
+                Some(card_id)
+            );
+
+            let normalized = router
+                .call("normalize_card", &args, &ctx)
+                .expect("normalize_card");
+            assert_eq!(
+                normalized.get("schema_version").and_then(Json::as_u64),
+                Some(1)
+            );
+            assert_eq!(
+                normalized.get("card_id").and_then(Json::as_str),
+                Some(card_id)
+            );
+            assert_eq!(
+                normalized.get("report_digest"),
+                parsed.get("report_digest"),
+                "parse_card 与 normalize_card 报告摘要一致"
+            );
+            let normalized_again = router
+                .call("normalize_card", &args, &ctx)
+                .expect("normalize_card repeat");
+            assert_eq!(normalized, normalized_again, "normalize_card 同输入同输出");
+
+            let report = router
+                .call("import_report", &args, &ctx)
+                .expect("import_report");
+            assert_eq!(
+                report
+                    .get("summary")
+                    .and_then(|s| s.get("kind"))
+                    .and_then(Json::as_str),
+                Some(kind)
+            );
+            assert_eq!(report.get("report_digest"), parsed.get("report_digest"));
+        }
+
+        let lorebook = world_core::json::parse_str(include_str!(
+            "../../../../spec/fixtures/import/world-book-mcp-lorebook.json"
+        ))
+        .expect("lorebook JSON");
+        let lore_args = Json::object(vec![("card", lorebook)]);
+        let report = router
+            .call("import_report", &lore_args, &ctx)
+            .expect("lorebook import_report");
+        assert_eq!(
+            report
+                .get("summary")
+                .and_then(|s| s.get("kind"))
+                .and_then(Json::as_str),
+            Some("lorebook")
+        );
+        let report_again = router
+            .call("import_report", &lore_args, &ctx)
+            .expect("lorebook import_report repeat");
+        assert_eq!(report, report_again);
+        let normalized = router
+            .call("normalize_card", &lore_args, &ctx)
+            .expect("lorebook normalize");
+        assert_eq!(
+            normalized.get("kind").and_then(Json::as_str),
+            Some("lorebook")
+        );
+        assert!(normalized.get("exportable_v3").is_some_and(Json::is_null));
+        assert_eq!(
+            normalized
+                .get("lorebooks")
+                .and_then(Json::as_array)
+                .map(|books| books.len()),
+            Some(1)
+        );
+    }
 }

@@ -51,6 +51,8 @@ pub struct PerfParams {
     pub max_variants_per_draft: usize,
     /// 低端设备 SNN 退路现状说明（非开关）：只记录当前能力，不伪称支持自动降级。
     pub snn_fallback_status: String,
+    /// M3.1-NEURON / M7-PERF-05：活跃 NPC 上限 / LOD / 分页 / 工作记忆预算。
+    pub lod: crate::higher::LodPolicy,
 }
 
 impl Default for PerfParams {
@@ -71,6 +73,7 @@ impl Default for PerfParams {
             knowledge_budget_ratio: 0.15,
             max_variants_per_draft: 5,
             snn_fallback_status: "无独立低端开关：仅可通过 SimConfig.max_active_core_neurons / focus_limit 降预算；RateField 始终全量背景。".to_string(),
+            lod: crate::higher::LodPolicy::default(),
         }
     }
 }
@@ -119,6 +122,7 @@ impl PerfParams {
         if self.max_variants_per_draft == 0 {
             return Err("max_variants_per_draft 必须 >= 1".to_string());
         }
+        self.lod.validate()?;
         Ok(())
     }
 
@@ -181,6 +185,7 @@ impl PerfParams {
             "snn_fallback_status".to_string(),
             Json::from(self.snn_fallback_status.clone()),
         );
+        obj.insert("lod".to_string(), self.lod.to_json());
         Json::Object(obj)
     }
 
@@ -222,6 +227,9 @@ impl PerfParams {
         params.max_variants_per_draft = u("max_variants_per_draft", params.max_variants_per_draft);
         if let Some(status) = obj.get("snn_fallback_status").and_then(Json::as_str) {
             params.snn_fallback_status = status.to_string();
+        }
+        if let Some(lod) = obj.get("lod") {
+            params.lod = crate::higher::LodPolicy::from_json(lod);
         }
         params
     }

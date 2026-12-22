@@ -1,0 +1,14 @@
+/* 脱敏的 SillyTavern 主题变量样本（仅用于 convert_silly_theme 兼容回归；不含外链与脚本） */
+:root {
+  --SmartThemeBodyColor: rgba(43, 43, 43, 0.9);
+  --SmartThemeBlurTintColor: rgb(247, 242, 231);
+  --SmartThemeBorderColor: rgba(156, 74, 26, 0.35);
+  --SmartThemeQuoteColor: rgb(255 250 240);
+  --SmartThemeUserMesBlurTintColor: rgba(79, 140, 255, 0.16);
+  --SmartThemeBotMesBlurTintColor: rgb(250, 245, 235);
+  --SmartThemeFontFamily: "Noto Serif SC", serif;
+  --SmartThemeUnmappedAnimation: fade 0.3s ease;
+  --SmartThemeBadUrl: url(https://evil.example/bg.png);
+  --SmartThemeGradient: linear-gradient(#fff, #000);
+  --SmartThemeBadScript: expression(alert(1));
+}

@@ -81,7 +81,8 @@ internal fun WorldScreen(state: WeilanState, onGoLibrary: () -> Unit) {
         it.str("persona_id") == state.sessionMeta?.str("persona_id")
     }?.str("name")?.ifBlank { null } ?: "未绑定人物"
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+    val pageScroll = rememberScrollState()
+    Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal = 14.dp).padding(bottom = 96.dp)) {
         Spacer(Modifier.height(8.dp))
         Notice(
             "此页由微澜维护：采纳候选后自动更新时间、地点、在场与事件。世界书里不需要重复写这些状态。",
@@ -93,10 +94,12 @@ internal fun WorldScreen(state: WeilanState, onGoLibrary: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SmallButton("刷新") { state.refreshCurrent() }
-            SmallButton("离线补算 60 分钟") { state.catchUp(60) }
-            SmallButton("离线补算 360 分钟") { state.catchUp(360) }
+            if (state.simEnabled) {
+                SmallButton("离线补算 60 分钟") { state.catchUp(60) }
+                SmallButton("离线补算 360 分钟") { state.catchUp(360) }
+            }
         }
-        if (state.catchupText.isNotBlank()) {
+        if (state.simEnabled && state.catchupText.isNotBlank()) {
             Text(
                 "最近一次补算：${state.catchupText}",
                 style = WeilanType.Caption, color = Teal,

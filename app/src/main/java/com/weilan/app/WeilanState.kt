@@ -40,6 +40,19 @@ data class TransportProfile(
     val temperature: Double?,
 )
 
+/** 单草稿最多 5 个候选（与 world-narrate::MAX_VARIANTS_PER_DRAFT 同口径）。 */
+const val MAX_VARIANTS_PER_DRAFT: Int = 5
+
+/** UI 层第一道闸：达到上限后不再发请求（内核仍会硬拒绝第 6 个候选）。 */
+fun canGenerateVariant(currentCount: Int): Boolean = currentCount < MAX_VARIANTS_PER_DRAFT
+
+/** 候选追加硬上限：绝不让本地列表超过 5 个。 */
+fun appendVariantWithinLimit(current: List<J.O>, added: J.O): List<J.O> =
+    if (current.size >= MAX_VARIANTS_PER_DRAFT) current else current + added
+
+/** 恢复草稿/会话时同样按上限截断。 */
+fun restoreVariantsWithinLimit(restored: List<J.O>): List<J.O> = restored.take(MAX_VARIANTS_PER_DRAFT)
+
 class WeilanState(val client: KernelClient) {
     private val main = Handler(Looper.getMainLooper())
     private val cancelFlag = AtomicBoolean(false)
@@ -294,7 +307,7 @@ class WeilanState(val client: KernelClient) {
         val slice = runCatching { client.call("get_state_slice", jObj("session_id" to jStr(id))) as J.O }.getOrNull()
         val active = runCatching { client.call("get_active_draft", jObj("session_id" to jStr(id))) as J.O }.getOrNull()
         val restoredDraft = active?.obj("draft")
-        val restoredVariants = active?.listOfObj("variants").orEmpty()
+        val restoredVariants = restoreVariantsWithinLimit(active?.listOfObj("variants").orEmpty())
         ui {
             currentSessionId = id
             sessionMeta = meta
@@ -394,7 +407,7 @@ class WeilanState(val client: KernelClient) {
         val slice = runCatching { client.call("get_state_slice", jObj("session_id" to jStr(id))) as J.O }.getOrNull()
         val active = runCatching { client.call("get_active_draft", jObj("session_id" to jStr(id))) as J.O }.getOrNull()
         val restoredDraft = active?.obj("draft")
-        val restoredVariants = active?.listOfObj("variants").orEmpty()
+        val restoredVariants = restoreVariantsWithinLimit(active?.listOfObj("variants").orEmpty())
         ui {
             currentSessionId = id; sessionMeta = meta; messages = msgs; events = evs
             worldView = slice
@@ -541,6 +554,10 @@ class WeilanState(val client: KernelClient) {
     }
 
     private fun generateNow(sid: String, did: String, continueVariantId: String?, playerInput: String) {
+        if (!canGenerateVariant(variants.size)) {
+            ui { error = "单草稿最多 5 个候选，请先提交选中候选或放弃草稿"; statusText = "已达候选上限（5）" }
+            return
+        }
         val profile = resolveProfile(sid)
         if (profile == null) {
             ui { error = "尚未配置连接档案，请到「设置 → 模型连接」创建并绑定"; retryDraftId = did; statusText = "等待连接档案" }
@@ -576,13 +593,13 @@ class WeilanState(val client: KernelClient) {
             val merged = linkedMapOf<String, J>().apply { putAll(req.v); put("continue_variant_id", jStr(continueVariantId)) }
             val variant = client.call("continue_message", J.O(merged)) as J.O
             ui {
-                variants = variants + variant; variantIndex = variants.size - 1
+                variants = appendVariantWithinLimit(variants, variant); variantIndex = variants.size - 1
                 retryDraftId = null; statusText = "已生成续写候选（未提交）"
             }
         } else {
             val variant = client.call("generate_variant", req) as J.O
             ui {
-                variants = variants + variant; variantIndex = variants.size - 1
+                variants = appendVariantWithinLimit(variants, variant); variantIndex = variants.size - 1
                 retryDraftId = null; statusText = "已生成候选（未提交世界状态）"
             }
         }
@@ -747,6 +764,10 @@ class WeilanState(val client: KernelClient) {
 
     fun catchUp(minutes: Long) {
         val sid = currentSessionId ?: return
+        if (!simEnabled) {
+            ui { error = "当前故事未启用世界推演，不能离线补算"; catchupText = ""; statusText = "未启用世界推演" }
+            return
+        }
         clearMessage()
         runBg {
             val res = client.call("catch_up", jObj("session_id" to jStr(sid), "epoch" to jLong(epoch), "elapsed_minutes" to jLong(minutes))) as J.O

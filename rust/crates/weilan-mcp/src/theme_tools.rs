@@ -576,7 +576,7 @@ fn convert_silly_theme(ws: &Workspace, args: &Json) -> Result<Json, McpError> {
             ]));
             continue;
         };
-        match normalize_silly_value(raw_value, kind) {
+        match normalize_silly_value(raw_value, kind, region, key) {
             Some(json_value) => {
                 // 用 world-theme 校验该分区 token，非法则列入 unsupported。
                 let mut candidate = tokens.clone();
@@ -695,24 +695,98 @@ enum TokenKind {
 
 fn silly_var_mapping(var: &str) -> Option<(&'static str, &'static str, TokenKind)> {
     let mapping = match var {
-        "--bg" | "--background" => ("app", "bg", TokenKind::Color),
-        "--text" | "--color" => ("app", "fg", TokenKind::Color),
+        "--bg" | "--background" | "--SmartThemeBlurTintColor" => ("app", "bg", TokenKind::Color),
+        "--text" | "--color" | "--SmartThemeBodyColor" => ("app", "fg", TokenKind::Color),
         "--accent" | "--primary" => ("button", "bg", TokenKind::Color),
         "--panel" => ("panel", "bg", TokenKind::Color),
         "--card" => ("card", "bg", TokenKind::Color),
-        "--panel-border" | "--border" => ("divider", "color", TokenKind::Color),
+        "--panel-border" | "--border" | "--SmartThemeBorderColor" => {
+            ("divider", "color", TokenKind::Color)
+        }
         "--name" => ("app", "accent", TokenKind::Color),
-        "--quote" => ("bubble_ai", "bg", TokenKind::Color),
-        "--bubble-user" => ("bubble_user", "bg", TokenKind::Color),
-        "--bubble-ai" => ("bubble_ai", "bg", TokenKind::Color),
+        "--quote" | "--SmartThemeQuoteColor" => ("bubble_ai", "bg", TokenKind::Color),
+        "--bubble-user" | "--SmartThemeUserMesBlurTintColor" => {
+            ("bubble_user", "bg", TokenKind::Color)
+        }
+        "--bubble-ai" | "--SmartThemeBotMesBlurTintColor" => ("bubble_ai", "bg", TokenKind::Color),
         "--radius" => ("radius", "md", TokenKind::Number),
-        "--font" => ("font", "sans", TokenKind::Text),
+        "--font" | "--SmartThemeFontFamily" | "--mainFontFamily" => {
+            ("font", "sans", TokenKind::Text)
+        }
         _ => return None,
     };
     Some(mapping)
 }
 
-fn normalize_silly_value(raw: &str, kind: TokenKind) -> Option<Json> {
+/// 把 `rgb(r,g,b)` / `rgba(r,g,b,a)` 归一为 `#RRGGBB` / `#RRGGBBAA`。
+/// 支持 0..=255 整数通道与百分比通道；alpha 支持 0..=1 小数或百分比。
+/// 不解析 CSS 表达式/变量/外链；任何越界或非法输入返回 None。
+fn parse_rgb_color(value: &str) -> Option<String> {
+    let v = value.trim();
+    let lower = v.to_ascii_lowercase();
+    let (inner, has_alpha) = if let Some(rest) = lower.strip_prefix("rgba(") {
+        (rest, true)
+    } else {
+        (lower.strip_prefix("rgb(")?, false)
+    };
+    let inner = inner.strip_suffix(')')?;
+    let parts: Vec<&str> = inner
+        .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if (has_alpha && parts.len() != 4) || (!has_alpha && parts.len() != 3) {
+        return None;
+    }
+    let mut channels: Vec<u8> = Vec::with_capacity(4);
+    for part in &parts[..3] {
+        let channel = if let Some(pct) = part.strip_suffix('%') {
+            let p: f64 = pct.parse().ok()?;
+            if !(0.0..=100.0).contains(&p) {
+                return None;
+            }
+            (p * 255.0 / 100.0).round() as u8
+        } else {
+            let n: f64 = part.parse().ok()?;
+            if !(0.0..=255.0).contains(&n) {
+                return None;
+            }
+            n.round() as u8
+        };
+        channels.push(channel);
+    }
+    let alpha: u8 = if has_alpha {
+        let part = parts[3];
+        let a: f64 = if let Some(pct) = part.strip_suffix('%') {
+            let p: f64 = pct.parse().ok()?;
+            if !(0.0..=100.0).contains(&p) {
+                return None;
+            }
+            p / 100.0
+        } else {
+            let n: f64 = part.parse().ok()?;
+            if !(0.0..=1.0).contains(&n) {
+                return None;
+            }
+            n
+        };
+        (a * 255.0).round() as u8
+    } else {
+        255
+    };
+    if !has_alpha || alpha == 255 {
+        Some(format!(
+            "#{:02X}{:02X}{:02X}",
+            channels[0], channels[1], channels[2]
+        ))
+    } else {
+        Some(format!(
+            "#{:02X}{:02X}{:02X}{:02X}",
+            channels[0], channels[1], channels[2], alpha
+        ))
+    }
+}
+
+fn normalize_silly_value(raw: &str, kind: TokenKind, region: &str, key: &str) -> Option<Json> {
     let value = raw.trim();
     let lower = value.to_ascii_lowercase();
     if lower.is_empty()
@@ -733,6 +807,9 @@ fn normalize_silly_value(raw: &str, kind: TokenKind) -> Option<Json> {
             let v = value.trim_matches(['"', '\'']);
             if v == "transparent" {
                 return Some(Json::from("transparent"));
+            }
+            if let Some(hex_color) = parse_rgb_color(v) {
+                return Some(Json::from(hex_color));
             }
             if let Some(hex) = v.strip_prefix('#') {
                 if hex.len() == 3 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -757,7 +834,12 @@ fn normalize_silly_value(raw: &str, kind: TokenKind) -> Option<Json> {
                 .map(Json::from)
         }
         TokenKind::Text => {
-            let v = value.trim_matches(['"', '\'']).trim();
+            let mut v = value.trim_matches(['"', '\'']).trim();
+            if region == "font" && key == "sans" {
+                // CSS 字体族列表只取首个字体名，保持主题 token 为单一可用字体。
+                v = v.split(',').next().unwrap_or(v).trim();
+                v = v.trim_matches(['"', '\'']).trim();
+            }
             if v.is_empty() || v.len() > 160 {
                 None
             } else {
@@ -1221,6 +1303,115 @@ mod tests {
         )
         .unwrap();
         assert_eq!(deleted.get("deleted").and_then(Json::as_bool), Some(true));
+        crate::util::remove_dir_best_effort(&dir);
+    }
+
+    #[test]
+    fn silly_theme_rgb_rgba_and_common_variables_are_deterministic() {
+        let (ws, dir) = temp_ws("rgb");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../spec/fixtures/silly-theme-sample.css");
+        let css = std::fs::read_to_string(&fixture).unwrap();
+        let args = Json::object(vec![
+            ("css", Json::from(css.clone())),
+            ("theme_id", Json::from("silly-rgb")),
+            ("name", Json::from("Silly RGB 样本")),
+        ]);
+        let first = convert_silly_theme(&ws, &args).unwrap();
+        let second = convert_silly_theme(&ws, &args).unwrap();
+        assert_eq!(
+            first.to_json_string(),
+            second.to_json_string(),
+            "同一输入必须产出确定结果"
+        );
+        let tokens = first.get("theme").and_then(|t| t.get("tokens")).unwrap();
+        assert_eq!(
+            tokens
+                .get("app")
+                .and_then(|a| a.get("fg"))
+                .and_then(Json::as_str),
+            Some("#2B2B2BE6")
+        );
+        assert_eq!(
+            tokens
+                .get("app")
+                .and_then(|a| a.get("bg"))
+                .and_then(Json::as_str),
+            Some("#F7F2E7")
+        );
+        assert_eq!(
+            tokens
+                .get("divider")
+                .and_then(|a| a.get("color"))
+                .and_then(Json::as_str),
+            Some("#9C4A1A59")
+        );
+        assert_eq!(
+            tokens
+                .get("bubble_user")
+                .and_then(|a| a.get("bg"))
+                .and_then(Json::as_str),
+            Some("#4F8CFF29")
+        );
+        assert_eq!(
+            tokens
+                .get("bubble_ai")
+                .and_then(|a| a.get("bg"))
+                .and_then(Json::as_str),
+            Some("#FAF5EB")
+        );
+        assert_eq!(
+            tokens
+                .get("font")
+                .and_then(|a| a.get("sans"))
+                .and_then(Json::as_str),
+            Some("Noto Serif SC")
+        );
+        let unsupported = first.get("unsupported").and_then(Json::as_array).unwrap();
+        let refused: Vec<String> = unsupported
+            .iter()
+            .filter_map(|u| u.get("var").and_then(Json::as_str))
+            .map(str::to_string)
+            .collect();
+        assert!(refused.contains(&"--SmartThemeBadUrl".to_string()));
+        assert!(refused.contains(&"--SmartThemeGradient".to_string()));
+        assert!(refused.contains(&"--SmartThemeBadScript".to_string()));
+        assert!(refused.contains(&"--SmartThemeUnmappedAnimation".to_string()));
+
+        // 转换结果应能通过 validate_theme 并可创建。
+        let theme = first.get("theme").unwrap().clone();
+        create_theme(
+            &ws,
+            &Json::object(vec![
+                ("theme_id", Json::from("silly-rgb")),
+                ("name", Json::from("Silly RGB 样本")),
+                ("tokens", theme.get("tokens").unwrap().clone()),
+            ]),
+        )
+        .unwrap();
+        let validated = validate_theme_tool(
+            &ws,
+            &Json::object(vec![("theme_id", Json::from("silly-rgb"))]),
+        )
+        .unwrap();
+        assert_eq!(
+            validated.get("ok").and_then(Json::as_bool),
+            Some(true),
+            "validate_theme 应通过：{validated:?}"
+        );
+        // 解析器边界：越界/缺参/百分比与空白。
+        assert_eq!(parse_rgb_color("rgb(0, 0, 0)"), Some("#000000".into()));
+        assert_eq!(
+            parse_rgb_color("rgba(255, 255, 255, 1)"),
+            Some("#FFFFFF".into())
+        );
+        assert_eq!(
+            parse_rgb_color("rgba(10 20 30 / 50%)"),
+            Some("#0A141E80".into())
+        );
+        assert_eq!(parse_rgb_color("rgb(256, 0, 0)"), None);
+        assert_eq!(parse_rgb_color("rgba(0,0,0)"), None);
+        assert_eq!(parse_rgb_color("rgb(var(--x),0,0)"), None);
         crate::util::remove_dir_best_effort(&dir);
     }
 }

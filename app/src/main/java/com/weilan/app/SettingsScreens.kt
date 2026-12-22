@@ -67,7 +67,7 @@ private fun SettingsHome(state: WeilanState, onOpen: (String) -> Unit) {
         Spacer(Modifier.height(8.dp))
         SettingGroup("模型连接") {
             SettingRow(
-                icon = "◈",
+                icon = "link",
                 title = conn?.str("name")?.ifBlank { null } ?: "还没有模型连接",
                 subtitle = if (conn != null) {
                     "${conn.str("api_base").orEmpty().take(28)} · ${conn.str("model").orEmpty()}"
@@ -76,7 +76,7 @@ private fun SettingsHome(state: WeilanState, onOpen: (String) -> Unit) {
                 onClick = { onOpen("connections") },
             )
             SettingRow(
-                icon = "＋",
+                icon = "plus",
                 title = "管理连接档案",
                 subtitle = "地址、模型、API Key 只存在本机",
                 onClick = { onOpen("connections") },
@@ -84,7 +84,7 @@ private fun SettingsHome(state: WeilanState, onOpen: (String) -> Unit) {
         }
         SettingGroup("阅读外观") {
             SettingRow(
-                icon = "◐",
+                icon = "theme",
                 title = "日光纸",
                 subtitle = "暖纸底 · 深墨字 · 强光下仍清楚",
                 trailing = { MetaChip("当前", active = true) },
@@ -93,7 +93,7 @@ private fun SettingsHome(state: WeilanState, onOpen: (String) -> Unit) {
             ThemeSwatches()
             BodySizePreview()
             SettingRow(
-                icon = "◑",
+                icon = "themeImport",
                 title = "导入主题",
                 subtitle = "兼容 SillyTavern CSS；只映射颜色与字体，不执行 JS",
                 onClick = { onOpen("themes") },
@@ -101,19 +101,19 @@ private fun SettingsHome(state: WeilanState, onOpen: (String) -> Unit) {
         }
         SettingGroup("数据") {
             SettingRow(
-                icon = "⇩",
+                icon = "download",
                 title = "导出备份",
                 subtitle = "当前故事聊天记录或整包备份（不含密钥）",
                 onClick = { onOpen("backup") },
             )
             SettingRow(
-                icon = "⇧",
+                icon = "upload",
                 title = "导入备份",
                 subtitle = "从系统文件选择器恢复备份；覆盖前会先列出冲突项",
                 onClick = { onOpen("backup") },
             )
             SettingRow(
-                icon = "▦",
+                icon = "storage",
                 title = "存储占用",
                 subtitle = "本机 · 由系统管理（卡、世界书、会话、设置）",
                 onClick = { onOpen("backup") },
@@ -121,13 +121,13 @@ private fun SettingsHome(state: WeilanState, onOpen: (String) -> Unit) {
         }
         SettingGroup("系统与关于") {
             SettingRow(
-                icon = "◎",
+                icon = "system",
                 title = "系统与关于",
                 subtitle = "系统挂件、内核契约版本与关于信息",
                 onClick = { onOpen("system") },
             )
             SettingRow(
-                icon = "§",
+                icon = "license",
                 title = "许可与第三方声明",
                 subtitle = "安装包内随附的第一方许可与第三方依赖正文",
                 onClick = { onOpen("licenses") },
@@ -176,7 +176,7 @@ private fun SettingRow(
         Box(
             Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(Paper),
             contentAlignment = Alignment.Center,
-        ) { Text(icon, fontSize = 13.sp, color = InkSoft) }
+        ) { LineGlyph(icon, InkSoft, Modifier.size(16.dp)) }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)

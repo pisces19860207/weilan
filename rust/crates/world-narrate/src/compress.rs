@@ -24,6 +24,10 @@ pub struct SummaryRequest {
 /// 摘要器接口：可注入 LLM 或确定性实现。
 pub trait SummaryCompactor {
     fn summarize(&self, request: &SummaryRequest) -> Result<String, LlmError>;
+    /// 摘要来源标识，写入 `MemorySummary.generator`（默认 `llm`）。
+    fn generator_name(&self) -> &'static str {
+        "llm"
+    }
 }
 
 /// 确定性摘要（不调用 LLM）：按消息角色拼接裁剪后的要点，保证离线可重生成。
@@ -38,6 +42,10 @@ impl Default for DeterministicCompactor {
 }
 
 impl SummaryCompactor for DeterministicCompactor {
+    fn generator_name(&self) -> &'static str {
+        "deterministic"
+    }
+
     fn summarize(&self, request: &SummaryRequest) -> Result<String, LlmError> {
         let mut lines = Vec::new();
         for message in &request.messages {
@@ -157,7 +165,7 @@ pub fn update_summary_after_commit(
         text,
         source_rev: Some(source_rev),
         created_at: now_iso8601(),
-        generator: "llm".to_string(),
+        generator: compactor.generator_name().to_string(),
     };
     match save.insert_summary(&summary) {
         Ok(()) => SummaryUpdateOutcome::Updated(summary),
@@ -176,7 +184,47 @@ pub fn regenerate_summary(
     update_summary_after_commit(save, compactor, session_id, source_rev, keep_recent)
 }
 
-/// 是否达到摘要更新阈值（消息总数超过最近窗口）。
+/// 已提交可用消息超过该阈值（>30 条）才自动触发摘要更新。
+pub const SUMMARY_TRIGGER_MESSAGES: usize = 30;
+/// 摘要更新时原文保留最近 12 条消息。
+pub const SUMMARY_KEEP_RECENT: usize = 12;
+
+/// 是否达到摘要更新阈值：已提交可用消息 >30 条（且超过保留窗口）。
 pub fn should_update_summary(total_usable_messages: usize, keep_recent: usize) -> bool {
-    total_usable_messages > keep_recent
+    total_usable_messages > SUMMARY_TRIGGER_MESSAGES.max(keep_recent)
+}
+
+/// 统计可进入上下文的消息数（included 且非 system）。
+pub fn usable_message_count(save: &world_store::SaveStore, session_id: &str) -> Option<usize> {
+    let messages = save.list_messages(session_id).ok()?;
+    Some(
+        messages
+            .iter()
+            .filter(|m| m.included_in_context && m.role != MessageRole::System)
+            .count(),
+    )
+}
+
+/// 回合提交后的自动摘要入口：仅当可用已提交消息 >30 条时更新摘要（保留最近 12 条）。
+/// 摘要失败不阻塞、不返回错误；返回是否本次实际写入了一条摘要。
+pub fn maybe_update_summary_after_commit(
+    save: &mut world_store::SaveStore,
+    compactor: &dyn SummaryCompactor,
+    session_id: &str,
+    source_rev: u64,
+) -> bool {
+    let usable = match save.list_messages(session_id) {
+        Ok(messages) => messages
+            .iter()
+            .filter(|m| m.included_in_context && m.role != MessageRole::System)
+            .count(),
+        Err(_) => return false,
+    };
+    if !should_update_summary(usable, SUMMARY_KEEP_RECENT) {
+        return false;
+    }
+    matches!(
+        update_summary_after_commit(save, compactor, session_id, source_rev, SUMMARY_KEEP_RECENT,),
+        SummaryUpdateOutcome::Updated(_)
+    )
 }

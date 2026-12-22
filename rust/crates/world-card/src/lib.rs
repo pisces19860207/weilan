@@ -378,6 +378,9 @@ fn import_card_value(
     source_block: Option<String>,
     base_dir: Option<&Path>,
 ) -> Result<ImportedPackage, CardError> {
+    if value.get("type").and_then(Json::as_str) == Some("world") {
+        return import_world_card_value(value, source, source_block);
+    }
     let spec = value.get("spec").and_then(Json::as_str);
     let (version, card_kind) = match spec {
         Some("chara_card_v2") => ("v2", "character_card_v2"),
@@ -403,6 +406,231 @@ fn import_card_value(
         }
     };
     normalize_card(value, version, card_kind, source, source_block, base_dir)
+}
+
+/// 导入微澜世界卡（`type: "world"`，`schema_version: 1`）。
+/// 世界卡不是角色卡：`kind` 固定为 `world`，原始世界配置保存在 `card.world_card`，
+/// `create_world` 见到 `card_kind == "world"` 会自动启用模拟与求生/系统实体。
+fn import_world_card_value(
+    value: &Json,
+    source: &str,
+    source_block: Option<String>,
+) -> Result<ImportedPackage, CardError> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| CardError::Validation("世界卡必须是 JSON 对象".to_string()))?;
+    let schema_version = match obj.get("schema_version") {
+        None => 1u64,
+        Some(v) => v.as_u64().unwrap_or(0),
+    };
+    if schema_version != 1 {
+        return Err(CardError::Validation(format!(
+            "不支持的世界卡 schema_version：{schema_version}（当前仅支持 1）"
+        )));
+    }
+    let world_id = obj
+        .get("world_id")
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CardError::Validation("世界卡缺少非空 world_id".to_string()))?;
+    if world_id
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(CardError::Validation(
+            "world_id 不能包含空白或控制字符".to_string(),
+        ));
+    }
+    let name = obj
+        .get("name")
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CardError::Validation("世界卡缺少非空 name".to_string()))?;
+    if let Some(mode) = obj.get("mode") {
+        if !mode.is_string() {
+            return Err(CardError::Validation("mode 必须是字符串".to_string()));
+        }
+    }
+    if let Some(entities) = obj.get("system_entities") {
+        if !entities.is_array() {
+            return Err(CardError::Validation(
+                "system_entities 必须是数组".to_string(),
+            ));
+        }
+    }
+    let card_id = format!("card:world:{world_id}");
+    let mut warnings = Vec::new();
+    let mut ignored_fields = Vec::new();
+    let mut skipped_items = Vec::new();
+    let mut missing_initial_values = Vec::new();
+    let mut mapped_fields: Vec<String> = Vec::new();
+    let mut mapped_entities = Vec::new();
+    mapped_fields.push("world_id -> identity.world_id".to_string());
+    mapped_fields.push("name -> identity.name".to_string());
+    mapped_fields.push("type -> world_card.type".to_string());
+    mapped_fields.push("schema_version -> schema_version".to_string());
+    for key in [
+        "mode",
+        "ruleset",
+        "initial_state",
+        "tick_config",
+        "system_entities",
+    ] {
+        if obj.contains_key(key) {
+            mapped_fields.push(format!("{key} -> world_card.{key}"));
+        }
+    }
+    for key in obj.keys() {
+        if !matches!(
+            key.as_str(),
+            "schema_version"
+                | "type"
+                | "world_id"
+                | "name"
+                | "mode"
+                | "ruleset"
+                | "initial_state"
+                | "tick_config"
+                | "system_entities"
+                | "description"
+                | "version"
+                | "tags"
+        ) {
+            ignored_fields.push(format!("$.{key}"));
+            skipped_items.push(format!("$.{key}"));
+            warnings.push(ImportWarning {
+                code: "IGNORED_WORLD_FIELD".to_string(),
+                field: format!("$.{key}"),
+                message: "世界卡未识别字段，已保留原始值但不参与引擎映射".to_string(),
+                ignored: true,
+            });
+        }
+    }
+    for key in ["mode", "ruleset", "initial_state", "tick_config"] {
+        if !obj.contains_key(key) {
+            missing_initial_values.push(key.to_string());
+            warnings.push(ImportWarning {
+                code: "MISSING_WORLD_FIELD".to_string(),
+                field: format!("world_card.{key}"),
+                message: format!("世界卡未提供 {key}，使用平台默认值"),
+                ignored: true,
+            });
+        }
+    }
+    if !obj
+        .get("system_entities")
+        .and_then(Json::as_array)
+        .is_some_and(|items| !items.is_empty())
+    {
+        missing_initial_values.push("system_entities".to_string());
+    }
+    let description = obj
+        .get("description")
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let tags = obj
+        .get("tags")
+        .cloned()
+        .unwrap_or_else(|| Json::Array(Vec::new()));
+    let raw_mode = obj
+        .get("mode")
+        .cloned()
+        .unwrap_or_else(|| Json::from("fictional"));
+    let raw_ruleset = obj
+        .get("ruleset")
+        .cloned()
+        .unwrap_or_else(|| Json::Object(Default::default()));
+    let raw_initial_state = obj
+        .get("initial_state")
+        .cloned()
+        .unwrap_or_else(|| Json::Object(Default::default()));
+    let raw_tick_config = obj
+        .get("tick_config")
+        .cloned()
+        .unwrap_or_else(|| Json::Object(Default::default()));
+    let raw_system_entities = obj
+        .get("system_entities")
+        .cloned()
+        .unwrap_or_else(|| Json::Array(Vec::new()));
+    let entity_count = raw_system_entities
+        .as_array()
+        .map_or(0, |items| items.len());
+    for index in 0..entity_count {
+        mapped_entities.push(format!("system_entity:{index}"));
+    }
+    mapped_entities.insert(0, format!("entity:{}", card_id));
+    let source_json = Json::object(vec![
+        ("format", Json::from("world_card")),
+        ("version", Json::from("v1")),
+        ("source", Json::from(source.to_string())),
+        (
+            "source_block",
+            source_block.clone().map(Json::from).unwrap_or(Json::Null),
+        ),
+    ]);
+    let identity = Json::object(vec![
+        ("card_id", Json::from(card_id.clone())),
+        ("name", Json::from(name.to_string())),
+        ("world_id", Json::from(world_id.to_string())),
+        ("age", Json::Null),
+        ("aliases", Json::Array(Vec::new())),
+    ]);
+    let psychology = Json::object(vec![("description", Json::from(description))]);
+    let static_layer = Json::Object(Default::default());
+    let world_card = Json::object(vec![
+        ("world_id", Json::from(world_id.to_string())),
+        ("name", Json::from(name.to_string())),
+        ("mode", raw_mode),
+        ("ruleset", raw_ruleset),
+        ("initial_state", raw_initial_state),
+        ("tick_config", raw_tick_config),
+        ("system_entities", raw_system_entities),
+    ]);
+    let mut mapped = BTreeMap::new();
+    mapped.insert("schema_version".to_string(), Json::from(1u32));
+    mapped.insert("role_type".to_string(), Json::from("world"));
+    mapped.insert("kind".to_string(), Json::from("world"));
+    mapped.insert("card_id".to_string(), Json::from(card_id.clone()));
+    mapped.insert("identity".to_string(), identity);
+    mapped.insert("psychology".to_string(), psychology);
+    mapped.insert("static_layer".to_string(), static_layer);
+    mapped.insert("world_card".to_string(), world_card);
+    mapped.insert("tags".to_string(), tags);
+    mapped.insert("source".to_string(), source_json);
+    let report = ImportReport {
+        card_id: card_id.clone(),
+        kind: "world".to_string(),
+        format_version: "world-v1".to_string(),
+        source: source.to_string(),
+        source_block,
+        warnings,
+        extracted_entities: 1 + entity_count as u32,
+        lore_count: 0,
+        requires_confirm: false,
+        mapped_fields,
+        mapped_entities,
+        ignored_fields,
+        converted_rules: Vec::new(),
+        skipped_items,
+        conflicts: Vec::new(),
+        missing_initial_values,
+        resources: Vec::new(),
+    };
+    Ok(ImportedPackage {
+        card_id,
+        kind: "world".to_string(),
+        format_version: "world-v1".to_string(),
+        source: source.to_string(),
+        source_block: report.source_block.clone(),
+        card: Json::Object(mapped),
+        lorebooks: Vec::new(),
+        assets: Vec::new(),
+        report,
+    })
 }
 
 /// 旧版 V1 角色卡识别：显式声明 `spec: "chara_card_v1"`，或没有 `spec` / `data`、
@@ -1880,5 +2108,182 @@ mod tests {
         assert_eq!(pkg.format_version, "lore-entry-v1");
         assert_eq!(pkg.card_id, "lorebook:lore-m1-tide");
         assert_eq!(pkg.report.unexplained_warnings(), 0);
+    }
+
+    #[test]
+    fn world_card_fixture_imports_as_world_kind() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/fixtures/world-card.v1.json");
+        let bytes = std::fs::read(&path).expect("读取世界卡夹具");
+        let pkg = import_package(&bytes).expect("世界卡导入");
+        assert_eq!(pkg.card_id, "card:world:canglan-001");
+        assert_eq!(pkg.kind, "world");
+        assert_eq!(pkg.format_version, "world-v1");
+        assert_eq!(
+            pkg.card.get("role_type").and_then(Json::as_str),
+            Some("world")
+        );
+        assert_eq!(
+            pkg.card
+                .get("identity")
+                .and_then(|v| v.get("name"))
+                .and_then(Json::as_str),
+            Some("苍蓝大陆·落难滩")
+        );
+        let world = pkg.card.get("world_card").expect("保留世界配置");
+        assert_eq!(world.get("mode").and_then(Json::as_str), Some("fictional"));
+        assert_eq!(
+            world
+                .get("ruleset")
+                .and_then(|v| v.get("module_id"))
+                .and_then(Json::as_str),
+            Some("canglan")
+        );
+        assert_eq!(
+            world
+                .get("initial_state")
+                .and_then(|v| v.get("location"))
+                .and_then(Json::as_str),
+            Some("南岸滩涂")
+        );
+        assert_eq!(
+            world
+                .get("tick_config")
+                .and_then(|v| v.get("focus_radius"))
+                .and_then(Json::as_u64),
+            Some(2)
+        );
+        assert_eq!(pkg.report.kind, "world");
+        assert_eq!(pkg.report.extracted_entities, 2);
+        assert!(
+            pkg.report
+                .mapped_entities
+                .contains(&"system_entity:0".to_string())
+        );
+        assert_eq!(pkg.report.missing_initial_values.len(), 0);
+        assert_eq!(pkg.report.unexplained_warnings(), 0);
+        // 同一输入重复导入结果确定性一致。
+        let again = import_package(&bytes).expect("再次导入");
+        assert_eq!(pkg, again);
+    }
+
+    #[test]
+    fn world_card_rejects_invalid_and_records_unknown_fields() {
+        let base = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/fixtures/world-card.v1.json"),
+        )
+        .expect("读取夹具");
+        let baseline = import_package(base.as_bytes()).expect("基准导入");
+        assert!(
+            !baseline
+                .report
+                .warnings
+                .iter()
+                .any(|w| w.code == "IGNORED_WORLD_FIELD")
+        );
+        let unknown = base.replacen(
+            "\"schema_version\": 1,",
+            "\"schema_version\": 1,\n  \"script_hook\": \"alert(1)\",",
+            1,
+        );
+        let pkg_with_unknown = import_package(unknown.as_bytes()).expect("未知字段仍可导入");
+        assert!(
+            pkg_with_unknown
+                .report
+                .warnings
+                .iter()
+                .any(|w| w.code == "IGNORED_WORLD_FIELD" && w.field == "$.script_hook")
+        );
+        assert!(
+            pkg_with_unknown
+                .report
+                .ignored_fields
+                .contains(&"$.script_hook".to_string())
+        );
+        assert_eq!(pkg_with_unknown.card_id, "card:world:canglan-001");
+        let bad_version = base.replacen("\"schema_version\": 1,", "\"schema_version\": 2,", 1);
+        let err = import_package(bad_version.as_bytes()).expect_err("版本不支持");
+        assert_eq!(err.code(), "VALIDATION");
+        let no_id = base.replacen("\"world_id\": \"canglan-001\",", "", 1);
+        let err = import_package(no_id.as_bytes()).expect_err("缺 world_id");
+        assert_eq!(err.code(), "VALIDATION");
+        assert!(err.to_string().contains("world_id"));
+    }
+
+    #[test]
+    fn world_book_mcp_exports_and_yongsheng_fixture_import_deterministically() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/fixtures/import");
+        for (file, expected_kind, expected_version, expected_card_id) in [
+            (
+                "world-book-mcp-card-v2.json",
+                "character_card_v2",
+                "v2",
+                "card:st-v2:闻溪",
+            ),
+            (
+                "world-book-mcp-card-v3.json",
+                "character_card_v3",
+                "v3",
+                "card:st-v3:闻溪",
+            ),
+            (
+                "yongsheng-compat-card.json",
+                "character_card_v3",
+                "v3",
+                "card:st-v3:修真世界模拟器（脱敏夹具）",
+            ),
+        ] {
+            let bytes = std::fs::read(dir.join(file)).expect("读取外部导出兼容夹具");
+            let pkg = import_package(&bytes).expect("V2/V3 兼容夹具应可导入");
+            assert_eq!(pkg.kind, expected_kind, "{file}");
+            assert_eq!(pkg.format_version, expected_version, "{file}");
+            assert_eq!(pkg.card_id, expected_card_id, "{file}");
+            assert_eq!(pkg.lorebooks.len(), 1, "{file} 内嵌世界书应保留");
+            assert_eq!(pkg.report.unexplained_warnings(), 0, "{file}");
+            let again = import_package(&bytes).expect("重复导入");
+            assert_eq!(pkg, again, "{file} 同输入同输出");
+        }
+
+        // 独立世界书：Tavo 形态（entries 为 uid 字典、key 为逗号串）走 ST World Info 兼容转换。
+        let lorebook_bytes =
+            std::fs::read(dir.join("world-book-mcp-lorebook.json")).expect("读取外部世界书夹具");
+        let first = import_lorebook_bytes(&lorebook_bytes).expect("世界书兼容夹具应可导入");
+        assert_eq!(first.kind, "lorebook");
+        assert_eq!(first.format_version, "st-worldinfo");
+        assert_eq!(first.card_id, "lorebook:新月港潮汐与船规（脱敏世界书）");
+        let normalized = &first.lorebooks[0];
+        let entries = normalized
+            .get("entries")
+            .and_then(Json::as_array)
+            .expect("归一化条目数组");
+        assert_eq!(entries.len(), 3);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.get("id").and_then(Json::as_str) == Some("201")
+                    && e.get("conditions")
+                        .and_then(|c| c.get("constant"))
+                        .and_then(Json::as_bool)
+                        == Some(true)),
+            "constant 条件应转换"
+        );
+        let ferry = entries
+            .iter()
+            .find(|e| e.get("id").and_then(Json::as_str) == Some("203"))
+            .expect("203 条目");
+        assert_eq!(
+            ferry.get("content").and_then(Json::as_str),
+            Some("船票价格随潮位变化：。")
+        );
+        assert_eq!(first.report.unexplained_warnings(), 0);
+        assert!(
+            first
+                .report
+                .warnings
+                .iter()
+                .any(|w| w.code == "STRIPPED_VARIABLE_MACRO")
+        );
+        let again = import_lorebook_bytes(&lorebook_bytes).expect("重复导入世界书");
+        assert_eq!(first, again);
     }
 }

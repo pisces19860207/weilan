@@ -305,6 +305,8 @@ pub struct NpcProfile {
     pub location: Option<String>,
     pub schedule: Vec<NpcScheduleSlot>,
     pub neuron_profile: NeuronTier,
+    /// 可选的男性身体/生理静态档案（世界书条目里的 `body_profile` 对象）。
+    pub body_profile: Option<Json>,
     pub extra: BTreeMap<String, Json>,
 }
 
@@ -613,8 +615,17 @@ pub fn parse_npc_entry(
             mapped_fields.push("neuron_profile".to_string());
         }
     }
+    profile.body_profile = structured
+        .as_ref()
+        .and_then(|obj| obj.get("body_profile"))
+        .filter(|v| v.is_object())
+        .cloned();
+    if profile.body_profile.is_some() {
+        mapped_fields.push("body_profile".to_string());
+    }
     if let Some(obj) = &structured {
         let known = [
+            "body_profile",
             "npc_id",
             "name",
             "age",
@@ -695,6 +706,9 @@ pub fn parse_npc_entry(
             .insert("social".to_string(), Json::Object(social_obj));
     }
     let mut psych = BTreeMap::new();
+    if let Some(body_profile) = &profile.body_profile {
+        card.body_profile = Some(body_profile.clone());
+    }
     if let Some(personality) = &profile.personality {
         psych.insert("personality".to_string(), Json::from(personality.clone()));
     }
@@ -1010,12 +1024,15 @@ pub struct NpcAutonomyContext {
 pub struct NpcAutonomyOptions {
     /// 随机日常事件间隔（世界分钟）；0 表示关闭随机风味事件。
     pub event_interval_minutes: u64,
+    /// 每 tick 活跃 NPC 上限（0 视为不限制；默认 64）。其余 NPC 留作背景 LOD。
+    pub max_active_npcs: usize,
 }
 
 impl Default for NpcAutonomyOptions {
     fn default() -> Self {
         Self {
             event_interval_minutes: 60,
+            max_active_npcs: 64,
         }
     }
 }
@@ -1157,12 +1174,29 @@ pub fn advance_npc_autonomy_with_readouts(
     let calendar = Calendar::default();
     let minute_of_day = calendar.minute_of_day(ctx.clock_minutes) as u32;
     let mut outcome = NpcAutonomyOutcome::default();
-    let npc_ids: Vec<String> = state
+    let mut npc_ids: Vec<String> = state
         .entities
         .iter()
         .filter(|(_, e)| e.get("role_type").and_then(Json::as_str) == Some("npc"))
         .map(|(id, _)| id.clone())
         .collect();
+    // M7-PERF-05：活跃 NPC 上限——先保证玩家同地点与有核心 readout 的 NPC 入选，
+    // 其余按实体 id 确定性补齐；未入选 NPC 保持背景 LOD，不推进日程也不改状态。
+    let limit = options.max_active_npcs;
+    if limit > 0 && npc_ids.len() > limit {
+        npc_ids.sort_by(|a, b| {
+            let score = |id: &String| {
+                let entity = state.entities.get(id);
+                let here = ctx.player_location.is_some()
+                    && entity.and_then(entity_location).as_deref()
+                        == ctx.player_location.as_deref();
+                let core = readouts.contains_key(id);
+                i64::from(here) * 4 + i64::from(core) * 2
+            };
+            score(b).cmp(&score(a)).then_with(|| a.cmp(b))
+        });
+        npc_ids.truncate(limit);
+    }
     if npc_ids.is_empty() {
         return Ok(outcome);
     }

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "role_type": "character",
+  "identity": {
+    "name": "脱敏体貌样本",
+    "age": null
+  },
+  "body_profile": {
+    "secondary_sex_characteristics": "肩背宽、体毛中等",
+    "genital_anatomy": {
+      "notes": "仅作结构示例，数值非真实人物"
+    },
+    "reproductive_health": "自述无手术史",
+    "urogenital_health": "久坐后偶有轻微不适",
+    "sensitivity": ["腰侧", "后颈"]
+  },
+  "physiology": {
+    "sleep": "入睡偏慢",
+    "energy": "晨间较好"
+  },
+  "anchor": {
+    "schema_version": 1,
+    "l1_tags": ["薄肌", "精瘦"],
+    "genitals": {
+      "details": "可选私密字段，缺项不编造"
+    }
+  },
+  "tags": ["脱敏夹具", "M2.1"]
+}

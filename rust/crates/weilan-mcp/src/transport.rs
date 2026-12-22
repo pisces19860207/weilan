@@ -340,6 +340,12 @@ impl HttpTransport {
         mut stream: TcpStream,
         peer: SocketAddr,
     ) -> Result<(), McpError> {
+        // Windows 上从非阻塞 listener accept 的 socket 可能继承非阻塞属性；
+        // 反代/分片写入时 headers 与 body 可能分两个 TCP 包到达，必须改回阻塞读，
+        // 否则第二次 read 立即 WouldBlock 被误判为 HTTP_BAD_REQUEST。
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
         let Some(request) = read_http_request(&mut stream) else {
             self.reject(
                 &mut stream,

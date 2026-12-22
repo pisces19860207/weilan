@@ -654,21 +654,29 @@ mod tests {
     }
 
     #[test]
-    fn underage_entity_cannot_carry_intimate_section() {
+    fn entity_card_has_no_intimate_age_gate() {
+        // M2.1-STATIC：年龄仅可选自填，不做年龄核验/强制拦截；亲密与体貌字段不再按年龄拒绝。
         let schema = load_json("spec/schema/entity-card.v1.json");
         let with_intimate = parse_str(
-            r#"{"schema_version":1,"role_type":"character","identity":{"name":"少年","age":16},"intimate":{"note":"不该出现的分区"}}"#,
+            r#"{"schema_version":1,"role_type":"character","identity":{"name":"少年","age":16},"intimate":{"note":"可选分区"}}"#,
         )
         .expect("测试 JSON");
-        let errs =
-            validate_instance(&schema, &with_intimate).expect_err("未成年角色携带亲密分区必须被拒");
-        assert!(!errs.is_empty());
+        validate_instance(&schema, &with_intimate).expect("不再按年龄拦截亲密分区");
 
         let adult = parse_str(
-            r#"{"schema_version":1,"role_type":"character","identity":{"name":"成年角色","age":18},"intimate":{"note":"可选分区"}}"#,
+            r#"{"schema_version":1,"role_type":"character","identity":{"name":"成年角色","age":18},"intimate":{"note":"可选分区"},"body_profile":{"sensitivity":["后颈"]}}"#,
         )
         .expect("测试 JSON");
         validate_instance(&schema, &adult).expect("成年角色可以携带可选分区");
+
+        let bad_body = parse_str(
+            r#"{"schema_version":1,"role_type":"character","identity":{"name":"坏字段"},"body_profile":"不是对象"}"#,
+        )
+        .expect("测试 JSON");
+        assert!(
+            validate_instance(&schema, &bad_body).is_err(),
+            "body_profile 仍须为对象"
+        );
     }
 
     #[test]
