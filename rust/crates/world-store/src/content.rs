@@ -1700,21 +1700,31 @@ fn collect_files(dir: &Path, root: &Path, out: &mut Vec<String>) -> Result<(), S
 }
 
 fn remove_stale_save(root: &Path, save_id: &str) -> Result<(), StoreError> {
+    remove_save_artifacts(root, save_id).map(|_| ())
+}
+
+/// 删除一个动态存档的 DB / sidecar / 快照目录，并返回相对根目录的已删文件清单。
+/// 只清理 `save_<save_id>.db*` 与 `snapshots/<save_id>/`，不触碰内容库与存档索引。
+pub(crate) fn remove_save_artifacts(root: &Path, save_id: &str) -> Result<Vec<String>, StoreError> {
     if validate_save_id(save_id).is_err() {
         return Err(StoreError::validation("save_id 非法"));
     }
-    for (path, _) in save_sidecar_files(root, save_id) {
+    let mut removed = Vec::new();
+    for (path, rel) in save_sidecar_files(root, save_id) {
         match fs::remove_file(&path) {
-            Ok(()) => {}
+            Ok(()) => removed.push(rel),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(StoreError::io(format!("清理旧存档失败：{err}"))),
         }
     }
     let snap_dir = snapshots_dir(root, save_id);
-    if snap_dir.exists() && !remove_dir_best_effort(&snap_dir) {
-        return Err(StoreError::io("清理旧快照失败"));
+    if snap_dir.exists() {
+        collect_files(&snap_dir, root, &mut removed)?;
+        if !remove_dir_best_effort(&snap_dir) {
+            return Err(StoreError::io("清理旧快照失败"));
+        }
     }
-    Ok(())
+    Ok(removed)
 }
 
 /// `Store::import_card` 的实现：动态存档 + 内容库 + 资产目录，任一步失败回收已落盘文件。

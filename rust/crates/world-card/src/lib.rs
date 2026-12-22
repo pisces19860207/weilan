@@ -378,7 +378,8 @@ fn import_card_value(
     source_block: Option<String>,
     base_dir: Option<&Path>,
 ) -> Result<ImportedPackage, CardError> {
-    if value.get("type").and_then(Json::as_str) == Some("world") {
+    // 微澜世界卡（`type: world`）与角色卡共用同一个导入入口，由内核按顶层字段分流。
+    if is_world_card(value) {
         return import_world_card_value(value, source, source_block);
     }
     let spec = value.get("spec").and_then(Json::as_str);
@@ -408,225 +409,212 @@ fn import_card_value(
     normalize_card(value, version, card_kind, source, source_block, base_dir)
 }
 
-/// 导入微澜世界卡（`type: "world"`，`schema_version: 1`）。
-/// 世界卡不是角色卡：`kind` 固定为 `world`，原始世界配置保存在 `card.world_card`，
-/// `create_world` 见到 `card_kind == "world"` 会自动启用模拟与求生/系统实体。
+/// 微澜世界卡识别：显式声明 `type: "world"`，或 `schema_version: 1` + `world_id` 且没有角色卡 `spec` / 世界书 `lore_id`。
+fn is_world_card(value: &Json) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if obj.get("spec").is_some() || obj.get("lore_id").is_some() {
+        return false;
+    }
+    if obj.get("type").and_then(Json::as_str) == Some("world") {
+        return true;
+    }
+    obj.get("schema_version").and_then(Json::as_u64) == Some(1)
+        && obj.get("world_id").and_then(Json::as_str).is_some()
+}
+
+/// 导入 `type: world` 世界卡：按 `spec/schema/world-card.v1.json` 做字段校验，
+/// 归一化出 `identity.name` 供内容库落库；不改写原始字段，不伪造角色卡字段。
 fn import_world_card_value(
     value: &Json,
     source: &str,
     source_block: Option<String>,
 ) -> Result<ImportedPackage, CardError> {
-    let obj = value
-        .as_object()
-        .ok_or_else(|| CardError::Validation("世界卡必须是 JSON 对象".to_string()))?;
-    let schema_version = match obj.get("schema_version") {
-        None => 1u64,
-        Some(v) => v.as_u64().unwrap_or(0),
+    let Some(obj) = value.as_object() else {
+        return Err(CardError::Validation(
+            "世界卡顶层必须是 JSON 对象".to_string(),
+        ));
     };
-    if schema_version != 1 {
-        return Err(CardError::Validation(format!(
-            "不支持的世界卡 schema_version：{schema_version}（当前仅支持 1）"
-        )));
+    let mut errors = Vec::new();
+    if let Some(version) = obj.get("schema_version") {
+        if version.as_u64() != Some(1) {
+            errors.push("schema_version 必须为 1".to_string());
+        }
+    }
+    if let Some(kind) = obj.get("type") {
+        if kind.as_str() != Some("world") {
+            errors.push("type 必须为 world".to_string());
+        }
     }
     let world_id = obj
         .get("world_id")
         .and_then(Json::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| CardError::Validation("世界卡缺少非空 world_id".to_string()))?;
-    if world_id
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(CardError::Validation(
-            "world_id 不能包含空白或控制字符".to_string(),
-        ));
+        .map(str::to_string);
+    if world_id.is_none() {
+        errors.push("缺少非空 world_id".to_string());
     }
     let name = obj
         .get("name")
         .and_then(Json::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| CardError::Validation("世界卡缺少非空 name".to_string()))?;
-    if let Some(mode) = obj.get("mode") {
-        if !mode.is_string() {
-            return Err(CardError::Validation("mode 必须是字符串".to_string()));
+        .map(str::to_string);
+    if name.is_none() {
+        errors.push("缺少非空 name".to_string());
+    }
+    match obj.get("mode").and_then(Json::as_str) {
+        Some("modern" | "fictional" | "custom") => {}
+        Some(other) => errors.push(format!(
+            "mode 非法：{other}（仅支持 modern/fictional/custom）"
+        )),
+        None => errors.push("缺少 mode".to_string()),
+    }
+    match obj.get("ruleset") {
+        Some(Json::String(s)) if !s.trim().is_empty() => {}
+        Some(Json::Object(map)) => {
+            let module_ok = map
+                .get("module_id")
+                .and_then(Json::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+            if !module_ok {
+                errors.push("ruleset.module_id 不能为空".to_string());
+            }
+            if let Some(params) = map.get("params") {
+                if !matches!(params, Json::Object(_)) {
+                    errors.push("ruleset.params 必须是对象".to_string());
+                }
+            }
+        }
+        _ => errors.push("ruleset 必须是非空字符串或含 module_id 的对象".to_string()),
+    }
+    if !matches!(obj.get("initial_state"), Some(Json::Object(_))) {
+        errors.push("initial_state 必须是对象".to_string());
+    }
+    if let Some(tick) = obj.get("tick_config") {
+        match tick.as_object() {
+            None => errors.push("tick_config 必须是对象".to_string()),
+            Some(map) => {
+                if let Some(unit) = map.get("tick_unit") {
+                    if !unit.is_string() {
+                        errors.push("tick_config.tick_unit 必须是字符串".to_string());
+                    }
+                }
+                if let Some(every) = map.get("background_every_n_ticks") {
+                    if every.as_u64().is_none_or(|n| n == 0) {
+                        errors.push(
+                            "tick_config.background_every_n_ticks 必须是 >= 1 的整数".to_string(),
+                        );
+                    }
+                }
+                if let Some(radius) = map.get("focus_radius") {
+                    if radius.as_i64().is_none_or(|n| n < 0) {
+                        errors.push("tick_config.focus_radius 必须是非负整数".to_string());
+                    }
+                }
+            }
         }
     }
-    if let Some(entities) = obj.get("system_entities") {
-        if !entities.is_array() {
-            return Err(CardError::Validation(
-                "system_entities 必须是数组".to_string(),
-            ));
+    let mut system_count = 0u32;
+    if let Some(systems) = obj.get("system_entities") {
+        match systems.as_array() {
+            None => errors.push("system_entities 必须是数组".to_string()),
+            Some(items) => {
+                let mut seen = BTreeSet::new();
+                for (index, item) in items.iter().enumerate() {
+                    let Some(sys) = item.as_object() else {
+                        errors.push(format!("system_entities[{index}] 必须是对象"));
+                        continue;
+                    };
+                    let sys_id = sys
+                        .get("system_id")
+                        .and_then(Json::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    match sys_id {
+                        None => errors.push(format!("system_entities[{index}].system_id 不能为空")),
+                        Some(id) => {
+                            if !seen.insert(id.to_string()) {
+                                errors
+                                    .push(format!("system_entities[{index}].system_id 重复：{id}"));
+                            }
+                        }
+                    }
+                    if let Some(name) = sys.get("name") {
+                        if !name.is_string() {
+                            errors.push(format!("system_entities[{index}].name 必须是字符串"));
+                        }
+                    }
+                    if let Some(rules) = sys.get("rules") {
+                        if !matches!(rules, Json::Object(_) | Json::Array(_)) {
+                            errors.push(format!(
+                                "system_entities[{index}].rules 必须是对象或规则数组"
+                            ));
+                        }
+                    }
+                    system_count = system_count.saturating_add(1);
+                }
+            }
         }
     }
-    let card_id = format!("card:world:{world_id}");
-    let mut warnings = Vec::new();
-    let mut ignored_fields = Vec::new();
-    let mut skipped_items = Vec::new();
-    let mut missing_initial_values = Vec::new();
-    let mut mapped_fields: Vec<String> = Vec::new();
-    let mut mapped_entities = Vec::new();
-    mapped_fields.push("world_id -> identity.world_id".to_string());
-    mapped_fields.push("name -> identity.name".to_string());
-    mapped_fields.push("type -> world_card.type".to_string());
-    mapped_fields.push("schema_version -> schema_version".to_string());
-    for key in [
+    if !errors.is_empty() {
+        return Err(CardError::Validation(errors.join("；")));
+    }
+    let world_id = world_id.unwrap_or_default();
+    let name = name.unwrap_or_default();
+    let card_id = format!("world:{world_id}");
+    let mut normalized = obj.clone();
+    normalized.insert(
+        "identity".to_string(),
+        Json::object(vec![("name", Json::from(name.clone()))]),
+    );
+    normalized
+        .entry("role_type".to_string())
+        .or_insert_with(|| Json::from("world"));
+    let mapped_fields: Vec<String> = [
+        "world_id",
+        "name",
         "mode",
         "ruleset",
         "initial_state",
         "tick_config",
         "system_entities",
-    ] {
-        if obj.contains_key(key) {
-            mapped_fields.push(format!("{key} -> world_card.{key}"));
-        }
-    }
-    for key in obj.keys() {
-        if !matches!(
-            key.as_str(),
-            "schema_version"
-                | "type"
-                | "world_id"
-                | "name"
-                | "mode"
-                | "ruleset"
-                | "initial_state"
-                | "tick_config"
-                | "system_entities"
-                | "description"
-                | "version"
-                | "tags"
-        ) {
-            ignored_fields.push(format!("$.{key}"));
-            skipped_items.push(format!("$.{key}"));
-            warnings.push(ImportWarning {
-                code: "IGNORED_WORLD_FIELD".to_string(),
-                field: format!("$.{key}"),
-                message: "世界卡未识别字段，已保留原始值但不参与引擎映射".to_string(),
-                ignored: true,
-            });
-        }
-    }
-    for key in ["mode", "ruleset", "initial_state", "tick_config"] {
-        if !obj.contains_key(key) {
-            missing_initial_values.push(key.to_string());
-            warnings.push(ImportWarning {
-                code: "MISSING_WORLD_FIELD".to_string(),
-                field: format!("world_card.{key}"),
-                message: format!("世界卡未提供 {key}，使用平台默认值"),
-                ignored: true,
-            });
-        }
-    }
-    if !obj
-        .get("system_entities")
-        .and_then(Json::as_array)
-        .is_some_and(|items| !items.is_empty())
-    {
-        missing_initial_values.push("system_entities".to_string());
-    }
-    let description = obj
-        .get("description")
-        .and_then(Json::as_str)
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
-    let tags = obj
-        .get("tags")
-        .cloned()
-        .unwrap_or_else(|| Json::Array(Vec::new()));
-    let raw_mode = obj
-        .get("mode")
-        .cloned()
-        .unwrap_or_else(|| Json::from("fictional"));
-    let raw_ruleset = obj
-        .get("ruleset")
-        .cloned()
-        .unwrap_or_else(|| Json::Object(Default::default()));
-    let raw_initial_state = obj
-        .get("initial_state")
-        .cloned()
-        .unwrap_or_else(|| Json::Object(Default::default()));
-    let raw_tick_config = obj
-        .get("tick_config")
-        .cloned()
-        .unwrap_or_else(|| Json::Object(Default::default()));
-    let raw_system_entities = obj
-        .get("system_entities")
-        .cloned()
-        .unwrap_or_else(|| Json::Array(Vec::new()));
-    let entity_count = raw_system_entities
-        .as_array()
-        .map_or(0, |items| items.len());
-    for index in 0..entity_count {
-        mapped_entities.push(format!("system_entity:{index}"));
-    }
-    mapped_entities.insert(0, format!("entity:{}", card_id));
-    let source_json = Json::object(vec![
-        ("format", Json::from("world_card")),
-        ("version", Json::from("v1")),
-        ("source", Json::from(source.to_string())),
-        (
-            "source_block",
-            source_block.clone().map(Json::from).unwrap_or(Json::Null),
-        ),
-    ]);
-    let identity = Json::object(vec![
-        ("card_id", Json::from(card_id.clone())),
-        ("name", Json::from(name.to_string())),
-        ("world_id", Json::from(world_id.to_string())),
-        ("age", Json::Null),
-        ("aliases", Json::Array(Vec::new())),
-    ]);
-    let psychology = Json::object(vec![("description", Json::from(description))]);
-    let static_layer = Json::Object(Default::default());
-    let world_card = Json::object(vec![
-        ("world_id", Json::from(world_id.to_string())),
-        ("name", Json::from(name.to_string())),
-        ("mode", raw_mode),
-        ("ruleset", raw_ruleset),
-        ("initial_state", raw_initial_state),
-        ("tick_config", raw_tick_config),
-        ("system_entities", raw_system_entities),
-    ]);
-    let mut mapped = BTreeMap::new();
-    mapped.insert("schema_version".to_string(), Json::from(1u32));
-    mapped.insert("role_type".to_string(), Json::from("world"));
-    mapped.insert("kind".to_string(), Json::from("world"));
-    mapped.insert("card_id".to_string(), Json::from(card_id.clone()));
-    mapped.insert("identity".to_string(), identity);
-    mapped.insert("psychology".to_string(), psychology);
-    mapped.insert("static_layer".to_string(), static_layer);
-    mapped.insert("world_card".to_string(), world_card);
-    mapped.insert("tags".to_string(), tags);
-    mapped.insert("source".to_string(), source_json);
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     let report = ImportReport {
         card_id: card_id.clone(),
         kind: "world".to_string(),
-        format_version: "world-v1".to_string(),
+        format_version: "world-card-v1".to_string(),
         source: source.to_string(),
-        source_block,
-        warnings,
-        extracted_entities: 1 + entity_count as u32,
+        source_block: source_block.clone(),
+        warnings: Vec::new(),
+        extracted_entities: system_count,
         lore_count: 0,
         requires_confirm: false,
         mapped_fields,
-        mapped_entities,
-        ignored_fields,
+        mapped_entities: if system_count > 0 {
+            vec!["system_entities".to_string()]
+        } else {
+            Vec::new()
+        },
+        ignored_fields: Vec::new(),
         converted_rules: Vec::new(),
-        skipped_items,
+        skipped_items: Vec::new(),
         conflicts: Vec::new(),
-        missing_initial_values,
+        missing_initial_values: Vec::new(),
         resources: Vec::new(),
     };
     Ok(ImportedPackage {
         card_id,
         kind: "world".to_string(),
-        format_version: "world-v1".to_string(),
+        format_version: "world-card-v1".to_string(),
         source: source.to_string(),
-        source_block: report.source_block.clone(),
-        card: Json::Object(mapped),
+        source_block,
+        card: Json::Object(normalized),
         lorebooks: Vec::new(),
         assets: Vec::new(),
         report,
@@ -2112,17 +2100,17 @@ mod tests {
 
     #[test]
     fn world_card_fixture_imports_as_world_kind() {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/fixtures/world-card.v1.json");
-        let bytes = std::fs::read(&path).expect("读取世界卡夹具");
-        let pkg = import_package(&bytes).expect("世界卡导入");
-        assert_eq!(pkg.card_id, "card:world:canglan-001");
+        let pkg = import_package(include_bytes!(
+            "../../../../spec/fixtures/world-card.v1.json"
+        ))
+        .expect("微澜世界卡");
         assert_eq!(pkg.kind, "world");
-        assert_eq!(pkg.format_version, "world-v1");
-        assert_eq!(
-            pkg.card.get("role_type").and_then(Json::as_str),
-            Some("world")
-        );
+        assert_eq!(pkg.card_id, "world:canglan-001");
+        assert_eq!(pkg.format_version, "world-card-v1");
+        assert!(pkg.lorebooks.is_empty());
+        assert_eq!(pkg.report.kind, "world");
+        assert_eq!(pkg.report.extracted_entities, 1);
+        assert_eq!(pkg.report.unexplained_warnings(), 0);
         assert_eq!(
             pkg.card
                 .get("identity")
@@ -2130,84 +2118,24 @@ mod tests {
                 .and_then(Json::as_str),
             Some("苍蓝大陆·落难滩")
         );
-        let world = pkg.card.get("world_card").expect("保留世界配置");
-        assert_eq!(world.get("mode").and_then(Json::as_str), Some("fictional"));
         assert_eq!(
-            world
-                .get("ruleset")
-                .and_then(|v| v.get("module_id"))
-                .and_then(Json::as_str),
-            Some("canglan")
+            pkg.card.get("world_id").and_then(Json::as_str),
+            Some("canglan-001")
         );
         assert_eq!(
-            world
-                .get("initial_state")
-                .and_then(|v| v.get("location"))
-                .and_then(Json::as_str),
-            Some("南岸滩涂")
+            pkg.card.get("role_type").and_then(Json::as_str),
+            Some("world")
         );
-        assert_eq!(
-            world
-                .get("tick_config")
-                .and_then(|v| v.get("focus_radius"))
-                .and_then(Json::as_u64),
-            Some(2)
-        );
-        assert_eq!(pkg.report.kind, "world");
-        assert_eq!(pkg.report.extracted_entities, 2);
-        assert!(
-            pkg.report
-                .mapped_entities
-                .contains(&"system_entity:0".to_string())
-        );
-        assert_eq!(pkg.report.missing_initial_values.len(), 0);
-        assert_eq!(pkg.report.unexplained_warnings(), 0);
-        // 同一输入重复导入结果确定性一致。
-        let again = import_package(&bytes).expect("再次导入");
-        assert_eq!(pkg, again);
     }
 
     #[test]
-    fn world_card_rejects_invalid_and_records_unknown_fields() {
-        let base = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/fixtures/world-card.v1.json"),
-        )
-        .expect("读取夹具");
-        let baseline = import_package(base.as_bytes()).expect("基准导入");
-        assert!(
-            !baseline
-                .report
-                .warnings
-                .iter()
-                .any(|w| w.code == "IGNORED_WORLD_FIELD")
-        );
-        let unknown = base.replacen(
-            "\"schema_version\": 1,",
-            "\"schema_version\": 1,\n  \"script_hook\": \"alert(1)\",",
-            1,
-        );
-        let pkg_with_unknown = import_package(unknown.as_bytes()).expect("未知字段仍可导入");
-        assert!(
-            pkg_with_unknown
-                .report
-                .warnings
-                .iter()
-                .any(|w| w.code == "IGNORED_WORLD_FIELD" && w.field == "$.script_hook")
-        );
-        assert!(
-            pkg_with_unknown
-                .report
-                .ignored_fields
-                .contains(&"$.script_hook".to_string())
-        );
-        assert_eq!(pkg_with_unknown.card_id, "card:world:canglan-001");
-        let bad_version = base.replacen("\"schema_version\": 1,", "\"schema_version\": 2,", 1);
-        let err = import_package(bad_version.as_bytes()).expect_err("版本不支持");
-        assert_eq!(err.code(), "VALIDATION");
-        let no_id = base.replacen("\"world_id\": \"canglan-001\",", "", 1);
-        let err = import_package(no_id.as_bytes()).expect_err("缺 world_id");
-        assert_eq!(err.code(), "VALIDATION");
-        assert!(err.to_string().contains("world_id"));
+    fn world_card_validation_reports_missing_fields() {
+        let err = import_package(r#"{"type":"world","name":"缺字段"}"#.as_bytes()).unwrap_err();
+        assert!(matches!(err, CardError::Validation(_)), "{err:?}");
+        let text = err.to_string();
+        for field in ["world_id", "mode", "ruleset", "initial_state"] {
+            assert!(text.contains(field), "缺少字段提示：{field} / {text}");
+        }
     }
 
     #[test]

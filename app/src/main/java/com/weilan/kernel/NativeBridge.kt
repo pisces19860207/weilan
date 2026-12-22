@@ -32,7 +32,7 @@ class KernelClient(private val rootDir: String) {
         throw KernelException(
             err?.str("code") ?: "IO",
             err?.str("message") ?: "内核调用失败",
-            err?.str("detail_message")?.takeIf { it.isNotBlank() } ?: err?.str("detail_code")
+            err?.str("detail_code")?.takeIf { it.isNotBlank() } ?: err?.str("detail_message")
         )
     }
 

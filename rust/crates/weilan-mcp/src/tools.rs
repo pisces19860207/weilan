@@ -973,9 +973,17 @@ impl ToolRouter {
             }
             let mut seen_ids = BTreeSet::new();
             let mut group_counts: BTreeMap<String, usize> = BTreeMap::new();
+            let mut key_entry_counts: BTreeMap<String, usize> = BTreeMap::new();
             for entry in &book.entries {
                 if let Some(group) = &entry.inclusion_group {
                     *group_counts.entry(group.clone()).or_insert(0) += 1;
+                }
+                let mut seen_keys = BTreeSet::new();
+                for key in entry.keys.iter().chain(entry.aliases.iter()) {
+                    let normalized = key.trim().to_lowercase();
+                    if !normalized.is_empty() && seen_keys.insert(normalized.clone()) {
+                        *key_entry_counts.entry(normalized).or_insert(0) += 1;
+                    }
                 }
             }
             for entry in &book.entries {
@@ -1117,6 +1125,22 @@ impl ToolRouter {
                             "DANGLING_INCLUSION_GROUP",
                             Some(&label(&entry.id)),
                             format!("包含组 {group} 只出现一次"),
+                        ));
+                    }
+                }
+            }
+            // M7-PERF-04：宽关键词会让递归检索命中面爆炸，提示作者收窄或拆分。
+            let total_entries = book.entries.len();
+            if total_entries >= 10 {
+                for (key, count) in &key_entry_counts {
+                    if *count >= 2 && count.saturating_mul(10) >= total_entries {
+                        issues.push(issue(
+                            "warning",
+                            "HOT_KEY",
+                            None,
+                            format!(
+                                "关键词「{key}」命中 {count}/{total_entries} 条（≥10%），递归检索成本可能显著上升"
+                            ),
                         ));
                     }
                 }
