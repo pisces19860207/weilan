@@ -2137,4 +2137,81 @@ mod tests {
             assert!(text.contains(field), "缺少字段提示：{field} / {text}");
         }
     }
+
+    #[test]
+    fn world_book_mcp_exports_and_yongsheng_fixture_import_deterministically() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/fixtures/import");
+        for (file, expected_kind, expected_version, expected_card_id) in [
+            (
+                "world-book-mcp-card-v2.json",
+                "character_card_v2",
+                "v2",
+                "card:st-v2:闻溪",
+            ),
+            (
+                "world-book-mcp-card-v3.json",
+                "character_card_v3",
+                "v3",
+                "card:st-v3:闻溪",
+            ),
+            (
+                "yongsheng-compat-card.json",
+                "character_card_v3",
+                "v3",
+                "card:st-v3:修真世界模拟器（脱敏夹具）",
+            ),
+        ] {
+            let bytes = std::fs::read(dir.join(file)).expect("读取外部导出兼容夹具");
+            let pkg = import_package(&bytes).expect("V2/V3 兼容夹具应可导入");
+            assert_eq!(pkg.kind, expected_kind, "{file}");
+            assert_eq!(pkg.format_version, expected_version, "{file}");
+            assert_eq!(pkg.card_id, expected_card_id, "{file}");
+            assert_eq!(pkg.lorebooks.len(), 1, "{file} 内嵌世界书应保留");
+            assert_eq!(pkg.report.unexplained_warnings(), 0, "{file}");
+            let again = import_package(&bytes).expect("重复导入");
+            assert_eq!(pkg, again, "{file} 同输入同输出");
+        }
+
+        // 独立世界书：Tavo 形态（entries 为 uid 字典、key 为逗号串）走 ST World Info 兼容转换。
+        let lorebook_bytes =
+            std::fs::read(dir.join("world-book-mcp-lorebook.json")).expect("读取外部世界书夹具");
+        let first = import_lorebook_bytes(&lorebook_bytes).expect("世界书兼容夹具应可导入");
+        assert_eq!(first.kind, "lorebook");
+        assert_eq!(first.format_version, "st-worldinfo");
+        assert_eq!(first.card_id, "lorebook:新月港潮汐与船规（脱敏世界书）");
+        let normalized = &first.lorebooks[0];
+        let entries = normalized
+            .get("entries")
+            .and_then(Json::as_array)
+            .expect("归一化条目数组");
+        assert_eq!(entries.len(), 3);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.get("id").and_then(Json::as_str) == Some("201")
+                    && e.get("conditions")
+                        .and_then(|c| c.get("constant"))
+                        .and_then(Json::as_bool)
+                        == Some(true)),
+            "constant 条件应转换"
+        );
+        let ferry = entries
+            .iter()
+            .find(|e| e.get("id").and_then(Json::as_str) == Some("203"))
+            .expect("203 条目");
+        assert_eq!(
+            ferry.get("content").and_then(Json::as_str),
+            Some("船票价格随潮位变化：。")
+        );
+        assert_eq!(first.report.unexplained_warnings(), 0);
+        assert!(
+            first
+                .report
+                .warnings
+                .iter()
+                .any(|w| w.code == "STRIPPED_VARIABLE_MACRO")
+        );
+        let again = import_lorebook_bytes(&lorebook_bytes).expect("重复导入世界书");
+        assert_eq!(first, again);
+    }
 }

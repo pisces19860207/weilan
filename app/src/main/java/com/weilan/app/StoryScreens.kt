@@ -77,12 +77,14 @@ internal fun StoryHomeScreen(
     }
     val scroll = rememberScrollState()
 
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 14.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 14.dp).padding(bottom = 96.dp)) {
         Spacer(Modifier.height(8.dp))
         if (state.sessionId != null) {
             val meta = state.sessionMeta
             val linkedCard = state.cards.firstOrNull { it.str("card_id") == meta?.str("card_id") }
             val cardName = linkedCard?.str("name")?.ifBlank { null }
+            // 同名时顶部只留角色标识，不再重复一次卡名；大号故事名只出现一次。
+            val headerLabel = if (cardName != null && cardName == state.title) "当前故事" else (cardName ?: "当前故事")
             val bookCount = state.loreBooks.count { it.str("card_id") == meta?.str("card_id") }
             val lastLine = state.messages.lastOrNull { m ->
                 val r = m.str("role") ?: ""
@@ -95,7 +97,7 @@ internal fun StoryHomeScreen(
                         AvatarBadge(cardName ?: state.title.ifBlank { "故" }, state.cardKind)
                         Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(cardName ?: "当前故事", style = WeilanType.UiTitleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(headerLabel, style = WeilanType.UiTitleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "$kindText · 第 ${state.epoch} 段 · 世界书 $bookCount 本",
                                 style = WeilanType.Meta, modifier = Modifier.padding(top = 2.dp),

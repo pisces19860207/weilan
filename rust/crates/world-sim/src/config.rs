@@ -56,6 +56,8 @@ pub struct SimConfig {
     /// 焦点集合内同时步进的小核心神经元预算（默认 4096 = 16 个 Large 256）。
     /// 这是焦点调度预算，不是低端降级开关；超出时按档位从高到低、同档 node_id 升序取舍。
     pub max_active_core_neurons: usize,
+    /// M3.1-NEURON / M7-PERF-05：每 tick 活跃 NPC 自治上限（默认 64；其余 NPC 留作背景 LOD，不参与本轮日程推进）。
+    pub max_active_npcs: usize,
 }
 
 impl Default for SimConfig {
@@ -84,6 +86,7 @@ impl Default for SimConfig {
             max_catch_up_ticks: 10_000,
             core: crate::core::CoreNeuronConfig::default(),
             max_active_core_neurons: 4_096,
+            max_active_npcs: 64,
         }
     }
 }
@@ -113,6 +116,9 @@ impl SimConfig {
         }
         if self.max_active_core_neurons == 0 {
             return Err("max_active_core_neurons 必须 >= 1".to_string());
+        }
+        if self.max_active_npcs == 0 {
+            return Err("max_active_npcs 必须 >= 1".to_string());
         }
         self.core.validate()?;
         Ok(())
@@ -208,6 +214,10 @@ impl SimConfig {
             "max_active_core_neurons".to_string(),
             Json::from_u64(self.max_active_core_neurons as u64),
         );
+        obj.insert(
+            "max_active_npcs".to_string(),
+            Json::from_u64(self.max_active_npcs as u64),
+        );
         obj.insert("core".to_string(), self.core.to_json());
         Json::Object(obj)
     }
@@ -249,6 +259,7 @@ impl SimConfig {
             "max_active_core_neurons",
             cfg.max_active_core_neurons as u64,
         ) as usize;
+        cfg.max_active_npcs = u("max_active_npcs", cfg.max_active_npcs as u64) as usize;
         if let Some(core) = obj.get("core") {
             cfg.core = crate::core::CoreNeuronConfig::from_json(core);
         }

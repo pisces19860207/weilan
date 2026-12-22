@@ -18,6 +18,10 @@ pub struct PhysiologyUpdateContext {
     pub ambient_temp_c_x10: i64,
     /// 玩家当前位置（同地点 NPC 的生理变化对玩家可见；否则 hidden）。
     pub player_location: Option<String>,
+    /// 是否处于睡眠（日常生理恢复）。
+    pub sleeping: bool,
+    /// 按实体给出的亲密刺激输入（世界模型事件输入，不由 LLM 直接改状态）。
+    pub intimate_stimuli: BTreeMap<String, i32>,
 }
 
 impl Default for PhysiologyUpdateContext {
@@ -27,6 +31,8 @@ impl Default for PhysiologyUpdateContext {
             activity: Activity::Rest,
             ambient_temp_c_x10: 200,
             player_location: None,
+            sleeping: false,
+            intimate_stimuli: BTreeMap::new(),
         }
     }
 }
@@ -120,6 +126,8 @@ pub fn update_physiology(
             dt_minutes: ctx.dt_minutes,
             activity: ctx.activity,
             ambient_temp_c_x10: ctx.ambient_temp_c_x10,
+            sleeping: ctx.sleeping,
+            intimate_stimulus: ctx.intimate_stimuli.get(&entity_id).copied().unwrap_or(0),
             ..PhysiologyInputs::default()
         };
         let stepped = science::step_physiology(&before, &inputs);

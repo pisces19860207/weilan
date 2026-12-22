@@ -29,6 +29,8 @@ pub fn dispatch(cmd: &str, args: &[String]) -> Option<i32> {
         "bench-sim" => Some(cmd_bench_sim(args)),
         "bench-store" => Some(cmd_bench_store(args)),
         "llm-drill" => Some(cmd_llm_drill(args)),
+        "headless-century" => Some(cmd_headless_century(args)),
+        "bench-neuron" => Some(cmd_bench_neuron(args)),
         _ => None,
     }
 }
@@ -980,4 +982,132 @@ fn run_llm_drill(args: &[String]) -> Result<Json, String> {
             ("cancelled", Json::from(err.code() == "LLM_CANCELLED")),
         ])),
     }
+}
+
+// ---------- M3.1 无头百年推演 / 神经元 LOD 压测 ----------
+
+fn cmd_headless_century(args: &[String]) -> i32 {
+    let parsed = match Args::parse(args, &["seed", "years", "lat", "altitude", "population"]) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("headless-century 参数错误：{e}");
+            return 2;
+        }
+    };
+    let seed = parsed.str("seed").unwrap_or("weilan-century");
+    let years = match parsed.usize_or("years", 100) {
+        Ok(v) => v as u32,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    let lat = parsed
+        .str("lat")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(300);
+    let altitude = parsed
+        .str("altitude")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(50);
+    let population = parsed
+        .str("population")
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(1200);
+    let cfg = world_sim::WorldLoopConfig {
+        lat_deg_x10: lat,
+        altitude_m: altitude,
+        initial_population: population,
+        ..world_sim::WorldLoopConfig::default()
+    };
+    let started = Instant::now();
+    let (state, days) = world_sim::run_world_loop(seed, &cfg, years);
+    let elapsed_ms = started.elapsed().as_millis();
+    let mut summary = world_sim::summarize_loop(seed, years, &cfg, &state);
+    if let Json::Object(obj) = &mut summary {
+        obj.insert("days_expected".to_string(), ju(days));
+    }
+    println!("{}", summary.to_json_string());
+    eprintln!("headless-century elapsed_ms={elapsed_ms} days={days}");
+    0
+}
+
+fn cmd_bench_neuron(args: &[String]) -> i32 {
+    let parsed = match Args::parse(args, &["n", "rounds", "active-limit"]) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("bench-neuron 参数错误：{e}");
+            return 2;
+        }
+    };
+    let n = match parsed.usize_or("n", 100_000) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    let rounds = match parsed.usize_or("rounds", 12) {
+        Ok(v) => v.max(1),
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    let mut policy = world_sim::LodPolicy::default();
+    if let Ok(limit) = parsed.usize_or("active-limit", policy.max_active_npcs) {
+        if limit > 0 {
+            policy.max_active_npcs = limit;
+        }
+    }
+    let cands: Vec<world_sim::NpcCandidate> = (0..n)
+        .map(|i| world_sim::NpcCandidate {
+            entity_id: format!("npc:{i:06}"),
+            location: format!("loc{}", i % 97),
+            distance_hops: (i % 9) as u8,
+            salience_milli: (i as i64 % 1000) - 500,
+            is_core: i % 10_000 == 0,
+        })
+        .collect();
+    let mut samples = Vec::new();
+    let mut active_count = 0usize;
+    let mut memory_len = 0usize;
+    let mut fingerprint = String::new();
+    for round in 0..rounds {
+        let mut memory = world_sim::WorkingMemory::new(policy.working_memory_slots);
+        let mut emotion = world_sim::EmotionField::new(policy.max_emotion_cells);
+        let graph = world_sim::RelationshipGraph::new(policy.max_graph_edges);
+        let started = Instant::now();
+        let hint = world_sim::neuron_tick_hint(
+            "bench-neuron",
+            &policy,
+            &cands,
+            Some("loc3"),
+            &mut memory,
+            &graph,
+            &mut emotion,
+            round as u64 + 1,
+            &[("npc:000001", 500)],
+        );
+        samples.push(us(started.elapsed().as_micros()));
+        active_count = hint.active_ids.len();
+        memory_len = memory.len();
+        fingerprint = format!(
+            "{}|{}",
+            hint.active_ids.first().cloned().unwrap_or_default(),
+            hint.focus_order.len()
+        );
+    }
+    let out = Json::object(vec![
+        ("n", ju(n as u64)),
+        ("rounds", ju(rounds as u64)),
+        ("active_limit", ju(policy.max_active_npcs as u64)),
+        ("active_count", ju(active_count as u64)),
+        ("working_memory_len", ju(memory_len as u64)),
+        ("lod_radius", ju(u64::from(policy.lod_radius))),
+        ("fingerprint", Json::from(fingerprint)),
+        ("stats", stats_json(&samples)),
+    ]);
+    println!("{}", out.to_json_string());
+    0
 }

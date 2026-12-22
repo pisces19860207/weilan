@@ -138,50 +138,43 @@ fn default_player_is_minimal_and_non_intimate() {
 }
 
 #[test]
-fn age_none_parses_but_rejects_intimate_content() {
-    // age = null 可解析（历史导入卡）
-    let raw =
-        parse_str(r#"{"role_type":"character","identity":{"name":"沈砚","age":null}}"#).unwrap();
+fn age_is_optional_and_intimate_fields_are_not_gated() {
+    // age = null 可解析（历史导入卡）；亲密字段不再被年龄强制拦截。
+    let raw = parse_str(
+        r#"{"role_type":"character","identity":{"name":"沈砚","age":null},"anchor":{"genitals":{"details":"描述"},"kinks":[{"name":"绑缚","weight":3,"role":"switch"}]}}"#,
+    )
+    .unwrap();
     let card = EntityCard::from_json(&raw).unwrap();
     assert_eq!(card.age(), None);
+    assert!(card.has_intimate_content());
     card.validate().unwrap();
 
-    // age=None + genitals → INTIMATE_REQUIRES_ADULT
-    let mut no_age = card.clone();
-    no_age.anchor = Some(anchor_json(&[], &[], Some("描述")));
-    assert_eq!(
-        no_age.validate().unwrap_err().code(),
-        codes::INTIMATE_REQUIRES_ADULT
-    );
-    // 通过 from_json 同样拒绝
-    let mut json = card.to_json();
-    json.get_mut("anchor").map(|_| ()).unwrap_or_else(|| {
-        if let Json::Object(obj) = &mut json {
-            obj.insert(
-                "anchor".to_string(),
-                parse_str(r#"{"genitals":{"details":"描述"}}"#).unwrap(),
-            );
-        }
-    });
-    assert_eq!(
-        EntityCard::from_json(&json).unwrap_err().code(),
-        codes::INTIMATE_REQUIRES_ADULT
-    );
+    // age 自填 17 也不做核验/强制拦截（仅保留数值，不做身份判断）。
+    let minor = parse_str(
+        r#"{"role_type":"character","identity":{"name":"自填年龄样本","age":17},"anchor":{"genitals":{"details":"描述"}}}"#,
+    )
+    .unwrap();
+    let parsed = EntityCard::from_json(&minor).unwrap();
+    assert_eq!(parsed.age(), Some(17));
+    parsed.validate().unwrap();
 
-    // age=17 + kinks → 拒绝
-    let mut minor = EntityCard::new_minimal(RoleType::Character, "少年", 17).unwrap();
-    minor.anchor = Some(anchor_json(&[], &[("绑缚", 3, "switch")], None));
-    assert_eq!(
-        minor.validate().unwrap_err().code(),
-        codes::INTIMATE_REQUIRES_ADULT
-    );
+    // 旧 intimate 字段：按兼容归一保留，不再因年龄拒绝。
+    let legacy = parse_str(
+        r#"{"role_type":"player","identity":{"name":"甲","age":15},"intimate":{"details":"x"}}"#,
+    )
+    .unwrap();
+    let legacy_card = EntityCard::from_json(&legacy).unwrap();
+    legacy_card.validate().unwrap();
+    let legacy_prefs = parse_str(
+        r#"{"role_type":"player","identity":{"name":"甲","age":15},"intimacy_preferences":{"boundaries":["不碰触"]}}"#,
+    )
+    .unwrap();
+    EntityCard::from_json(&legacy_prefs)
+        .unwrap()
+        .validate()
+        .unwrap();
 
-    // 未成年 + 非亲密 anchor（仅 l1/face）允许
-    let mut minor_ok = EntityCard::new_minimal(RoleType::Character, "少年", 17).unwrap();
-    minor_ok.anchor = Some(anchor_json(&["薄肌", "精瘦"], &[], None));
-    minor_ok.validate().unwrap();
-
-    // 成年 + 亲密允许
+    // 成年 + 亲密照常允许。
     let adult = card_with(
         "成年",
         18,
@@ -191,24 +184,38 @@ fn age_none_parses_but_rejects_intimate_content() {
     );
     assert!(adult.has_intimate_content());
     adult.validate().unwrap();
+}
 
-    // 旧 intimate 字段：未成年输入也拒绝
-    let legacy_minor = parse_str(
-        r#"{"role_type":"player","identity":{"name":"甲","age":15},"intimate":{"details":"x"}}"#,
+#[test]
+fn body_profile_is_optional_shared_and_roundtrips() {
+    let raw = parse_str(
+        r#"{"role_type":"character","identity":{"name":"岩","age":null},"body_profile":{"secondary_sex_characteristics":"肩宽、体毛偏多","genital_anatomy":{"length_cm":15},"reproductive_health":"无手术史","urogenital_health":"偶有久坐不适","sensitivity":["腰侧敏感"]}}"#,
     )
     .unwrap();
+    let card = EntityCard::from_json(&raw).unwrap();
+    let body = card.body_profile().expect("解析 body_profile");
     assert_eq!(
-        EntityCard::from_json(&legacy_minor).unwrap_err().code(),
-        codes::INTIMATE_REQUIRES_ADULT
+        body.get("reproductive_health").and_then(Json::as_str),
+        Some("无手术史")
     );
-    // 旧 intimacy_preferences 字段：未成年输入也拒绝
-    let legacy_prefs = parse_str(
-        r#"{"role_type":"player","identity":{"name":"甲","age":15},"intimacy_preferences":{"boundaries":["不碰触"]}}"#,
+    let roundtrip = card.to_json();
+    assert_eq!(
+        EntityCard::from_json(&roundtrip).unwrap().body_profile(),
+        card.body_profile()
+    );
+    // 缺项不编造：没有 body_profile 的旧卡保持 None。
+    let old = EntityCard::from_json(
+        &parse_str(r#"{"role_type":"npc","identity":{"name":"旧卡","age":null}}"#).unwrap(),
+    )
+    .unwrap();
+    assert!(old.body_profile().is_none());
+    let bad = parse_str(
+        r#"{"role_type":"npc","identity":{"name":"坏样本","age":null},"body_profile":"not-object"}"#,
     )
     .unwrap();
     assert_eq!(
-        EntityCard::from_json(&legacy_prefs).unwrap_err().code(),
-        codes::INTIMATE_REQUIRES_ADULT
+        EntityCard::from_json(&bad).unwrap_err().code(),
+        codes::VALIDATION
     );
 }
 
@@ -1415,6 +1422,25 @@ fn persona_snapshot_is_immutable_and_hash_locked() {
     // 快照哈希确定性
     let snapshot2 = PersonaSnapshot::from_persona(&persona).unwrap();
     assert_eq!(snapshot2.content_hash(), snapshot.content_hash());
+}
+
+#[test]
+fn body_profile_fixture_parses_and_matches_schema() {
+    let raw = fixture("character/body-profile.json");
+    let card = EntityCard::from_json(&raw).expect("脱敏体貌夹具应可解析");
+    card.validate().unwrap();
+    let body = card.body_profile().expect("body_profile 保留");
+    assert_eq!(
+        body.get("urogenital_health").and_then(Json::as_str),
+        Some("久坐后偶有轻微不适")
+    );
+    assert_eq!(card.age(), None, "年龄仅可选自填");
+    assert!(card.to_json().get("body_profile").is_some());
+    let schema_dir = format!("{}/../../../spec/schema", env!("CARGO_MANIFEST_DIR"));
+    let schema =
+        parse_str(&fs::read_to_string(format!("{schema_dir}/entity-card.v1.json")).unwrap())
+            .unwrap();
+    world_core::validate_instance(&schema, &raw).expect("body-profile 夹具符合 entity-card.v1");
 }
 
 #[test]

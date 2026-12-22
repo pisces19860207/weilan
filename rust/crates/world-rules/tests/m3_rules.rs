@@ -533,6 +533,7 @@ fn npc_autonomy_without_player_action_still_logs_events() {
         &ctx,
         &NpcAutonomyOptions {
             event_interval_minutes: 60,
+            ..NpcAutonomyOptions::default()
         },
     )
     .expect("NPC 自治");
@@ -606,6 +607,7 @@ fn physiology_update_is_bounded_and_does_not_invent_or_touch_static_profile() {
         activity: Activity::Moderate,
         ambient_temp_c_x10: 220,
         player_location: Some("码头".to_string()),
+        ..PhysiologyUpdateContext::default()
     };
     let out = update_physiology(&mut world, &ctx, None).expect("生理更新");
     assert_eq!(out.updated.len(), 1);
@@ -1052,4 +1054,150 @@ fn neuron_tier_parsing_and_core_readout_bias_inputs() {
     let out =
         settle_system_with_bias(&entity, &mut world, &ctx, &dedupe, 0).expect("settle_with_bias");
     assert_eq!(out.system_id, entity.system_id);
+}
+
+#[test]
+fn m21_dynamic_physiology_is_deterministic_bounded_and_replayable() {
+    use world_rules::science::{
+        AROUSAL_MAX, DISCOMFORT_MAX, ENERGY_MAX, ERECTION_MAX, POST_ORGASM_RECOVERY_MAX,
+        REFRACTORY_DEFAULT_MINUTES, REFRACTORY_MAX_MINUTES, SLEEP_DEBT_MAX,
+    };
+    let ctx = PhysiologyUpdateContext {
+        dt_minutes: 2,
+        activity: Activity::Moderate,
+        ambient_temp_c_x10: 220,
+        player_location: Some("码头".to_string()),
+        intimate_stimuli: BTreeMap::from([("player".to_string(), 100i32)]),
+        ..PhysiologyUpdateContext::default()
+    };
+    let seed_world = || {
+        let mut world = empty_world();
+        world.entities.insert(
+            "player".to_string(),
+            Json::object(vec![(
+                "dynamic_state",
+                Json::object(vec![("physiology", PhysiologyState::default().to_json())]),
+            )]),
+        );
+        world
+    };
+    let mut a = seed_world();
+    let mut b = seed_world();
+    let mut last = PhysiologyState::default();
+    let mut saw_orgasm = false;
+    for _ in 0..20 {
+        let out_a = update_physiology(&mut a, &ctx, None).expect("update a");
+        let out_b = update_physiology(&mut b, &ctx, None).expect("update b");
+        assert_eq!(out_a.events, out_b.events, "同输入同初态必须逐字复现");
+        assert_eq!(a.events, b.events, "事件日志可回放");
+        let after = out_a
+            .updated
+            .first()
+            .and_then(|r| PhysiologyState::from_json(&r.after))
+            .expect("after 可解析");
+        for (v, max) in [
+            (after.arousal, AROUSAL_MAX),
+            (after.erection, ERECTION_MAX),
+            (after.post_orgasm_recovery, POST_ORGASM_RECOVERY_MAX),
+            (after.energy, ENERGY_MAX),
+            (after.sleep_debt, SLEEP_DEBT_MAX),
+            (after.urinary_discomfort, DISCOMFORT_MAX),
+            (after.genital_discomfort, DISCOMFORT_MAX),
+        ] {
+            assert!((0..=max).contains(&v), "字段越界 {v} / {max}");
+        }
+        assert!((0..=REFRACTORY_MAX_MINUTES).contains(&after.refractory_minutes));
+        if after.refractory_minutes == REFRACTORY_DEFAULT_MINUTES {
+            saw_orgasm = true;
+            assert_eq!(after.post_orgasm_recovery, POST_ORGASM_RECOVERY_MAX);
+            assert_eq!(after.erection, 0);
+            assert_eq!(after.arousal, 10);
+        }
+        // 事件 after 与写回状态一致。
+        let event_after = out_a.events[0].get("after").cloned().expect("event after");
+        assert_eq!(
+            PhysiologyState::from_json(&event_after),
+            Some(after.clone())
+        );
+        last = after;
+    }
+    assert!(saw_orgasm, "持续刺激应触发高潮并有不应期");
+    assert!(
+        last.refractory_minutes < REFRACTORY_DEFAULT_MINUTES,
+        "不应期随时间递减"
+    );
+    // 睡眠恢复：精力上升、睡眠债下降，且仍完全确定。
+    let sleep_ctx = PhysiologyUpdateContext {
+        dt_minutes: 30,
+        sleeping: true,
+        ..PhysiologyUpdateContext::default()
+    };
+    let mut w = seed_world();
+    for _ in 0..4 {
+        update_physiology(&mut w, &sleep_ctx, None).expect("sleep update");
+    }
+    let p = w
+        .entities
+        .get("player")
+        .unwrap()
+        .get("dynamic_state")
+        .unwrap()
+        .get("physiology")
+        .unwrap()
+        .clone();
+    let after_sleep = PhysiologyState::from_json(&p).unwrap();
+    assert!(after_sleep.sleep_debt < PhysiologyState::default().sleep_debt);
+    assert!(after_sleep.energy > PhysiologyState::default().energy);
+}
+
+#[test]
+fn m21_npc_body_profile_maps_and_unknown_fields_are_reported() {
+    let raw = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/fixtures/sim/npcs.json"),
+    )
+    .expect("读取 npcs.json");
+    let modified = raw.replace(
+        "\"npc_id\": \"npc-linwan\",",
+        "\"npc_id\": \"npc-linwan\",\n        \"body_profile\": {\"sensitivity\": [\"后颈\"]},\n        \"favorite_tea\": \"碧螺春\",",
+    );
+    let book = world_lore::parse_lorebook(&parse_str(&modified).expect("json")).expect("book");
+    let e = book
+        .entries
+        .iter()
+        .find(|e| e.id.contains("linwan"))
+        .unwrap();
+    let parsed = parse_npc_entry("card:sim-fixture", &book.lore_id, e).expect("parse");
+    assert_eq!(
+        parsed
+            .profile
+            .body_profile
+            .as_ref()
+            .unwrap()
+            .get("sensitivity")
+            .and_then(Json::as_array)
+            .unwrap()[0],
+        Json::from("后颈")
+    );
+    assert!(
+        parsed
+            .report
+            .mapped_fields
+            .contains(&"body_profile".to_string())
+    );
+    assert_eq!(
+        parsed.report.unmapped_fields,
+        vec!["favorite_tea".to_string()]
+    );
+    assert!(parsed.profile.extra.contains_key("favorite_tea"));
+    assert_eq!(
+        parsed
+            .card
+            .body_profile
+            .as_ref()
+            .unwrap()
+            .get("sensitivity")
+            .and_then(Json::as_array)
+            .unwrap()[0],
+        Json::from("后颈")
+    );
 }

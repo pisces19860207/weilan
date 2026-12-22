@@ -491,6 +491,12 @@ fn generate_inner(
             ),
         ));
     }
+    if draft.variants.len() >= MAX_VARIANTS_PER_DRAFT {
+        return Err(NarrateError::validation(
+            "VARIANT_LIMIT_REACHED",
+            "单草稿最多 5 个候选；请提交当前候选或放弃草稿后再生成",
+        ));
+    }
     if let Some(busy) = save.busy_draft()? {
         if busy != draft_id {
             return Err(NarrateError::Busy("会话正在生成其他草稿".to_string()));
@@ -627,6 +633,9 @@ fn generate_inner(
         preview: final_preview,
     })
 }
+
+/// 单草稿硬性候选上限（Swipe/重生成/续写合计）：最多 5 个 variant。
+pub const MAX_VARIANTS_PER_DRAFT: usize = 5;
 
 /// 生成一个候选（Swipe / 首次生成）：追加 variant，不改世界状态 rev。
 pub fn generate_variant(

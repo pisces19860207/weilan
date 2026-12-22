@@ -773,6 +773,15 @@ pub const HEART_MIN: i32 = 30;
 pub const HEART_MAX: i32 = 220;
 pub const RESP_MIN: i32 = 4;
 pub const RESP_MAX: i32 = 60;
+/// M2.1 亲密/日常生理动态常量（全部为有界整数计时器，单位见名）。
+pub const AROUSAL_MAX: i32 = 100;
+pub const ERECTION_MAX: i32 = 100;
+pub const REFRACTORY_DEFAULT_MINUTES: i64 = 30;
+pub const REFRACTORY_MAX_MINUTES: i64 = 240;
+pub const POST_ORGASM_RECOVERY_MAX: i32 = 100;
+pub const ENERGY_MAX: i32 = 100;
+pub const SLEEP_DEBT_MAX: i32 = 100;
+pub const DISCOMFORT_MAX: i32 = 100;
 
 /// 活动强度档位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -818,6 +827,16 @@ pub struct PhysiologyState {
     pub body_temp_c_x10: i64,
     pub heart_rate: i32,
     pub respiration: i32,
+    /// 亲密生理：唤醒度 0..100、勃起度 0..100、不应期剩余分钟 0..240、高潮后恢复 0..100。
+    pub arousal: i32,
+    pub erection: i32,
+    pub refractory_minutes: i64,
+    pub post_orgasm_recovery: i32,
+    /// 日常生理：精力 0..100、睡眠债 0..100、泌尿不适 0..100、生殖器不适 0..100。
+    pub energy: i32,
+    pub sleep_debt: i32,
+    pub urinary_discomfort: i32,
+    pub genital_discomfort: i32,
     pub extra: BTreeMap<String, Json>,
 }
 
@@ -834,6 +853,14 @@ impl Default for PhysiologyState {
             body_temp_c_x10: TEMP_NORMAL_X10,
             heart_rate: 72,
             respiration: 14,
+            arousal: 0,
+            erection: 0,
+            refractory_minutes: 0,
+            post_orgasm_recovery: 0,
+            energy: 80,
+            sleep_debt: 10,
+            urinary_discomfort: 0,
+            genital_discomfort: 0,
             extra: BTreeMap::new(),
         }
     }
@@ -877,6 +904,44 @@ impl PhysiologyState {
                 RESP_MAX,
                 &mut clamped,
             ),
+            arousal: clamp_i32("arousal", self.arousal, 0, AROUSAL_MAX, &mut clamped),
+            erection: clamp_i32("erection", self.erection, 0, ERECTION_MAX, &mut clamped),
+            refractory_minutes: {
+                let v = self.refractory_minutes.clamp(0, REFRACTORY_MAX_MINUTES);
+                if v != self.refractory_minutes {
+                    clamped.push("refractory_minutes".to_string());
+                }
+                v
+            },
+            post_orgasm_recovery: clamp_i32(
+                "post_orgasm_recovery",
+                self.post_orgasm_recovery,
+                0,
+                POST_ORGASM_RECOVERY_MAX,
+                &mut clamped,
+            ),
+            energy: clamp_i32("energy", self.energy, 0, ENERGY_MAX, &mut clamped),
+            sleep_debt: clamp_i32(
+                "sleep_debt",
+                self.sleep_debt,
+                0,
+                SLEEP_DEBT_MAX,
+                &mut clamped,
+            ),
+            urinary_discomfort: clamp_i32(
+                "urinary_discomfort",
+                self.urinary_discomfort,
+                0,
+                DISCOMFORT_MAX,
+                &mut clamped,
+            ),
+            genital_discomfort: clamp_i32(
+                "genital_discomfort",
+                self.genital_discomfort,
+                0,
+                DISCOMFORT_MAX,
+                &mut clamped,
+            ),
             extra: self.extra.clone(),
         };
         (st, clamped)
@@ -909,6 +974,29 @@ impl PhysiologyState {
             "respiration".to_string(),
             Json::from(i64::from(self.respiration)),
         );
+        obj.insert("arousal".to_string(), Json::from(i64::from(self.arousal)));
+        obj.insert("erection".to_string(), Json::from(i64::from(self.erection)));
+        obj.insert(
+            "refractory_minutes".to_string(),
+            Json::from(self.refractory_minutes),
+        );
+        obj.insert(
+            "post_orgasm_recovery".to_string(),
+            Json::from(i64::from(self.post_orgasm_recovery)),
+        );
+        obj.insert("energy".to_string(), Json::from(i64::from(self.energy)));
+        obj.insert(
+            "sleep_debt".to_string(),
+            Json::from(i64::from(self.sleep_debt)),
+        );
+        obj.insert(
+            "urinary_discomfort".to_string(),
+            Json::from(i64::from(self.urinary_discomfort)),
+        );
+        obj.insert(
+            "genital_discomfort".to_string(),
+            Json::from(i64::from(self.genital_discomfort)),
+        );
         Json::Object(obj)
     }
 
@@ -929,6 +1017,14 @@ impl PhysiologyState {
                 "body_temp_c_x10" => state.body_temp_c_x10 = val.as_i64()?,
                 "heart_rate" => state.heart_rate = int?,
                 "respiration" => state.respiration = int?,
+                "arousal" => state.arousal = int?,
+                "erection" => state.erection = int?,
+                "refractory_minutes" => state.refractory_minutes = val.as_i64()?,
+                "post_orgasm_recovery" => state.post_orgasm_recovery = int?,
+                "energy" => state.energy = int?,
+                "sleep_debt" => state.sleep_debt = int?,
+                "urinary_discomfort" => state.urinary_discomfort = int?,
+                "genital_discomfort" => state.genital_discomfort = int?,
                 _ => {
                     extra.insert(key.clone(), val.clone());
                 }
@@ -951,6 +1047,10 @@ pub struct PhysiologyInputs {
     pub injury_delta: i32,
     pub bleeding_delta: i32,
     pub sleeping: bool,
+    /// 亲密刺激强度（0..=100；只由世界模型/输入事件给出，不由 LLM 直接写状态）。
+    pub intimate_stimulus: i32,
+    pub urinary_discomfort_delta: i32,
+    pub genital_discomfort_delta: i32,
 }
 
 impl Default for PhysiologyInputs {
@@ -964,6 +1064,9 @@ impl Default for PhysiologyInputs {
             injury_delta: 0,
             bleeding_delta: 0,
             sleeping: false,
+            intimate_stimulus: 0,
+            urinary_discomfort_delta: 0,
+            genital_discomfort_delta: 0,
         }
     }
 }
@@ -1047,6 +1150,62 @@ pub fn step_physiology(current: &PhysiologyState, inputs: &PhysiologyInputs) -> 
     let heart_v = heart.clamp(HEART_MIN, HEART_MAX);
     let resp_v = respiration.clamp(RESP_MIN, RESP_MAX);
 
+    // M2.1 亲密生理（确定性有界计时器）：刺激来自世界模型输入，非 LLM 直接改状态。
+    let stimulus = inputs.intimate_stimulus.clamp(0, 100);
+    let refractory_next = (current.refractory_minutes - dt).max(0);
+    let mut arousal_raw = i64::from(current.arousal) + i64::from(stimulus) / 2 - dt / 5;
+    let mut erection_raw = i64::from(current.erection);
+    let mut orgasm = false;
+    if refractory_next > 0 {
+        erection_raw = 0;
+        arousal_raw = arousal_raw.min(40);
+    } else if stimulus > 0 && arousal_raw > 20 {
+        erection_raw += i64::from(stimulus) / 2;
+    } else {
+        erection_raw -= dt / 4;
+    }
+    if refractory_next == 0 && stimulus >= 80 && arousal_raw >= 90 {
+        orgasm = true;
+        arousal_raw = 10;
+        erection_raw = 0;
+    }
+    let arousal_v = i32::try_from(arousal_raw)
+        .unwrap_or(AROUSAL_MAX)
+        .clamp(0, AROUSAL_MAX);
+    let erection_v = i32::try_from(erection_raw)
+        .unwrap_or(ERECTION_MAX)
+        .clamp(0, ERECTION_MAX);
+    let refractory_v = if orgasm {
+        REFRACTORY_DEFAULT_MINUTES
+    } else {
+        refractory_next
+    };
+    let recovery_v = if orgasm {
+        POST_ORGASM_RECOVERY_MAX
+    } else {
+        (current.post_orgasm_recovery - i32::try_from(dt / 2).unwrap_or(i32::MAX))
+            .clamp(0, POST_ORGASM_RECOVERY_MAX)
+    };
+
+    // 日常生理：精力跟随疲劳、睡眠债随清醒累积/睡眠偿还、不适按输入与脱水缓慢变化。
+    let energy_target = 100 - fatigue_v;
+    let energy_v = (current.energy + (energy_target - current.energy) / 10).clamp(0, ENERGY_MAX);
+    let sleep_debt_raw = if inputs.sleeping {
+        current.sleep_debt - i32::try_from(dt * 2).unwrap_or(i32::MAX)
+    } else {
+        current.sleep_debt + i32::try_from(dt / 10).unwrap_or(0)
+    };
+    let sleep_debt_v = sleep_debt_raw.clamp(0, SLEEP_DEBT_MAX);
+    let thirst_factor = if thirst_v >= 70 { dt / 10 } else { 0 };
+    let urinary_v = (current.urinary_discomfort
+        + inputs.urinary_discomfort_delta
+        + i32::try_from(thirst_factor).unwrap_or(0)
+        - i32::try_from(dt / 10).unwrap_or(0))
+    .clamp(0, DISCOMFORT_MAX);
+    let genital_v = (current.genital_discomfort + inputs.genital_discomfort_delta
+        - i32::try_from(dt / 10).unwrap_or(0))
+    .clamp(0, DISCOMFORT_MAX);
+
     let next = PhysiologyState {
         fatigue: fatigue_v,
         sleepiness: sleepiness_v,
@@ -1058,6 +1217,14 @@ pub fn step_physiology(current: &PhysiologyState, inputs: &PhysiologyInputs) -> 
         body_temp_c_x10: temp_v,
         heart_rate: heart_v,
         respiration: resp_v,
+        arousal: arousal_v,
+        erection: erection_v,
+        refractory_minutes: refractory_v,
+        post_orgasm_recovery: recovery_v,
+        energy: energy_v,
+        sleep_debt: sleep_debt_v,
+        urinary_discomfort: urinary_v,
+        genital_discomfort: genital_v,
         extra: current.extra.clone(),
     };
     let (state, clamped_fields) = next.clamped();
@@ -1088,6 +1255,24 @@ pub fn step_physiology(current: &PhysiologyState, inputs: &PhysiologyInputs) -> 
             HEART_MAX as f64,
             clamped_fields.iter().any(|f| f == "heart_rate"),
         ),
+        ScienceReadout::new(
+            "science.physiology.arousal",
+            "0-100",
+            Json::from(i64::from(state.arousal)),
+        )
+        .with_range(0.0, 100.0, clamped_fields.iter().any(|f| f == "arousal")),
+        ScienceReadout::new(
+            "science.physiology.erection",
+            "0-100",
+            Json::from(i64::from(state.erection)),
+        )
+        .with_range(0.0, 100.0, clamped_fields.iter().any(|f| f == "erection")),
+        ScienceReadout::new(
+            "science.physiology.energy",
+            "0-100",
+            Json::from(i64::from(state.energy)),
+        )
+        .with_range(0.0, 100.0, clamped_fields.iter().any(|f| f == "energy")),
     ];
     PhysiologyOutcome {
         state,

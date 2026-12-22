@@ -1,0 +1,102 @@
+{
+  "spec": "chara_card_v3",
+  "spec_version": "3.0",
+  "data": {
+    "avatar": null,
+    "name": "修真世界模拟器（脱敏夹具）",
+    "description": "以修真宗门与坊市为背景的经营式世界卡；本夹具只保留结构，不含原卡正文。",
+    "first_mes": "山门钟响，你在坊市口醒来，远处有弟子御剑掠过。",
+    "personality": "",
+    "scenario": "",
+    "mes_example": "<START>\n{{user}}: 今日坊市行情如何？\n{{char}}: 灵石紧俏，丹药尚可。",
+    "creator_notes": "由「永生」卡结构脱敏抽取的 V3 兼容夹具。",
+    "system_prompt": "保持修真世界的日常运转叙事。",
+    "post_history_instructions": "不改写既定设定。",
+    "alternate_greetings": [
+      "你推开客栈木窗，山雾未散，坊市已经开张。"
+    ],
+    "character_book": {
+      "tavo_spec": "lorebook",
+      "tavo_spec_version": 2,
+      "name": "修真世界设定（脱敏）",
+      "entries": [
+        {
+          "keys": [
+            "宗门",
+            "山门"
+          ],
+          "content": "山门位于云脉之上，外门弟子每日晨钟后开始早课。",
+          "extensions": {},
+          "enabled": true,
+          "use_regex": false,
+          "insertion_order": 20,
+          "id": 301,
+          "name": "山门",
+          "comment": "初始化设定",
+          "selective": false,
+          "case_sensitive": false,
+          "constant": true,
+          "position": "before_char",
+          "display_index": 0
+        },
+        {
+          "keys": [
+            "坊市",
+            "灵石"
+          ],
+          "content": "坊市以灵石交易，丹药与符箓的价格随季节波动。",
+          "extensions": {},
+          "enabled": true,
+          "use_regex": false,
+          "insertion_order": 10,
+          "id": 302,
+          "name": "坊市",
+          "comment": "经济设定",
+          "selective": false,
+          "case_sensitive": false,
+          "constant": false,
+          "position": "before_char",
+          "display_index": 1
+        },
+        {
+          "keys": [
+            "旧档"
+          ],
+          "content": "这一条在导出时已停用。",
+          "extensions": {},
+          "enabled": false,
+          "use_regex": false,
+          "insertion_order": 5,
+          "id": 303,
+          "name": "旧档",
+          "comment": "停用示例",
+          "selective": false,
+          "case_sensitive": false,
+          "constant": false,
+          "position": "after_char",
+          "display_index": 2
+        }
+      ]
+    },
+    "tags": [
+      "兼容夹具",
+      "世界卡"
+    ],
+    "creator": "fixture",
+    "character_version": "2.0",
+    "nickname": null,
+    "creator_notes_multilingual": null,
+    "source": null,
+    "group_only_greetings": null,
+    "creation_date": 0,
+    "modification_date": 0,
+    "extensions": {
+      "regex_scripts": [
+        {
+          "id": "stub",
+          "scriptName": "不执行的旧脚本"
+        }
+      ]
+    }
+  }
+}

@@ -979,7 +979,7 @@ private fun PersonasTab(state: WeilanState) {
 
     Column(Modifier.padding(vertical = 4.dp)) {
         Notice(
-            "人物只定义「我是谁」，不替角色做决定；亲密分区未满 18 岁会被直接拒绝。",
+            "人物只定义「我是谁」，不替角色做决定；体貌与生理分区可留空，未填写不会自动编造。",
             tone = "teal",
         )
         Row(
@@ -1068,17 +1068,16 @@ private fun PersonasTab(state: WeilanState) {
                     }
                     if (opened) {
                         Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
-                        Column(Modifier.padding(12.dp)) {
-                            WeilanField(editJson, { editJson = it }, "Persona 完整档案（JSON）", minLines = 8, maxLines = 14)
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                SecondaryButton("取消", modifier = Modifier.weight(1f)) { selected = null }
-                                PrimaryButton("保存并收起", enabled = !state.busy, modifier = Modifier.weight(1.5f), onClick = {
-                                    state.savePersonaJson(editJson)
-                                    selected = null
-                                })
-                            }
-                        }
+                        PersonaEditor(
+                            editJson = editJson,
+                            onChange = { editJson = it },
+                            busy = state.busy,
+                            onCancel = { selected = null },
+                            onSave = {
+                                state.savePersonaJson(editJson)
+                                selected = null
+                            },
+                        )
                     }
                 }
             }
@@ -1109,4 +1108,116 @@ private fun loreScopeLabel(scope: String?): String = when (scope) {
     "global" -> "全局"
     "persona" -> "人物"
     else -> "随卡"
+}
+
+private fun cardFieldText(root: String, field: String): String = runCatching {
+    val obj = JJson.parse(root) as? J.O ?: return ""
+    obj.obj("card")?.get(field)?.json() ?: ""
+}.getOrElse { "" }
+
+private fun withCardField(root: String, field: String, raw: String): String {
+    val parsed = JJson.parse(root) as? J.O ?: throw IllegalArgumentException("档案必须是 JSON 对象")
+    val card = parsed.obj("card") ?: throw IllegalArgumentException("档案缺少 card 对象")
+    val next = LinkedHashMap(card.v)
+    val text = raw.trim()
+    if (text.isEmpty()) next.remove(field) else next[field] = JJson.parse(text)
+    val rootMap = LinkedHashMap(parsed.v)
+    rootMap["card"] = J.O(next)
+    return J.O(rootMap).json()
+}
+
+private fun rootFieldText(root: String, field: String): String = runCatching {
+    val obj = JJson.parse(root) as? J.O ?: return ""
+    val v = obj[field] ?: return ""
+    if (v is J.A && v.v.isEmpty()) "" else v.json()
+}.getOrElse { "" }
+
+private fun withRootField(root: String, field: String, raw: String): String {
+    val parsed = JJson.parse(root) as? J.O ?: throw IllegalArgumentException("档案必须是 JSON 对象")
+    val next = LinkedHashMap(parsed.v)
+    val text = raw.trim()
+    if (text.isEmpty()) next.remove(field) else next[field] = JJson.parse(text)
+    return J.O(next).json()
+}
+
+@Composable
+private fun PersonaEditor(
+    editJson: String,
+    onChange: (String) -> Unit,
+    busy: Boolean,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+) {
+    var openSection by remember { mutableStateOf("body") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var bodyText by remember(editJson) { mutableStateOf(cardFieldText(editJson, "body_profile")) }
+    var privateText by remember(editJson) { mutableStateOf(rootFieldText(editJson, "private_fields")) }
+
+    Column(Modifier.padding(12.dp)) {
+        Text("分区编辑（点标题展开/收起）", style = WeilanType.CaptionStrong)
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallButton("体貌与生理", selected = openSection == "body") {
+                openSection = if (openSection == "body") "" else "body"
+            }
+            SmallButton("仅本地私密", selected = openSection == "private") {
+                openSection = if (openSection == "private") "" else "private"
+            }
+            SmallButton("完整档案 JSON", selected = openSection == "json") {
+                openSection = if (openSection == "json") "" else "json"
+            }
+        }
+        errorText?.let {
+            Text(it, style = WeilanType.Caption, color = Color(0xFFB3261E), modifier = Modifier.padding(top = 6.dp))
+        }
+        if (openSection == "body") {
+            Text(
+                "体貌与生理（可选）：第二性征、解剖、生殖/泌尿健康、敏感度等。未填写就留空，不会自动补造；不确定的字段请留空，不要按书本猜测。",
+                style = WeilanType.Caption, color = InkSoft, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp),
+            )
+            if (bodyText.isBlank()) {
+                Text("当前未填写：保持空白即可，不会影响保存。", style = WeilanType.Meta, color = InkSoft)
+            }
+            WeilanField(bodyText, {
+                bodyText = it
+                errorText = null
+                runCatching { withCardField(editJson, "body_profile", it) }
+                    .onSuccess { updated -> onChange(updated) }
+                    .onFailure { e -> errorText = "体貌与生理格式有误：${e.message ?: "请检查花括号与引号"}" }
+            }, "体貌与生理（JSON 对象）", minLines = 5, maxLines = 10, placeholder = "留空表示未填写，不编造")
+        }
+        if (openSection == "private") {
+            Text(
+                "仅本地私密字段：填写要留在本机、不上传云端的字段路径（JSON 数组，例如 [\"card.anchor.genitals\"]）。留空表示没有额外的仅本地字段。",
+                style = WeilanType.Caption, color = InkSoft, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp),
+            )
+            if (privateText.isBlank()) {
+                Text("当前未填写：没有额外的仅本地字段。", style = WeilanType.Meta, color = InkSoft)
+            }
+            WeilanField(privateText, {
+                privateText = it
+                errorText = null
+                runCatching { withRootField(editJson, "private_fields", it) }
+                    .onSuccess { updated -> onChange(updated) }
+                    .onFailure { e -> errorText = "仅本地字段格式有误：${e.message ?: "应为 JSON 数组"}" }
+            }, "仅本地字段路径（JSON 数组）", minLines = 3, maxLines = 6, placeholder = "留空表示无")
+        }
+        if (openSection == "json") {
+            WeilanField(editJson, {
+                onChange(it)
+                errorText = null
+                runCatching { JJson.parse(it) }
+                    .onFailure { e -> errorText = "JSON 格式有误：${e.message ?: "请检查括号与引号"}" }
+            }, "Persona 完整档案（JSON）", minLines = 8, maxLines = 14)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            SecondaryButton("取消", modifier = Modifier.weight(1f)) { onCancel() }
+            PrimaryButton("保存并收起", enabled = !busy, modifier = Modifier.weight(1.5f), onClick = {
+                val ok = runCatching { JJson.parse(editJson) as? J.O ?: throw IllegalArgumentException("档案必须是 JSON 对象") }
+                    .onFailure { e -> errorText = "中文校验：${e.message ?: "JSON 不完整"}" }.isSuccess
+                if (ok) onSave()
+            })
+        }
+    }
 }

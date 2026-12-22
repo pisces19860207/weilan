@@ -11,7 +11,6 @@ pub mod codes {
     pub const EMPTY_NAME: &str = "EMPTY_NAME";
     pub const INVALID_AGE: &str = "INVALID_AGE";
     pub const INVALID_ROLE_TYPE: &str = "INVALID_ROLE_TYPE";
-    pub const INTIMATE_REQUIRES_ADULT: &str = "INTIMATE_REQUIRES_ADULT";
     pub const UNKNOWN_L1_TAG: &str = "UNKNOWN_L1_TAG";
     pub const INVALID_L1_TAG_COUNT: &str = "INVALID_L1_TAG_COUNT";
     pub const DUPLICATE_L1_TAG: &str = "DUPLICATE_L1_TAG";

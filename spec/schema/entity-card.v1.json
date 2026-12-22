@@ -68,6 +68,21 @@
     "intimate": {
       "type": "object"
     },
+    "body_profile": {
+      "type": "object",
+      "description": "可选的男性身体/生理静态档案；Persona/角色卡/NPC 共用，缺项不编造。年龄仅可选自填，不做年龄核验/身份校验/强制拦截。",
+      "properties": {
+        "secondary_sex_characteristics": {},
+        "genital_anatomy": {},
+        "reproductive_health": {},
+        "urogenital_health": {},
+        "sensitivity": {},
+        "notes": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
     "tags": {
       "type": "array",
       "items": {
@@ -79,34 +94,5 @@
     "role_type",
     "identity"
   ],
-  "additionalProperties": true,
-  "allOf": [
-    {
-      "if": {
-        "required": [
-          "identity"
-        ],
-        "properties": {
-          "identity": {
-            "required": [
-              "age"
-            ],
-            "properties": {
-              "age": {
-                "type": "integer",
-                "maximum": 17
-              }
-            }
-          }
-        }
-      },
-      "then": {
-        "not": {
-          "required": [
-            "intimate"
-          ]
-        }
-      }
-    }
-  ]
+  "additionalProperties": true
 }

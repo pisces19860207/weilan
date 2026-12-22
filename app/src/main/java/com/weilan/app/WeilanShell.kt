@@ -91,7 +91,9 @@ internal fun WeilanApp(state: WeilanState) {
                     }
                 }
             }
-            SystemWidget(state, onOpenWorld = { tab = "world" })
+            if (tab != "settings") {
+                SystemWidget(state, onOpenWorld = { tab = "world" })
+            }
         }
     }
 }

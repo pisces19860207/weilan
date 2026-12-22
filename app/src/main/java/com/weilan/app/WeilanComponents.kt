@@ -647,6 +647,60 @@ internal fun LineGlyph(key: String, color: Color, modifier: Modifier = Modifier)
                 }
                 drawPath(p, color, style = stroke)
             }
+            "link" -> {
+                // 链接：两个相扣的环
+                drawArc(color, 35f, 270f, false, Offset(w * 0.10f, h * 0.30f), Size(w * 0.42f, h * 0.42f), style = stroke)
+                drawArc(color, 215f, 270f, false, Offset(w * 0.48f, h * 0.30f), Size(w * 0.42f, h * 0.42f), style = stroke)
+                drawLine(color, Offset(w * 0.38f, h * 0.5f), Offset(w * 0.62f, h * 0.5f), sw, StrokeCap.Round)
+            }
+            "theme" -> {
+                // 半明半暗圆：主题
+                drawCircle(color, radius = w * 0.32f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                drawArc(color, 90f, 180f, true, Offset(w * 0.18f, h * 0.18f), Size(w * 0.64f, h * 0.64f))
+                drawLine(color, Offset(w * 0.5f, h * 0.18f), Offset(w * 0.5f, h * 0.82f), sw, StrokeCap.Round)
+            }
+            "themeImport" -> {
+                // 色 palette + 向下箭头：导入主题
+                drawCircle(color, radius = w * 0.30f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.40f, h * 0.42f))
+                drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.60f, h * 0.42f))
+                drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.5f, h * 0.62f))
+            }
+            "download" -> {
+                drawLine(color, Offset(w * 0.5f, h * 0.18f), Offset(w * 0.5f, h * 0.64f), sw, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.32f, h * 0.48f), Offset(w * 0.5f, h * 0.66f), sw, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.68f, h * 0.48f), Offset(w * 0.5f, h * 0.66f), sw, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.22f, h * 0.82f), Offset(w * 0.78f, h * 0.82f), sw, StrokeCap.Round)
+            }
+            "upload" -> {
+                drawLine(color, Offset(w * 0.5f, h * 0.66f), Offset(w * 0.5f, h * 0.20f), sw, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.32f, h * 0.38f), Offset(w * 0.5f, h * 0.20f), sw, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.68f, h * 0.38f), Offset(w * 0.5f, h * 0.20f), sw, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.22f, h * 0.82f), Offset(w * 0.78f, h * 0.82f), sw, StrokeCap.Round)
+            }
+            "storage" -> {
+                drawRoundRect(color, topLeft = Offset(w * 0.18f, h * 0.18f), size = Size(w * 0.64f, h * 0.64f), cornerRadius = CornerRadius(w * 0.08f), style = stroke)
+                drawLine(color, Offset(w * 0.18f, h * 0.5f), Offset(w * 0.82f, h * 0.5f), sw, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.5f, h * 0.18f), Offset(w * 0.5f, h * 0.82f), sw, StrokeCap.Round)
+            }
+            "system" -> {
+                drawCircle(color, radius = w * 0.30f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                drawCircle(color, radius = w * 0.09f, center = Offset(w * 0.5f, h * 0.5f))
+            }
+            "license" -> {
+                // 文档：折角 + 三行正文
+                val p = Path().apply {
+                    moveTo(w * 0.26f, h * 0.14f); lineTo(w * 0.60f, h * 0.14f); lineTo(w * 0.76f, h * 0.30f)
+                    lineTo(w * 0.76f, h * 0.86f); lineTo(w * 0.26f, h * 0.86f); close()
+                }
+                drawPath(p, color, style = stroke)
+                drawLine(color, Offset(w * 0.60f, h * 0.14f), Offset(w * 0.60f, h * 0.30f), sw, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.60f, h * 0.30f), Offset(w * 0.76f, h * 0.30f), sw, StrokeCap.Round)
+                for (i in 0..2) {
+                    val y = h * (0.48f + i * 0.12f)
+                    drawLine(color, Offset(w * 0.36f, y), Offset(w * 0.66f, y), sw, StrokeCap.Round)
+                }
+            }
             else -> {
                 drawCircle(color, radius = w * 0.28f, style = stroke)
             }

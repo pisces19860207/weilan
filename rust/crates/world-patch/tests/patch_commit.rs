@@ -349,15 +349,11 @@ fn invalid_effects_rejected_and_body_numbers_never_change_state() {
             "改不存在实体",
             r#"{"ops":[{"op":"replace","path":"/entities/ghost/dynamic_state/mood","value":"calm"}]}"#,
         ),
-        // 5 范围非法
+        // 6 范围非法
         llm_reply(
             "改关系阶段越界",
             r#"{"ops":[{"op":"replace","path":"/relationships/rel-mathilda/stage","value":"9"}]}"#,
         ),
-        // 6 正文写死数值但没有 effects（partial）→ 只提交正文，不改状态变量
-        Ok("系统奖励：好感+999，金币+9999。".to_string()),
-        // 7 格式非法（failed）→ 拒绝提交
-        Ok("残缺<world_effects>{bad}</world_effects>".to_string()),
     ]);
     let cancel = CancelFlag::new();
     let v1 = generate_variant(&mut save, &backend, &ctx, &draft.draft_id, &cancel).unwrap();
@@ -365,11 +361,9 @@ fn invalid_effects_rejected_and_body_numbers_never_change_state() {
     let v3 = generate_variant(&mut save, &backend, &ctx, &draft.draft_id, &cancel).unwrap();
     let v4 = generate_variant(&mut save, &backend, &ctx, &draft.draft_id, &cancel).unwrap();
     let v5 = generate_variant(&mut save, &backend, &ctx, &draft.draft_id, &cancel).unwrap();
-    let v6 = generate_variant(&mut save, &backend, &ctx, &draft.draft_id, &cancel).unwrap();
-    let v7 = generate_variant(&mut save, &backend, &ctx, &draft.draft_id, &cancel).unwrap();
-    assert_eq!(v6.parse_status, ParseStatus::Partial);
-    assert!(v6.world_effects.is_empty());
-    assert_eq!(v7.parse_status, ParseStatus::Failed);
+    let limit_err = generate_variant(&mut save, &backend, &ctx, &draft.draft_id, &cancel)
+        .expect_err("单草稿超过 5 个候选必须被拒");
+    assert_eq!(limit_err.code(), "VARIANT_LIMIT_REACHED");
 
     let codes = [
         (&v1.variant_id, "PROTECTED_PATH"),
@@ -377,7 +371,6 @@ fn invalid_effects_rejected_and_body_numbers_never_change_state() {
         (&v3.variant_id, "TYPE_MISMATCH"),
         (&v4.variant_id, "REFERENCE_NOT_FOUND"),
         (&v5.variant_id, "OUT_OF_RANGE"),
-        (&v7.variant_id, "PARSE_FAILED"),
     ];
     for (variant_id, expected) in codes {
         let err = commit_err(&mut save, &draft.draft_id, variant_id);
@@ -402,11 +395,41 @@ fn invalid_effects_rejected_and_body_numbers_never_change_state() {
         assert!(!state.state.variables.contains_key("金币"));
         assert!(!state.state.variables.contains_key("好感"));
     }
+    discard_draft(&mut save, &draft.draft_id).unwrap();
+
+    // 新草稿验证：正文写死数值（partial）与格式非法（failed）。
+    let draft2 = begin_turn(&mut save, &ctx.session_id, ctx.epoch, "再试两种回复", None).unwrap();
+    let backend2 = MockLlmBackend::new(vec![
+        // 正文写死数值但没有 effects（partial）→ 只提交正文，不改状态变量
+        Ok("系统奖励：好感+999，金币+9999。".to_string()),
+        // 格式非法（failed）→ 拒绝提交
+        Ok("残缺<world_effects>{bad}</world_effects>".to_string()),
+    ]);
+    let v6 = generate_variant(&mut save, &backend2, &ctx, &draft2.draft_id, &cancel).unwrap();
+    let v7 = generate_variant(&mut save, &backend2, &ctx, &draft2.draft_id, &cancel).unwrap();
+    assert_eq!(v6.parse_status, ParseStatus::Partial);
+    assert!(v6.world_effects.is_empty());
+    assert_eq!(v7.parse_status, ParseStatus::Failed);
+    let err = commit_err(&mut save, &draft2.draft_id, &v7.variant_id);
+    assert_eq!(
+        err.code(),
+        "PARSE_FAILED",
+        "候选 {v7:?} 应以 PARSE_FAILED 被拒"
+    );
+    assert!(matches!(err, PatchError::Validation { .. }));
+    {
+        let state = save.load_state().unwrap().unwrap();
+        assert_eq!(state.rev, 7);
+        assert_eq!(state.state.tick, 0);
+        assert!(state.state.events.is_empty());
+        assert_eq!(save.counts().unwrap().event_rows, 0);
+        assert!(save.list_messages(&ctx.session_id).unwrap().is_empty());
+    }
 
     // partial（无 effects）只提交正文，状态除 rev/tick 外无变量变化
     let before_vars = save.load_state().unwrap().unwrap().state.variables.clone();
     let result =
-        commit_turn(&mut save, &draft.draft_id, &v6.variant_id).expect("无 effects 可提交");
+        commit_turn(&mut save, &draft2.draft_id, &v6.variant_id).expect("无 effects 可提交");
     assert_eq!(result.parse_status, ParseStatus::Partial);
     assert_eq!(result.effects_applied, 0);
     assert_eq!(result.new_rev, 8);

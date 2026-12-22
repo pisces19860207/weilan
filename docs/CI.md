@@ -139,3 +139,9 @@ python tools\check_ledger.py
 - 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_license_registry.py --selftest` + `python tools\check_license_registry.py` + `python tools\check_first_party_headers.py --selftest` + `python tools\check_first_party_headers.py` + `python tools\check_unsafe_boundary.py --selftest` + `python tools\check_unsafe_boundary.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；Rust 工程已在 M0 建立，再加 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`（均在 `rust/` 下执行）；Android 工程构建后加 `python tools\check_16k_alignment.py --selftest` 与 `python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`、`python tools\check_license_assets.py --selftest` 与 `python tools\check_license_assets.py --artifact 'app\build\outputs\apk\debug\*.apk'`。
 - CI 读数报告：带 commit 短号 + run 编号/时间 + 失败步骤；缺任一项按传闻处理。
 - CI 通过不等于验收通过：功能判据仍按 `docs/开工纪律.md` 的 `DONE(证据)` 对照。
+
+## 2026-12-22 门禁补充（`feat/todo-sweep` 未提交工作树）
+
+- 新增导入兼容夹具（`spec/fixtures/import/world-book-mcp-card-v2.json`、`world-book-mcp-card-v3.json`、`world-book-mcp-lorebook.json`、`yongsheng-compat-card.json`）由 `cargo test -p world-card` 与 `cargo test -p weilan-mcp` 覆盖，不改变 `validate-fixtures` 既有计数（仍为 18 Schema 夹具 + 3 导入夹具，M0 报告无 diff）。
+- 新增性能/运维工具手动验收：`pwsh tools\mcp_https_proxy_check.ps1`（TLS 代理本机自签检查，输出 `TLS_PROXY_CHECK_OK`）、`python tools\mcp_scale_bench.py`（1200 条世界书与 8 线程 80 请求，输出 `SCALE_BENCH_OK`）、`rust\target\release\weilan-cli.exe bench-neuron --n 1000 --rounds 50`、`headless-century --seed s1 --years 100`。这些验收不联网、不调 LLM、不写玩家存档。
+- Android 端 UI 改动后除 `:app:compileDebugKotlin` 外需重跑 `:app:testDebugUnitTest --offline`（含新增 `VariantLimitTest`），并以 `--rerun-tasks` 排除旧缓存。
