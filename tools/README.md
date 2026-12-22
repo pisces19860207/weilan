@@ -6,6 +6,10 @@
   - `python tools/preflight.py doctor`：关键文件、钩子一致性、已跟踪 forbidden 文件体检。
 - `tools/ci_checks.py`：CI 与交付前纪律检查（关键文件、禁止入库、秘密扫描、Python/shell 语法、JSON、workflow 形状、Markdown 本地链接、大文件）。CI 的 `discipline` job 与本地交付前都跑它。
 - `tools/check_ledger.py`：账本一致性门禁。检查制度总账 `T-xx` 编号/状态/复核周期/引用可达，以及在飞表表头、列数、日期、状态、任务号唯一和租约范围；`--selftest` 先跑正负例自检。CI `discipline` job 与本地交付前都跑它。
+- `tools/check_16k_alignment.py`：Android 16KB 页对齐门禁（纯 Python 标准库）。解析 APK / `.so` 的 ELF `PT_LOAD`，要求 `p_align >= 0x4000` 且 `p_offset` 与 `p_vaddr` 对 16KB 同余；`--selftest` 先跑合成正负例，`--artifact 'app/build/outputs/apk/debug/*.apk'` 查包内 `.so`。CI 的 Android job 在 `assembleDebug` 后必跑；本地可用 `--so` 或默认扫描生成目录。
+- `tools/check_license_assets.py`：APK 许可文本随包门禁（纯 Python 标准库）。检查 APK 内 `assets/licenses/LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt` 齐全、非空、与仓库真源逐字节一致且 Apache 正文 SHA256 未漂移；`--selftest` 先证明缺文件/空文件/旧内容/无资产都会红，`--artifact 'app/build/outputs/apk/debug/*.apk'` 查包内资产。CI 的 Android job 在 `assembleDebug` 后必跑。
+- `tools/check_license_registry.py`：许可证与第三方依赖登记门禁（纯 Python 标准库）。Gradle 依赖坐标/构建插件必须登记在 `licenses/dependencies.json` 且写进 `THIRD-PARTY-LICENSES.md`；`licenses/*.txt` 必须登记摘要与正文文件名；`rust/Cargo.lock` 不允许第三方来源；`--selftest` 证明新依赖/新许可证/第三方 crate/新插件均判红。CI `discipline` job 必跑。
+- `tools/check_first_party_headers.py`：第一方代码头门禁（纯 Python 标准库）。要求第一方 `.kt/.kts/.rs/.py/.toml/.properties/.yml/.yaml`、`tools/hooks/*`、`AndroidManifest.xml` 与 `res/**/*.xml` 开头带版权与「第一方代码」声明；第三方 `gradlew*`、`gradle/wrapper/*`、`rust/Cargo.lock` 不盖第一方章；`--fix` 可补头且保留 shebang/coding/XML 声明；`--selftest` 证明缺头、只写一半、shebang 错位均判红。CI `discipline` job 必跑。
 - `tools/hooks/pre-commit`：拦截 main 直提交、禁止入库文件、明显脚本内容。
 - `tools/hooks/pre-merge-commit`：合并提交转交 pre-commit 检查（放行合并路径）。
 

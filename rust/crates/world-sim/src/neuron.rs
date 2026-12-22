@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 微澜 神经元注册表：一个 NPC = 一个居民代理神经元；只保存节点/参数/膜电位/放电状态，不承担完整人格。
 #![forbid(unsafe_code)]
 

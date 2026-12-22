@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! world-character M2 单测：最小创建 / 年龄门禁 / 锚定 / 公式 / 关系轨迹 / Persona。
 
 use crate::anchor::{AnchorProfile, Dimension, Kink, KinkRole};

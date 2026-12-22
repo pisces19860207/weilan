@@ -75,6 +75,7 @@ saves/
 !docs/**/*.jpg
 !docs/**/*.jpeg
 !docs/**/*.svg
+!app/src/main/res/**/*.png
 
 # 临时与工具
 *.pdb

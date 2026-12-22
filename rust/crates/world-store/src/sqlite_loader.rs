@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 动态加载系统 SQLite 库（ADR-0003 B 路线：不引任何第三方 crate）。
 //!
 //! - Windows：`LoadLibraryW("winsqlite3.dll")` + `GetProcAddress`；
@@ -42,6 +44,10 @@ mod platform {
             .chain(std::iter::once(0))
             .collect();
         let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
+        // Android "@self" 哨兵：空句柄表示 dlsym(RTLD_DEFAULT) 查本进程已导出符号。
+        if name == "@self" {
+            return Some(std::ptr::null_mut());
+        }
         if handle.is_null() { None } else { Some(handle) }
     }
 
@@ -75,7 +81,9 @@ mod platform {
     pub(crate) fn candidate_names() -> Vec<String> {
         #[cfg(target_os = "android")]
         {
-            vec!["libsqlite.so".to_string(), "libsqlite3.so".to_string()]
+            // Android 10+ 不允许 App dlopen 平台私有 libsqlite.so；
+            // 由 world-ffi 的 Android 垫片导出同名 C ABI（ADR-0006），从本进程符号表解析。
+            vec!["@self".to_string()]
         }
         #[cfg(target_os = "linux")]
         {
@@ -91,6 +99,10 @@ mod platform {
     }
 
     pub(crate) unsafe fn open(name: &str) -> Option<LibHandle> {
+        // Android "@self" 哨兵：空句柄表示 dlsym(RTLD_DEFAULT) 查本进程已导出符号。
+        if name == "@self" {
+            return Some(std::ptr::null_mut());
+        }
         let cname = CString::new(name).ok()?;
         let handle = unsafe { dlopen(cname.as_ptr(), RTLD_NOW) };
         if handle.is_null() { None } else { Some(handle) }
@@ -98,11 +110,20 @@ mod platform {
 
     pub(crate) unsafe fn symbol(handle: LibHandle, name: &str) -> Option<*mut c_void> {
         let cname = CString::new(name).ok()?;
-        let ptr = unsafe { dlsym(handle, cname.as_ptr()) };
+        let ptr = unsafe {
+            if handle.is_null() {
+                dlsym(std::ptr::null_mut(), cname.as_ptr())
+            } else {
+                dlsym(handle, cname.as_ptr())
+            }
+        };
         if ptr.is_null() { None } else { Some(ptr) }
     }
 
     pub(crate) unsafe fn close(handle: LibHandle) {
+        if handle.is_null() {
+            return;
+        }
         unsafe {
             dlclose(handle);
         }

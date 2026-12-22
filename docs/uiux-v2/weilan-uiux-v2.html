@@ -1,0 +1,824 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>微澜 · UI/UX 设计稿 v2 · 日光纸</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap">
+<style>
+:root{
+  --paper:#F7F3EA; --paper-deep:#EFE8DA; --surface:#FFFDF8; --surface-muted:#F2EDE2;
+  --ink:#142022; --ink-soft:#3F4F50; --muted:#665E53;
+  --teal:#0B5F5B; --teal-deep:#084744; --teal-soft:#DCEEE9;
+  --sand:#E7DFD2; --line:#D8CDBC; --line-soft:#E9E1D4;
+  --clay:#8F3E27; --clay-soft:#F7E3DA; --gold:#A9772B;
+  --white:#fff; --shadow:0 18px 50px rgba(42,30,15,.10);
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --serif:"Noto Serif SC","Songti SC","SimSun",serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:#EBE4D7;color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1500px;margin:0 auto;padding:0 28px 80px}
+.hero{padding:44px 0 30px;border-bottom:1px solid #D6C9B5;margin-bottom:28px}
+.hero-top{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;flex-wrap:wrap}
+.eyebrow{font-size:12px;letter-spacing:.18em;color:var(--teal);font-weight:700;margin:0 0 10px}
+h1{font-family:var(--serif);font-size:44px;line-height:1.15;margin:0 0 14px;letter-spacing:.02em}
+.hero p.lead{max-width:760px;margin:0;color:var(--ink-soft);font-size:15px;line-height:1.85}
+.hero-meta{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.tag{display:inline-flex;align-items:center;gap:6px;border:1px solid #CFC1AB;border-radius:999px;padding:6px 11px;font-size:12px;color:var(--ink-soft);background:rgba(255,253,248,.55)}
+.tag i{width:8px;height:8px;border-radius:50%;background:var(--teal);display:inline-block}
+.hero-nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:22px}
+.hero-nav a{text-decoration:none;font-size:13px;padding:8px 13px;border-radius:999px;background:var(--surface);border:1px solid var(--line);color:var(--ink-soft)}
+.hero-nav a:hover{border-color:var(--teal);color:var(--teal)}
+section{padding-top:32px;scroll-margin-top:16px}
+.sec-head{display:flex;gap:14px;align-items:baseline;margin:0 0 18px}
+.sec-no{font-size:12px;color:var(--teal);font-weight:700;letter-spacing:.12em}
+.sec-head h2{font-family:var(--serif);font-size:28px;margin:0;letter-spacing:.01em}
+.sec-head p{margin:0 0 0 auto;color:var(--muted);font-size:13px;max-width:560px;line-height:1.7;text-align:right}
+.grid{display:grid;gap:16px}
+.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px 18px 16px;box-shadow:0 6px 20px rgba(50,35,18,.04)}
+.panel h3{margin:0 0 8px;font-size:15px}
+.panel p{margin:0;color:var(--ink-soft);font-size:13px;line-height:1.75}
+.panel .mini-no{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:9px;background:var(--teal-soft);color:var(--teal);font-size:12px;font-weight:700;margin-bottom:10px}
+.diag{background:var(--teal-soft);border-color:#B9DAD2}
+.diag h3{color:var(--teal-deep)}
+.ia-map{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.ia-node{flex:1 1 180px;background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:14px}
+.ia-node b{display:block;font-size:14px;margin-bottom:5px}
+.ia-node span{font-size:12px;color:var(--muted);line-height:1.65;display:block}
+.ia-arrow{align-self:center;color:var(--teal);font-size:20px}
+.flow-card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px}
+.flow-card h3{margin:0 0 10px;font-size:14px}
+.flow-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.flow-line span{font-size:12px;background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:5px 9px;color:var(--ink-soft)}
+.flow-line em{font-style:normal;color:var(--teal);font-size:12px}
+.table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden;font-size:13px}
+.table th,.table td{padding:11px 13px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line-soft);line-height:1.65}
+.table th{background:var(--paper);font-weight:600;color:var(--ink-soft);font-size:12px}
+.table tr:last-child td{border-bottom:0}
+.bad{color:var(--clay)}
+.good{color:var(--teal);font-weight:600}
+
+/* screens */
+.screens-grid{display:grid;grid-template-columns:repeat(4,minmax(330px,1fr));gap:22px 18px}
+.screen{display:flex;flex-direction:column;align-items:center;min-width:0}
+.screen-head{width:100%;max-width:360px;margin-bottom:10px}
+.screen-head .idx{font-size:11px;color:var(--teal);font-weight:700;letter-spacing:.1em}
+.screen-head h3{font-size:16px;margin:3px 0 4px;font-family:var(--serif)}
+.screen-head p{font-size:12px;color:var(--muted);margin:0;line-height:1.6}
+.phone{width:360px;max-width:100%;height:780px;background:var(--paper);border:1px solid #C9BBA6;border-radius:34px;box-shadow:var(--shadow);overflow:hidden;position:relative;display:flex;flex-direction:column;flex:none}
+.statusbar{height:26px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 19px;font-size:10.5px;color:var(--ink-soft);font-weight:600}
+.statusbar .dots{letter-spacing:2px;font-size:9px}
+.appbar{flex:none;padding:6px 16px 10px;display:flex;align-items:center;gap:10px;border-bottom:1px solid transparent}
+.appbar.with-line{border-bottom-color:var(--line-soft)}
+.appbar .brand{display:flex;align-items:center;gap:9px;flex:1;min-width:0}
+.seal{width:32px;height:32px;border-radius:10px;background:var(--teal);color:#F8F2E6;display:grid;place-items:center;font-family:var(--serif);font-size:17px;font-weight:700;flex:none}
+.brand-title{font-family:var(--serif);font-weight:700;font-size:19px;letter-spacing:2px;line-height:1}
+.brand-sub{font-size:10px;color:var(--muted);margin-top:4px;letter-spacing:.06em}
+.appbar h3{margin:0;font-size:16px;font-weight:700;font-family:var(--serif);letter-spacing:.02em}
+.appbar .sub{font-size:11px;color:var(--muted);margin-top:3px}
+.iconbtn{width:34px;height:34px;border-radius:12px;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center;color:var(--ink-soft);font-size:16px;flex:none}
+.viewport{flex:1;min-height:0;overflow:hidden;padding:0 14px 78px;position:relative}
+.viewport.chat{padding:0 14px 108px}
+.viewport.no-tabs{padding-bottom:22px}
+.tabbar{position:absolute;left:0;right:0;bottom:0;height:64px;background:rgba(255,253,248,.96);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding:5px 8px 6px;z-index:5}
+.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#81786B;font-size:10px;border-radius:12px}
+.tab .glyph{font-size:17px;line-height:1}
+.tab.active{color:var(--teal);font-weight:700;background:var(--teal-soft)}
+.composer{position:absolute;left:0;right:0;bottom:0;padding:9px 12px 12px;background:linear-gradient(180deg,rgba(247,243,234,0),var(--paper) 22%);z-index:6}
+.composer .row{display:flex;gap:8px;align-items:flex-end}
+.composer .plus{width:40px;height:40px;border-radius:14px;border:1px solid var(--line);background:var(--surface);display:grid;place-items:center;color:var(--teal);font-size:20px;flex:none}
+.composer .input{flex:1;min-height:40px;border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:10px 12px;font-size:13px;color:var(--muted);display:flex;align-items:center}
+.composer .send{width:40px;height:40px;border-radius:14px;background:var(--teal);color:#fff;display:grid;place-items:center;font-size:16px;flex:none}
+.composer .hint{font-size:10px;color:var(--muted);text-align:center;margin-top:5px}
+
+/* common UI atoms inside phone */
+.hero-story{background:linear-gradient(145deg,#FFFDF8 0%,#F5EFE3 100%);border:1px solid var(--line);border-radius:20px;padding:14px;box-shadow:0 6px 18px rgba(45,32,16,.06);position:relative;overflow:hidden}
+.hero-story:after{content:"";position:absolute;width:150px;height:150px;border-radius:50%;right:-58px;top:-64px;border:22px solid rgba(11,95,91,.07)}
+.story-top{display:flex;align-items:center;gap:9px;margin-bottom:10px;position:relative;z-index:1}
+.avatar{width:34px;height:34px;border-radius:50%;background:var(--sand);color:var(--ink);display:grid;place-items:center;font-family:var(--serif);font-weight:700;font-size:15px;flex:none;border:1px solid #CFC0AA}
+.avatar.teal{background:var(--teal-soft);color:var(--teal-deep);border-color:#B9DAD2}
+.story-top b{font-size:13px}
+.story-top small{display:block;color:var(--muted);font-size:10px;margin-top:2px}
+.chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 8px;font-size:10px;line-height:1.3;background:var(--surface-muted);color:var(--ink-soft);border:1px solid var(--line-soft);white-space:nowrap}
+.chip.teal{background:var(--teal-soft);color:var(--teal);border-color:#B7D8D0}
+.chip.clay{background:var(--clay-soft);color:var(--clay);border-color:#EAC3B4}
+.chip.gold{background:#F5E9D3;color:var(--gold);border-color:#E5D1AE}
+.hero-story h4{font-family:var(--serif);font-size:22px;margin:0 0 5px;position:relative;z-index:1}
+.hero-story .lastline{font-family:var(--serif);font-size:12.5px;line-height:1.8;color:var(--ink-soft);margin:0 0 10px;position:relative;z-index:1}
+.meta-row{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--muted);margin-bottom:10px;position:relative;z-index:1}
+.btn{display:flex;align-items:center;justify-content:center;gap:6px;border-radius:14px;padding:11px 14px;font-size:13px;font-weight:700;border:1px solid transparent;line-height:1.2}
+.btn.primary{background:var(--teal);color:#fff}
+.btn.secondary{background:var(--surface);border-color:var(--line);color:var(--ink-soft)}
+.btn.danger{background:var(--clay);color:#fff}
+.btn.soft{background:var(--teal-soft);color:var(--teal)}
+.btn.sm{padding:8px 11px;font-size:12px;border-radius:12px}
+.btn.block{width:100%}
+.btn-row{display:flex;gap:8px}
+.btn-row .btn{flex:1}
+.section-label{display:flex;align-items:center;justify-content:space-between;margin:15px 2px 7px;font-size:12px;color:var(--ink-soft);font-weight:700}
+.section-label a{font-size:11px;color:var(--teal);font-weight:500}
+.list-row{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line-soft);border-radius:15px;padding:10px 11px;margin-bottom:7px}
+.list-row .txt{flex:1;min-width:0}
+.list-row .txt b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list-row .txt small{display:block;font-size:10.5px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list-row .arrow{color:#9A8F80;font-size:14px}
+.filters{display:flex;gap:6px;overflow:hidden;margin-bottom:10px}
+.pill{font-size:11px;border-radius:999px;padding:5px 10px;background:var(--surface);border:1px solid var(--line);color:var(--ink-soft);white-space:nowrap}
+.pill.active{background:var(--teal);border-color:var(--teal);color:#fff;font-weight:600}
+.search-row{display:flex;gap:8px;align-items:center;margin:2px 0 10px}
+.search{flex:1;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:9px 11px;font-size:12px;color:var(--muted)}
+.mini-btn{border:1px solid var(--teal);color:var(--teal);background:var(--surface);border-radius:12px;padding:8px 11px;font-size:12px;font-weight:700;white-space:nowrap}
+.segmented{display:grid;grid-template-columns:repeat(4,1fr);background:var(--surface-muted);border:1px solid var(--line-soft);border-radius:14px;padding:3px;gap:2px;margin:4px 0 12px}
+.segmented span{text-align:center;padding:7px 2px;border-radius:11px;font-size:11px;color:var(--muted)}
+.segmented .on{background:var(--surface);color:var(--teal);font-weight:700;box-shadow:0 2px 8px rgba(40,30,15,.08)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:13px;margin-bottom:10px;box-shadow:0 3px 10px rgba(45,32,16,.035)}
+.card.open{border-color:#B8CFC7;box-shadow:0 8px 22px rgba(11,95,91,.08)}
+.card-head{display:flex;align-items:center;gap:10px}
+.card-head .txt{flex:1;min-width:0}
+.card-head .txt b{display:block;font-size:14px}
+.card-head .txt small{display:block;font-size:10.5px;color:var(--muted);margin-top:2px}
+.divider{height:1px;background:var(--line-soft);margin:12px 0}
+.field{margin-bottom:9px}
+.field label{display:block;font-size:10.5px;color:var(--muted);margin:0 0 4px}
+.inputbox{border:1px solid var(--line);background:var(--paper);border-radius:12px;padding:8px 10px;font-size:12px;line-height:1.6;color:var(--ink-soft)}
+.inputbox.tall{min-height:56px}
+.inputbox.focus{border-color:var(--teal);background:var(--surface);box-shadow:0 0 0 3px rgba(11,95,91,.08)}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.three-col{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.param-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--ink-soft);padding:6px 0;border-bottom:1px solid var(--line-soft)}
+.param-row:last-child{border-bottom:0}
+.param-row .val{color:var(--ink);font-weight:600}
+.toggle{width:32px;height:19px;border-radius:999px;background:var(--teal);position:relative;flex:none}
+.toggle:after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:#fff;top:2px;right:2px;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.toggle.off{background:#D8CDBC}
+.toggle.off:after{left:2px;right:auto}
+.savebar{display:flex;gap:8px;align-items:center;margin-top:11px}
+.savebar .btn{flex:1}
+.notice{font-size:10.5px;color:var(--muted);line-height:1.6;background:var(--surface-muted);border-radius:12px;padding:8px 10px;margin-top:8px}
+.notice.teal{background:var(--teal-soft);color:var(--teal-deep)}
+.notice.clay{background:var(--clay-soft);color:var(--clay)}
+.kv{display:flex;gap:8px;justify-content:space-between;font-size:11px;padding:7px 0;border-bottom:1px solid var(--line-soft)}
+.kv:last-child{border-bottom:0}
+.kv span{color:var(--muted)}
+.kv b{font-weight:600;text-align:right}
+
+/* empty */
+.empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 16px 18px}
+.ink-drop{width:112px;height:112px;border-radius:38px;background:radial-gradient(circle at 36% 28%,#FFFFFF 0 12%,#DCEEE9 13% 38%,#0B5F5B 39% 100%);position:relative;box-shadow:0 16px 34px rgba(11,95,91,.18);margin-bottom:15px}
+.ink-drop:after{content:"";position:absolute;left:50%;bottom:-12px;width:120px;height:12px;border-radius:50%;background:rgba(11,95,91,.12);transform:translateX(-50%)}
+.empty h3{font-family:var(--serif);font-size:21px;margin:0 0 7px}
+.empty p{font-size:12.5px;color:var(--ink-soft);line-height:1.8;margin:0 0 16px;max-width:250px}
+.steps{display:flex;gap:6px;margin:14px 0 0}
+.steps span{font-size:10px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:5px 8px;color:var(--muted)}
+
+/* chat */
+.chat-scroll{padding-top:4px}
+.scene-meta{display:flex;justify-content:center;gap:6px;margin:2px 0 9px;flex-wrap:wrap}
+.prose{font-family:var(--serif);font-size:13px;line-height:1.95;color:var(--ink-soft);padding:2px 6px 10px}
+.prose.center{text-align:center;padding:4px 12px 10px}
+.msg{display:flex;flex-direction:column;margin:8px 0}
+.msg .name{font-size:10.5px;color:var(--muted);margin:0 4px 4px}
+.bubble{max-width:88%;padding:10px 12px;border-radius:16px;font-family:var(--serif);font-size:13.5px;line-height:1.85;background:var(--surface);border:1px solid var(--line);box-shadow:0 4px 12px rgba(40,28,12,.04)}
+.msg.me{align-items:flex-end}
+.msg.me .bubble{background:var(--teal-soft);border-color:#B6D8D0;color:var(--ink)}
+.msg.me .name{margin-right:4px}
+.sysline{display:flex;align-items:center;gap:8px;justify-content:center;color:var(--muted);font-size:10px;margin:11px 0}
+.sysline:before,.sysline:after{content:"";height:1px;background:var(--line);flex:1}
+.state-capsule{display:flex;align-items:center;gap:6px;background:var(--surface-muted);border:1px solid var(--line-soft);border-radius:12px;padding:7px 10px;font-size:10.5px;color:var(--muted);margin:0 0 8px}
+.state-capsule i{width:6px;height:6px;border-radius:50%;background:var(--teal);flex:none}
+/* sheet */
+.dim{position:absolute;inset:0;background:rgba(18,28,28,.42);z-index:20;display:flex;flex-direction:column;justify-content:flex-end}
+.sheet{background:var(--surface);border-radius:24px 24px 0 0;padding:10px 16px 18px;box-shadow:0 -18px 42px rgba(0,0,0,.16)}
+.handle{width:38px;height:4px;border-radius:999px;background:#D5C7B2;margin:0 auto 12px}
+.sheet h3{font-family:var(--serif);font-size:19px;margin:0 0 4px}
+.sheet .sub{font-size:11px;color:var(--muted);margin:0 0 12px}
+.candidate{border:1px solid var(--line);border-radius:16px;background:var(--paper);padding:12px;font-family:var(--serif);font-size:13px;line-height:1.9;color:var(--ink-soft);margin-bottom:10px}
+.dots{display:flex;justify-content:center;gap:5px;margin:8px 0 12px}
+.dots i{width:6px;height:6px;border-radius:50%;background:#D6C8B3}
+.dots i.on{width:18px;border-radius:999px;background:var(--teal)}
+.sheet-actions{display:flex;gap:7px;align-items:center}
+.sheet-actions .btn{flex:1;padding:10px 8px;font-size:12px}
+.dialog-wrap{position:absolute;inset:0;background:rgba(18,28,28,.48);z-index:20;display:grid;place-items:center;padding:20px}
+.dialog{width:100%;background:var(--surface);border-radius:22px;padding:18px;box-shadow:0 22px 50px rgba(0,0,0,.25)}
+.dialog h3{font-family:var(--serif);font-size:19px;margin:0 0 8px}
+.dialog p{font-size:12px;color:var(--ink-soft);line-height:1.8;margin:0 0 15px}
+.dialog .danger-note{background:var(--clay-soft);color:var(--clay);font-size:11px;padding:8px 10px;border-radius:11px;line-height:1.65;margin-bottom:13px}
+
+/* lore entry */
+.entry-row{display:flex;align-items:center;gap:8px;padding:9px 4px}
+.entry-row .txt{flex:1;min-width:0}
+.entry-row .txt b{display:block;font-size:12.5px}
+.entry-row .txt small{display:block;font-size:10px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.entry-detail{background:var(--paper);border:1px solid var(--line-soft);border-radius:14px;padding:11px;margin:4px 0 8px}
+.keyrow{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+.key{font-size:10px;border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:4px 7px;color:var(--ink-soft)}
+.key.add{border-style:dashed;color:var(--teal)}
+
+/* world */
+.map{height:152px;border-radius:18px;background:linear-gradient(150deg,#DDEAE2,#EFE5D2);border:1px solid var(--line);position:relative;overflow:hidden;margin-bottom:10px}
+.map:before{content:"";position:absolute;left:-20px;right:-20px;top:64px;height:1px;background:rgba(11,95,91,.2);transform:rotate(-8deg)}
+.map:after{content:"";position:absolute;left:24px;top:22px;width:90px;height:52px;border-radius:14px;background:rgba(255,253,248,.72);border:1px solid rgba(11,95,91,.15)}
+.marker{position:absolute;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:9px;color:var(--ink-soft);z-index:2}
+.marker i{width:12px;height:12px;border-radius:50%;background:var(--teal);border:3px solid #fff;box-shadow:0 3px 8px rgba(0,0,0,.18);display:block}
+.marker.m2 i{background:var(--gold)}
+.marker.m3 i{background:var(--clay)}
+.marker b{background:rgba(255,253,248,.88);border:1px solid var(--line-soft);padding:2px 5px;border-radius:5px;font-weight:500;white-space:nowrap}
+.event-card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:11px;margin-bottom:8px}
+.event-card .top{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+.event-card b{font-size:12.5px;flex:1}
+.event-card p{font-size:11px;color:var(--muted);line-height:1.65;margin:0 0 8px}
+.progress{height:5px;border-radius:999px;background:var(--surface-muted);overflow:hidden;margin-bottom:8px}
+.progress i{display:block;height:100%;width:66%;background:var(--teal);border-radius:999px}
+
+/* settings */
+.setting-group{margin-bottom:12px}
+.setting-group .label{font-size:10.5px;color:var(--muted);letter-spacing:.06em;margin:0 2px 6px;font-weight:700}
+.setting-row{display:flex;align-items:center;gap:10px;padding:10px 11px;border-bottom:1px solid var(--line-soft);background:var(--surface);font-size:12px}
+.setting-row:first-of-type{border-radius:14px 14px 0 0}
+.setting-row:last-of-type{border-bottom:0;border-radius:0 0 14px 14px}
+.setting-row .ico{width:28px;height:28px;border-radius:9px;background:var(--paper);display:grid;place-items:center;flex:none}
+.setting-row .txt{flex:1}
+.setting-row .txt small{display:block;color:var(--muted);font-size:10px;margin-top:2px}
+.setting-row .arrow{color:#A89B89}
+.swatches{display:flex;gap:7px;margin-top:7px}
+.swatch{flex:1;height:34px;border-radius:10px;border:2px solid transparent;position:relative}
+.swatch.on{border-color:var(--teal);box-shadow:0 0 0 2px var(--teal-soft)}
+.swatch.on:after{content:"✓";position:absolute;right:5px;top:2px;color:var(--teal);font-size:10px;font-weight:700}
+.slider{height:4px;border-radius:999px;background:var(--line);position:relative;margin:10px 0 4px}
+.slider:after{content:"";position:absolute;left:58%;top:-5px;width:14px;height:14px;border-radius:50%;background:var(--teal);border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,.2)}
+
+/* spec section */
+.swatch-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.color-card{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}
+.color-chip{height:54px}
+.color-card div:last-child{padding:8px 9px;font-size:11px;line-height:1.5}
+.color-card small{display:block;color:var(--muted);font-size:10px}
+.type-sample{display:flex;gap:14px;align-items:baseline;border-bottom:1px solid var(--line-soft);padding:8px 0}
+.type-sample:last-child{border-bottom:0}
+.type-sample small{color:var(--muted);margin-left:auto;font-size:11px;white-space:nowrap}
+.comp-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.state-box{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:12px;font-size:12px;color:var(--ink-soft);line-height:1.7}
+.skeleton{height:12px;border-radius:999px;background:linear-gradient(90deg,#EDE4D6 25%,#F7F1E6 37%,#EDE4D6 63%);background-size:400% 100%;animation:sk 1.4s ease infinite}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:0 0}}
+.checklist{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:8px 18px}
+.checklist li{font-size:13px;line-height:1.6;color:var(--ink-soft);padding-left:22px;position:relative}
+.checklist li:before{content:"□";position:absolute;left:0;color:var(--teal);font-weight:700}
+footer{margin-top:34px;border-top:1px solid #D6C9B5;padding-top:18px;color:var(--muted);font-size:12px;line-height:1.8}
+@media(max-width:1450px){.screens-grid{grid-template-columns:repeat(3,minmax(330px,1fr))}}
+@media(max-width:1120px){.screens-grid{grid-template-columns:repeat(2,minmax(300px,1fr))}.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}.cols-3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.wrap{padding:0 14px 60px}.screens-grid{grid-template-columns:1fr}.cols-4,.cols-3,.cols-2{grid-template-columns:1fr}.phone{width:100%;max-width:360px}.sec-head{display:block}.sec-head p{text-align:left;margin-top:6px}.checklist{grid-template-columns:1fr}.swatch-grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <div class="hero-top">
+    <div>
+      <p class="eyebrow">WEILAN · UI/UX DESIGN V2 · 2026-12-22</p>
+      <h1>微澜 · 日光纸</h1>
+      <p class="lead">不是把功能堆进五个页签，而是把「选卡、开场、阅读、微调、提交」串成一条安静清楚的路径。高对比暖纸底，正文用衬线，操作让步给故事；角色卡、世界书、提示词都在原地展开微调，保存即收回。</p>
+    </div>
+    <div class="hero-meta">
+      <span class="tag"><i></i>日光纸 · 高可读</span>
+      <span class="tag">Android · 360dp 基准</span>
+      <span class="tag">13 屏高保真</span>
+      <span class="tag">兼容 SillyTavern 语义</span>
+    </div>
+  </div>
+  <nav class="hero-nav">
+    <a href="#overview">01 设计总览</a>
+    <a href="#flows">02 核心流程</a>
+    <a href="#screens">03 高保真界面</a>
+    <a href="#spec">04 组件与状态</a>
+    <a href="#handoff">05 落地清单</a>
+  </nav>
+</header>
+
+<main>
+<section id="overview">
+  <div class="sec-head"><span class="sec-no">01</span><h2>设计总览</h2><p>先定信息架构，再谈视觉。把重叠的「会话 / 聊天」合并成「故事 → 阅读」，把高频微调留在库里的原地折叠编辑。</p></div>
+  <div class="grid cols-4" style="margin-bottom:16px">
+    <div class="panel"><span class="mini-no">1</span><h3>故事优先</h3><p>首页只回答一个问题：现在继续哪一段？主卡展示角色、进度、最后一句与「继续阅读」。</p></div>
+    <div class="panel"><span class="mini-no">2</span><h3>原地微调</h3><p>卡、世界书条目、提示词槽位都遵循「点开 → 改 → 保存并收起」，保存后下一回合生效。</p></div>
+    <div class="panel"><span class="mini-no">3</span><h3>候选才提交</h3><p>生成只产生候选；未采用前世界不变。底部候选条把「重生成 / 继续 / 采用」放在拇指可达处。</p></div>
+    <div class="panel"><span class="mini-no">4</span><h3>日光下可读</h3><p>暖纸底 + 深墨字 + 深青主色；正文 15sp 起、行高 1.9；所有关键对比度按户外强光保守取值。</p></div>
+  </div>
+
+  <div class="panel diag" style="margin-bottom:16px">
+    <h3>和上一版实现相比，先改这五处</h3>
+    <div class="grid cols-3" style="margin-top:10px">
+      <div><b style="font-size:13px">① 去掉「会话」与「聊天」双页签</b><p style="margin-top:4px">五个底栏改成四个：<strong>故事 / 世界 / 库 / 设置</strong>。聊天是阅读页，从故事或卡库进入，返回仍回故事。</p></div>
+      <div><b style="font-size:13px">② 故事首页有明确主次</b><p style="margin-top:4px">当前故事一张大卡，最近故事一行一条；空态直接引导导入，不再出现通用新建表单。</p></div>
+      <div><b style="font-size:13px">③ 库里的编辑是原地手风琴</b><p style="margin-top:4px">角色卡 / 世界书条目 / 提示词槽位都能展开编辑并「保存并收起」，不再跳到半截表单。</p></div>
+      <div><b style="font-size:13px">④ 世界书作用域说清楚</b><p style="margin-top:4px">随卡 / 本段故事 / 全局 / 人物四个作用域在标题下直接露出，避免「为什么这段没触发」。</p></div>
+      <div><b style="font-size:13px">⑤ 聊天页三态齐全</b><p style="margin-top:4px">阅读态、候选态、生成中/空态都设计到位；开场白作为第一条角色消息出现。</p></div>
+      <div><b style="font-size:13px">⑥ 危险操作单独设计</b><p style="margin-top:4px">卸载卡用红色确认弹层明确列出会删除卡、世界书、会话与关联数据，文案不绕弯。</p></div>
+    </div>
+  </div>
+
+  <div class="grid cols-2">
+    <div class="panel">
+      <h3>信息架构 · 四个底栏</h3>
+      <div class="ia-map" style="margin-top:12px">
+        <div class="ia-node"><b>故事</b><span>当前故事继续阅读<br>最近故事列表<br>空态 → 去库导入</span></div>
+        <div class="ia-arrow">→</div>
+        <div class="ia-node"><b>阅读 / 聊天</b><span>推送页，不占底栏<br>消息、开场白、候选提交<br>返回故事</span></div>
+      </div>
+      <div class="ia-map" style="margin-top:10px">
+        <div class="ia-node"><b>世界</b><span>当前故事的时间、地点、天气<br>在场角色与系统事件</span></div>
+        <div class="ia-node"><b>库</b><span>角色卡 / 世界书 / 提示词 / 人物<br>导入、展开微调、卸载</span></div>
+        <div class="ia-node"><b>设置</b><span>模型连接、日光纸主题<br>备份恢复、关于</span></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>与 SillyTavern / TauriTavern 对齐的会话语义</h3>
+      <table class="table" style="margin-top:10px;border-radius:12px">
+        <tr><th>动作</th><th>微澜行为</th></tr>
+        <tr><td>点角色卡主按钮</td><td>有旧会话 → <span class="good">打开最近一段</span>；没有 → 用卡开场白开新故事</td></tr>
+        <tr><td>另开一段</td><td>卡片上的「＋ 新开一段」→ 确认弹层 → 保留旧会话</td></tr>
+        <tr><td>新故事内容</td><td>角色卡开场白作为第一条角色消息；不是空聊天</td></tr>
+        <tr><td>世界书</td><td>角色绑定书随卡对该角色所有会话生效；本段故事书只跟当前聊天</td></tr>
+        <tr><td>提示词预设</td><td>沿用当前预设，并记录在会话上；后续支持预设名匹配角色</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="flows">
+  <div class="sec-head"><span class="sec-no">02</span><h2>核心流程</h2><p>每条流程都控制在 3–5 个明确动作内；用户随时知道自己在哪、下一步按哪里。</p></div>
+  <div class="grid cols-2">
+    <div class="flow-card"><h3>首次开场</h3><div class="flow-line"><span>故事空态</span><em>→</em><span>去库</span><em>→</em><span>导入卡</span><em>→</em><span>点卡开始故事</span><em>→</em><span>开场白进入阅读</span><em>→</em><span>输入行动</span><em>→</em><span>候选</span><em>→</em><span>采用并写入世界</span></div></div>
+    <div class="flow-card"><h3>继续 / 新开一段</h3><div class="flow-line"><span>故事首页当前卡</span><em>→</em><span>继续阅读</span><em>→</em><span>…</span><em>→</em><span>新开一段</span><em>→</em><span>确认</span><em>→</em><span>新开场白</span></div></div>
+    <div class="flow-card"><h3>高频微调</h3><div class="flow-line"><span>库</span><em>→</em><span>角色卡 / 世界书 / 提示词</span><em>→</em><span>点开展开</span><em>→</em><span>修改</span><em>→</em><span>保存并收起</span><em>→</em><span>下一回合生效</span></div></div>
+    <div class="flow-card"><h3>卸载一张卡</h3><div class="flow-line"><span>卡库里点开卡</span><em>→</em><span>更多</span><em>→</em><span>卸载</span><em>→</em><span>危险确认弹层</span><em>→</em><span>彻底删除卡 / 世界书 / 会话</span></div></div>
+  </div>
+</section>
+
+<section id="screens">
+  <div class="sec-head"><span class="sec-no">03</span><h2>高保真界面 · 13 屏</h2><p>360dp 基准，所有界面共用日光纸 token；底部主操作固定在同一位置，键盘和拇指都不费劲。</p></div>
+  <div class="screens-grid">
+
+    <!-- 01 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 01</span><h3>故事首页 · 继续阅读</h3><p>当前故事放在第一屏最显眼处；最近故事退到下方，不再和「会话 / 聊天」抢页签。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar">
+          <div class="brand"><span class="seal">澜</span><div><div class="brand-title">微澜</div><div class="brand-sub">ZG Kernel · 日光纸</div></div></div>
+          <div class="iconbtn">⋯</div>
+        </div>
+        <div class="viewport">
+          <div class="hero-story">
+            <div class="story-top">
+              <span class="avatar">晚</span>
+              <div style="flex:1"><b>林晚</b><small>角色卡 · 雾港来信</small></div>
+              <span class="chip teal">主线</span>
+              <span class="chip">第 12 回合</span>
+            </div>
+            <h4>雾港来信</h4>
+            <p class="lastline">雨把仓库铁皮敲得很响。林晚站在门边，没有撑伞，发梢滴着水……</p>
+            <div class="meta-row"><span>3 月 17 日 · 夜 · 旧港仓库</span><span>rev 12 · 已提交</span></div>
+            <div class="btn primary block">继续阅读 →</div>
+            <div class="btn-row" style="margin-top:7px"><div class="btn secondary sm">世界状态</div><div class="btn secondary sm">卡与设定</div></div>
+          </div>
+          <div class="section-label"><span>最近故事</span><a>全部</a></div>
+          <div class="filters"><span class="pill active">全部</span><span class="pill">角色</span><span class="pill">世界</span><span class="pill">群像</span></div>
+          <div class="list-row"><span class="avatar">白</span><div class="txt"><b>白塔医院</b><small>夜班医生 · 昨晚 · 第 4 回合</small></div><span class="arrow">›</span></div>
+          <div class="list-row"><span class="avatar teal">长</span><div class="txt"><b>长夜将明</b><small>群像 · 3 天前 · 第 8 回合</small></div><span class="arrow">›</span></div>
+          <div class="list-row"><span class="avatar">旧</span><div class="txt"><b>旧港邮戳</b><small>世界卡 · 上周 · 第 2 回合</small></div><span class="arrow">›</span></div>
+        </div>
+        <nav class="tabbar"><div class="tab active"><span class="glyph">◉</span>故事</div><div class="tab"><span class="glyph">◎</span>世界</div><div class="tab"><span class="glyph">▤</span>库</div><div class="tab"><span class="glyph">⚙</span>设置</div></nav>
+      </div>
+      <div class="notes"></div>
+    </article>
+
+    <!-- 02 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 02</span><h3>故事首页 · 空态 / 首次使用</h3><p>没有卡时不展示无法使用的输入框；用三步说明把用户带到导入。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar"><div class="brand"><span class="seal">澜</span><div><div class="brand-title">微澜</div><div class="brand-sub">选一张卡，开始故事</div></div></div></div>
+        <div class="viewport">
+          <div class="empty" style="padding-top:34px">
+            <div class="ink-drop"></div>
+            <h3>书架还是空的</h3>
+            <p>导入一张角色卡或世界卡，微澜会从它的开场白开始。时间、地点、关系由微澜自动记住；卡、世界书、提示词仍可随时微调。</p>
+            <div class="btn primary block" style="max-width:260px">导入角色卡 / 世界卡</div>
+            <div style="height:8px"></div>
+            <div class="btn secondary block" style="max-width:260px">先看看示例卡</div>
+            <div class="steps"><span>1 导入卡</span><span>2 微调设定</span><span>3 开始故事</span></div>
+          </div>
+          <div class="notice teal" style="margin-top:16px">会话从卡开始，不需要手填世界标识或 card_id。导入的 V2 / V3 PNG、JSON 卡会自动整理成可读设定。</div>
+        </div>
+        <nav class="tabbar"><div class="tab active"><span class="glyph">◉</span>故事</div><div class="tab"><span class="glyph">◎</span>世界</div><div class="tab"><span class="glyph">▤</span>库</div><div class="tab"><span class="glyph">⚙</span>设置</div></nav>
+      </div>
+    </article>
+
+    <!-- 03 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 03</span><h3>库 · 角色卡（展开微调）</h3><p>点卡片原地展开，所有字段都可改、可删、可新增；保存后自动收回，回到列表不丢位置。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div style="flex:1"><h3>库</h3></div><div class="iconbtn">⌕</div><div class="iconbtn">＋</div></div>
+        <div class="viewport">
+          <div class="segmented"><span class="on">角色卡</span><span>世界书</span><span>提示词</span><span>人物</span></div>
+          <div class="card open">
+            <div class="card-head">
+              <span class="avatar">晚</span>
+              <div class="txt"><b>林晚</b><small>角色卡 · 世界书 2 本 · 会话 2 段</small></div>
+              <span class="chip teal">展开</span>
+            </div>
+            <div class="divider"></div>
+            <div class="two-col">
+              <div class="field"><label>名称</label><div class="inputbox focus">林晚</div></div>
+              <div class="field"><label>年龄</label><div class="inputbox">26</div></div>
+            </div>
+            <div class="field"><label>角色描述</label><div class="inputbox tall">旧港邮局的夜间分拣员，习惯把话藏在玩笑后面……</div></div>
+            <div class="two-col">
+              <div class="field"><label>性格</label><div class="inputbox">敏锐 · 克制 · 嘴硬</div></div>
+              <div class="field"><label>场景</label><div class="inputbox">雨夜 · 旧港仓库</div></div>
+            </div>
+            <div class="field"><label>开场白 first_mes</label><div class="inputbox tall">雨把仓库铁皮敲得很响。林晚站在门边，没有撑伞……</div></div>
+            <div class="param-row" style="border:1px dashed var(--line);border-radius:11px;padding:6px 9px;margin-bottom:8px;background:var(--paper)"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">更多字段：备选开场白 · 示例对话 · 角色注释 · 扩展</span><span style="color:var(--teal);font-weight:600;flex:none">展开 ›</span></div>
+            <div class="savebar"><div class="btn secondary">取消</div><div class="btn primary" style="flex:1.6">保存并收起</div></div>
+            <div class="notice">所有字段可编辑、删除、新增，导入的扩展字段不被锁死；保存后下一回合生效。</div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="avatar teal">周</span><div class="txt"><b>周既白</b><small>角色卡 · 世界书 1 本 · 会话 1 段</small></div><span class="chip">展开</span></div>
+            <div class="card-head" style="margin-top:9px"><div class="btn soft sm" style="flex:1">继续故事</div><div class="btn secondary sm">＋ 新开一段</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="avatar">旧</span><div class="txt"><b>旧港设定集</b><small>世界卡 · 世界书 3 本 · 会话 0 段</small></div><span class="chip">展开</span></div>
+            <div class="card-head" style="margin-top:9px"><div class="btn primary sm" style="flex:1">用这张卡开始故事</div></div>
+          </div>
+        </div>
+        <nav class="tabbar"><div class="tab"><span class="glyph">◉</span>故事</div><div class="tab"><span class="glyph">◎</span>世界</div><div class="tab active"><span class="glyph">▤</span>库</div><div class="tab"><span class="glyph">⚙</span>设置</div></nav>
+      </div>
+    </article>
+
+    <!-- 04 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 04</span><h3>库 · 世界书条目（展开编辑）</h3><p>作用域、检索策略和条目编辑都在这里；条目由微澜按策略筛选后带入，不是整本塞给模型。保存后下一回合带入生效，不改写已发生事实。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div class="iconbtn">‹</div><div style="flex:1"><h3>世界书</h3><div class="sub">雾港来信 · 随卡 2 本</div></div><div class="iconbtn">＋</div></div>
+        <div class="viewport">
+          <div class="filters"><span class="pill active">随卡</span><span class="pill">本段故事</span><span class="pill">全局</span><span class="pill">人物</span></div>
+          <div class="notice teal"><b>世界书不是状态表。</b>状态由微澜维护；条目按策略筛选后带入，不是整本塞给模型。可增删改。<br><span style="color:var(--teal);font-weight:600">查看当前世界状态 ›</span></div>
+          <div class="card open" style="margin-top:10px">
+            <div class="card-head"><div class="txt"><b>旧港仓库 · 雨夜</b><small>3 个条目 · 启用 2 个 · 点开微调</small></div><div class="iconbtn" style="width:28px;height:28px;border-radius:9px;font-size:16px">＋</div><span class="chip teal">收起</span></div>
+            <div class="divider"></div>
+            <div class="entry-detail">
+              <div class="card-head"><div class="txt"><b>雨夜码头</b><small>关键词命中 · 优先级 70 · 概率 100%</small></div><span style="font-size:10px;color:var(--clay);font-weight:600;margin-right:2px">删除</span><div class="toggle"></div></div>
+              <div class="divider" style="margin:9px 0"></div>
+              <div class="field"><label>关键词</label><div class="keyrow"><span class="key">雨夜</span><span class="key">码头</span><span class="key add">＋ 关键词</span></div></div>
+              <div class="field" style="margin-top:9px"><label>正文</label><div class="inputbox tall">每逢雨夜，旧港仓库的铁门会被潮气锈住，只有邮局的人知道侧门的锁怎么开。</div></div>
+              <div class="two-col">
+                <div class="param-row"><span>带入方式</span><span class="val">命中带入</span></div>
+                <div class="param-row"><span>插入位置</span><span class="val">末尾 · 深度 2</span></div>
+              </div>
+              <div class="param-row" style="border-top:1px dashed var(--line);margin-top:4px"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">更多触发选项：次级词 · 逻辑 · 扫描深度 · 时效</span><span style="color:var(--teal);font-weight:600;flex:none">展开 ›</span></div>
+              <div class="savebar"><div class="btn secondary">取消</div><div class="btn primary" style="flex:1.6">保存并收起</div></div>
+            </div>
+            <div class="entry-row"><div class="txt"><b>码头封锁</b><small>禁用 · 关键词「封锁」「东侧出口」</small></div><div class="toggle off"></div></div>
+            <div class="entry-row"><div class="txt"><b>旧港邮戳</b><small>启用 · 固定带入 · 优先级 50</small></div><div class="toggle"></div></div>
+          </div>
+        </div>
+        <nav class="tabbar"><div class="tab"><span class="glyph">◉</span>故事</div><div class="tab"><span class="glyph">◎</span>世界</div><div class="tab active"><span class="glyph">▤</span>库</div><div class="tab"><span class="glyph">⚙</span>设置</div></nav>
+      </div>
+    </article>
+
+    <!-- 05 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 05</span><h3>库 · 提示词槽位（展开编辑）</h3><p>每一段都可展开编辑、启停、增删或调深度；保存后收回，下一回合生效。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div class="iconbtn">‹</div><div style="flex:1"><h3>提示词</h3><div class="sub">预设：默认 · 当前使用</div></div><div class="chip teal">默认</div></div>
+        <div class="viewport">
+          <div class="notice">核心提示词与槽位都可编辑、启停、增删或调深度；保存后下一回合生效。</div>
+          <div class="card open" style="margin-top:10px">
+            <div class="card-head"><div class="txt"><b>主提示词</b><small>main_prompt · 已启用</small></div><div class="toggle"></div></div>
+            <div class="divider"></div>
+            <div class="field"><label>正文</label><div class="inputbox tall" style="min-height:92px">你是一个会记住前文事实与角色关系的叙事者。用克制、具体的文笔推进场景，不替玩家决定行动，不提前揭晓未发现的秘密。</div></div>
+            <div class="savebar"><div class="btn secondary">取消</div><div class="btn primary" style="flex:1.6">保存并收起</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="txt"><b>作者注记</b><small>author_note · 深度 2 · 已启用</small></div><span class="chip">展开</span></div>
+            <div class="card-head" style="margin-top:9px"><div class="txt" style="font-size:11px;color:var(--muted)">当前场景的短期导演指令，例如「保持审讯的压迫感」。</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="txt"><b>历史后指令</b><small>post_history_instructions · 已启用</small></div><span class="chip">展开</span></div>
+            <div class="card-head" style="margin-top:9px"><div class="txt" style="font-size:11px;color:var(--muted)">放在聊天历史之后的收束指令，适合控制输出格式与边界。</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="txt"><b>群聊调度</b><small>group_nudge · 已关闭</small></div><div class="toggle off"></div></div>
+          </div>
+        </div>
+        <nav class="tabbar"><div class="tab"><span class="glyph">◉</span>故事</div><div class="tab"><span class="glyph">◎</span>世界</div><div class="tab active"><span class="glyph">▤</span>库</div><div class="tab"><span class="glyph">⚙</span>设置</div></nav>
+      </div>
+    </article>
+
+    <!-- 06 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 06</span><h3>库 · 人物 Persona</h3><p>「我是谁」独立成一栏，不和角色卡混在一起；当前使用哪个人物一目了然。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div style="flex:1"><h3>库 · 人物</h3></div><div class="iconbtn">＋</div></div>
+        <div class="viewport">
+          <div class="segmented"><span>角色卡</span><span>世界书</span><span>提示词</span><span class="on">人物</span></div>
+          <div class="card open">
+            <div class="card-head"><span class="avatar teal">知</span><div class="txt"><b>沈知夏</b><small>27 岁 · 自由撰稿人</small></div><span class="chip teal">当前</span></div>
+            <div class="card-head" style="margin-top:8px"><span class="chip">冷静</span><span class="chip">克制</span><span class="chip">好奇心</span></div>
+            <div class="divider"></div>
+            <div class="field"><label>身份 / 背景</label><div class="inputbox tall">习惯观察再动笔的写作者，对陌生人的秘密有耐心，对自己的事很少解释。</div></div>
+            <div class="two-col">
+              <div class="field"><label>外观</label><div class="inputbox">168 cm · 偏瘦 · 黑长发</div></div>
+              <div class="field"><label>说话方式</label><div class="inputbox">短句 · 少形容词</div></div>
+            </div>
+            <div class="savebar"><div class="btn secondary">切换 Persona</div><div class="btn primary" style="flex:1.4">保存并收起</div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="avatar">旅</span><div class="txt"><b>旅人</b><small>默认人物 · 18 岁 · 1 张卡在用</small></div><span class="chip">切换</span></div>
+          </div>
+          <div class="notice">人物只定义「我是谁」，不替角色做决定；亲密分区未满 18 岁会被直接拒绝。</div>
+        </div>
+        <nav class="tabbar"><div class="tab"><span class="glyph">◉</span>故事</div><div class="tab"><span class="glyph">◎</span>世界</div><div class="tab active"><span class="glyph">▤</span>库</div><div class="tab"><span class="glyph">⚙</span>设置</div></nav>
+      </div>
+    </article>
+
+    <!-- 07 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 07</span><h3>阅读 / 聊天 · 正常态</h3><p>进入阅读后隐藏底栏，把全部宽度让给正文；状态胶囊与输入栏固定在上下两端。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div class="iconbtn">‹</div><div style="flex:1"><h3>雾港来信</h3><div class="sub">林晚 · 第 12 回合 · rev 12</div></div><div class="iconbtn">⋯</div></div>
+        <div class="viewport chat">
+          <div class="state-capsule"><i></i>状态：已提交 · 世界时钟 3 月 17 日 23:41 · 雨</div>
+          <div class="chat-scroll">
+            <div class="prose">雨把仓库铁皮敲得很响。林晚站在门边，没有撑伞，发梢滴着水。</div>
+            <div class="msg"><div class="name">林晚</div><div class="bubble">“你终于来了。信我看过——可这不是我写的那封。”</div></div>
+            <div class="msg me"><div class="name">沈知夏</div><div class="bubble">“谁把它交给你的？”</div></div>
+            <div class="prose">她没有立刻回答，只把信翻到背面。封口处有一枚褪色的蓝印，边缘已经裂开。</div>
+            <div class="msg"><div class="name">林晚</div><div class="bubble">“码头的巡夜人。他说，这封信只能交给你。”</div></div>
+            <div class="sysline">本回合已提交 · 微澜已更新</div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="row"><div class="plus">＋</div><div class="input">说点什么，或写一个行动…</div><div class="send">➤</div></div>
+          <div class="hint">发送后先出候选；采用前不会写入世界</div>
+        </div>
+      </div>
+    </article>
+
+    <!-- 08 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 08</span><h3>阅读 / 聊天 · 候选提交</h3><p>候选从底部升起，正文留在上方；未提交的边界写在最下面。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div class="iconbtn">‹</div><div style="flex:1"><h3>雾港来信</h3><div class="sub">林晚 · 第 12 回合 · 生成候选</div></div><div class="iconbtn">⋯</div></div>
+        <div class="viewport chat" style="opacity:.45">
+          <div class="chat-scroll">
+            <div class="prose">雨把仓库铁皮敲得很响。林晚站在门边，没有撑伞，发梢滴着水。</div>
+            <div class="msg"><div class="name">林晚</div><div class="bubble">“你终于来了。信我看过——可这不是我写的那封。”</div></div>
+            <div class="msg me"><div class="name">沈知夏</div><div class="bubble">“谁把它交给你的？”</div></div>
+          </div>
+        </div>
+        <div class="dim">
+          <div class="sheet">
+            <div class="handle"></div>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><h3 style="margin:0;flex:1">候选 2 / 3</h3><span class="chip gold">未提交</span></div>
+            <p class="sub">左右滑动切换；采用后单事务提交，不可改选。</p>
+            <div class="candidate">林晚没有回答，只把信翻到背面。蓝印在灯下泛着旧光，她忽然把信按在桌上，低声说：“别回头，门口有人。”</div>
+            <div class="dots"><i></i><i class="on"></i><i></i></div>
+            <div class="sheet-actions"><div class="btn secondary">重生成</div><div class="btn secondary">继续写</div><div class="btn primary">采用这条</div></div>
+            <div class="notice" style="margin-top:10px">状态仍停在 rev 12。采用候选后才会写入世界；放弃草稿不会留下痕迹。</div>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <!-- 09 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 09</span><h3>新开一段 · 确认弹层</h3><p>只有明确点「新开一段」才创建；不删除旧会话，也不用填任何标识。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div class="iconbtn">‹</div><div style="flex:1"><h3>林晚</h3><div class="sub">角色卡 · 2 段会话</div></div><div class="iconbtn">⋯</div></div>
+        <div class="viewport no-tabs" style="opacity:.55">
+          <div class="card open" style="margin-top:8px"><div class="card-head"><span class="avatar">晚</span><div class="txt"><b>林晚</b><small>角色卡 · 世界书 2 本</small></div><span class="chip teal">当前</span></div><div class="divider"></div><div class="btn primary block">继续这段故事</div></div>
+          <div class="section-label"><span>这个角色的会话</span></div>
+          <div class="list-row"><span class="avatar">晚</span><div class="txt"><b>雾港来信</b><small>主线 · 第 12 回合 · 刚刚</small></div><span class="arrow">›</span></div>
+          <div class="list-row"><span class="avatar">晚</span><div class="txt"><b>雨夜旧港</b><small>旧会话 · 第 3 回合 · 3 天前</small></div><span class="arrow">›</span></div>
+        </div>
+        <div class="dim">
+          <div class="sheet">
+            <div class="handle"></div>
+            <h3>为《林晚》新开一段？</h3>
+            <p class="sub">旧会话会保留，新会话从角色卡开场白开始。提示词预设与随卡世界书仍跟随当前卡片；本段故事专属世界书不会带走。</p>
+            <div class="btn-row"><div class="btn secondary">取消</div><div class="btn primary">新开一段</div></div>
+            <div class="notice">不提供手填 world_id / card_id 的空壳表单。新会话创建后直接进入阅读页。</div>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <!-- 10 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 10</span><h3>世界 · 当前故事状态</h3><p>世界信息是阅读的辅助页，不做游戏 HUD：时间地点、在场者、系统事件三层就够。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div style="flex:1"><h3>世界</h3><div class="sub">雾港来信 · 当前故事</div></div><div class="chip teal">rev 12</div></div>
+        <div class="viewport">
+          <div class="notice teal" style="margin:6px 0 10px">此页由微澜维护：采纳候选后自动更新时间、地点、在场与事件。世界书里不需要重复写这些状态。</div>
+          <div class="hero-story" style="padding:12px 13px;margin-bottom:10px">
+            <div class="meta-row" style="margin:0 0 6px"><span>第 3 日 · 23:41</span><span>雨 · 旧港仓库</span></div>
+            <div class="map">
+              <div class="marker" style="left:42px;top:38px"><b>雾港车站</b><i></i></div>
+              <div class="marker m2" style="right:46px;top:56px"><b>旧港仓库</b><i></i></div>
+              <div class="marker m3" style="right:84px;bottom:22px"><b>东侧出口</b><i></i></div>
+            </div>
+            <div class="meta-row" style="margin:0"><span>你 · 沈知夏</span><span>林晚 · 在场</span><span>系统事件 1</span></div>
+          </div>
+          <div class="section-label"><span>此刻在场</span><a>全部</a></div>
+          <div class="list-row"><span class="avatar">晚</span><div class="txt"><b>林晚</b><small>旧港仓库 · 站在门边 · 信任 42</small></div><span class="chip">主视角</span></div>
+          <div class="list-row"><span class="avatar teal">巡</span><div class="txt"><b>码头巡夜人</b><small>未确认位置 · 上次提到于 12 回合前</small></div><span class="chip">传闻</span></div>
+          <div class="section-label"><span>系统事件</span><a>历史</a></div>
+          <div class="event-card">
+            <div class="top"><span class="chip clay">系统</span><b>码头封锁</b><span class="chip">剩 2 回合</span></div>
+            <p>东侧出口将在 2 回合后关闭，巡夜人正在核对通行凭证。</p>
+            <div class="progress"><i></i></div>
+            <div class="btn-row"><div class="btn primary sm">去处理</div><div class="btn secondary sm">稍后</div></div>
+          </div>
+        </div>
+        <nav class="tabbar"><div class="tab"><span class="glyph">◉</span>故事</div><div class="tab active"><span class="glyph">◎</span>世界</div><div class="tab"><span class="glyph">▤</span>库</div><div class="tab"><span class="glyph">⚙</span>设置</div></nav>
+      </div>
+    </article>
+
+    <!-- 11 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 11</span><h3>设置 · 连接 / 主题 / 数据</h3><p>把低频配置收进设置，不占主流程；主题入口兼容 SillyTavern，且不执行任意脚本。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div style="flex:1"><h3>设置</h3></div></div>
+        <div class="viewport">
+          <div class="setting-group">
+            <div class="label">模型连接</div>
+            <div class="setting-row"><span class="ico">◈</span><div class="txt"><b>DeepSeek · 已连接</b><small>OpenAI 兼容 · 上下文 64K · 主连接</small></div><span class="chip teal">正常</span></div>
+            <div class="setting-row"><span class="ico">＋</span><div class="txt"><b>管理连接档案</b><small>地址、模型、API Key 只存在本机</small></div><span class="arrow">›</span></div>
+          </div>
+          <div class="setting-group">
+            <div class="label">阅读外观</div>
+            <div class="setting-row" style="display:block">
+              <div style="display:flex;align-items:center;gap:8px"><div class="txt"><b>日光纸</b><small>暖纸底 · 深墨字 · 强光下仍清楚</small></div><span class="chip teal">当前</span></div>
+              <div class="swatches"><div class="swatch on" style="background:#F7F3EA"></div><div class="swatch" style="background:#F3EFE6"></div><div class="swatch" style="background:#E9EFEA"></div><div class="swatch" style="background:#2B2723"></div></div>
+            </div>
+            <div class="setting-row" style="display:block"><div style="display:flex;justify-content:space-between;font-size:12px"><span>正文大小</span><span style="color:var(--muted)">偏大 · 16sp</span></div><div class="slider"></div></div>
+            <div class="setting-row"><span class="ico">◐</span><div class="txt"><b>导入主题</b><small>兼容 SillyTavern CSS；只映射颜色与字体，不执行 JS</small></div><span class="arrow">›</span></div>
+          </div>
+          <div class="setting-group">
+            <div class="label">数据</div>
+            <div class="setting-row"><span class="ico">⇩</span><div class="txt"><b>导出备份</b><small>卡、世界书、会话、提示词、设置</small></div><span class="arrow">›</span></div>
+            <div class="setting-row"><span class="ico">⇧</span><div class="txt"><b>导入备份</b><small>覆盖前会先列出冲突项</small></div><span class="arrow">›</span></div>
+            <div class="setting-row"><span class="ico">▦</span><div class="txt"><b>存储占用</b><small>本机 · 18.4 MB</small></div><span class="arrow">›</span></div>
+          </div>
+          <div class="notice">微澜不运行任意脚本或 DOM 扩展；导入卡与主题只读取声明式字段。</div>
+        </div>
+        <nav class="tabbar"><div class="tab"><span class="glyph">◉</span>故事</div><div class="tab"><span class="glyph">◎</span>世界</div><div class="tab"><span class="glyph">▤</span>库</div><div class="tab active"><span class="glyph">⚙</span>设置</div></nav>
+      </div>
+    </article>
+
+    <!-- 12 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 12</span><h3>卸载卡 · 危险确认</h3><p>卸载 = 不想玩了、彻底删除。弹层把删除范围逐项写清，不用「移除」这类模糊词。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div class="iconbtn">‹</div><div style="flex:1"><h3>白塔医院</h3><div class="sub">角色卡 · 1 段会话</div></div><div class="iconbtn">⋯</div></div>
+        <div class="viewport no-tabs" style="opacity:.52">
+          <div class="card open" style="margin-top:8px"><div class="card-head"><span class="avatar">白</span><div class="txt"><b>白塔医院</b><small>角色卡 · 世界书 1 本</small></div><span class="chip teal">展开</span></div><div class="divider"></div><div class="field"><label>名称</label><div class="inputbox">白塔医院</div></div><div class="field"><label>角色描述</label><div class="inputbox tall">旧城区的私立医院，夜班医生总在凌晨三点听见电梯停在不存在的楼层……</div></div></div>
+        </div>
+        <div class="dialog-wrap">
+          <div class="dialog">
+            <h3>彻底卸载《白塔医院》？</h3>
+            <p>卸载就是不想再玩了。下面这些会一起删除，不能恢复。</p>
+            <div class="danger-note">· 角色卡本身<br>· 随卡世界书与条目<br>· 所有会话存档（1 段）与关联数据</div>
+            <div class="btn-row"><div class="btn secondary">保留</div><div class="btn danger">彻底卸载</div></div>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <!-- 13 -->
+    <article class="screen">
+      <div class="screen-head"><span class="idx">SCREEN 13</span><h3>状态补充 · 加载 / 错误 / 无连接</h3><p>异常状态不做成空白页：顶部细横幅说明原因和下一步，内容保持可读。</p></div>
+      <div class="phone">
+        <div class="statusbar"><span>23:41</span><span class="dots">▮▮▮ ⌁</span></div>
+        <div class="appbar with-line"><div style="flex:1"><h3>雾港来信</h3><div class="sub">林晚 · 第 12 回合</div></div><div class="iconbtn">⋯</div></div>
+        <div class="viewport no-tabs">
+          <div class="notice clay" style="margin:6px 0 10px">模型连接不可用：还没有配置模型连接。当前会话与卡仍可阅读和编辑。</div>
+          <div class="btn-row" style="margin-bottom:12px"><div class="btn secondary sm">去设置连接</div><div class="btn soft sm">重试</div></div>
+          <div class="card">
+            <div class="skeleton" style="width:62%;margin-bottom:10px"></div>
+            <div class="skeleton" style="width:94%;margin-bottom:7px"></div>
+            <div class="skeleton" style="width:82%;margin-bottom:7px"></div>
+            <div class="skeleton" style="width:46%"></div>
+          </div>
+          <div class="notice teal">正在生成候选，正文区域保持可读；不会在生成中写入世界状态。</div>
+          <div class="section-label" style="margin-top:14px"><span>输入区 · 禁用态示例</span></div>
+          <div class="card" style="padding:10px 12px;display:flex;gap:8px;align-items:center"><div class="plus" style="width:34px;height:34px;border-radius:11px;border:1px solid var(--line);display:grid;place-items:center;color:var(--muted)">＋</div><div style="flex:1;font-size:12px;color:var(--muted)">生成中…</div><div class="btn secondary sm">取消</div></div>
+          <div class="section-label"><span>长文本输入 · 展开态</span></div>
+          <div class="card" style="padding:10px"><div class="inputbox tall" style="min-height:88px">我把信推到灯下，先看封口，再看他背后的门。</div><div style="display:flex;justify-content:flex-end;margin-top:8px"><div class="btn primary sm">发送</div></div></div>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section id="spec">
+  <div class="sec-head"><span class="sec-no">04</span><h2>组件与状态规范</h2><p>日光纸 token 直接对应 Android Compose 主题；不要另起第二套圆角与色板。</p></div>
+  <div class="grid cols-2">
+    <div class="panel">
+      <h3>色彩 · 日光纸</h3>
+      <div class="swatch-grid" style="margin-top:12px">
+        <div class="color-card"><div class="color-chip" style="background:#F7F3EA"></div><div><b>Paper</b><small>#F7F3EA · 页面底</small></div></div>
+        <div class="color-card"><div class="color-chip" style="background:#FFFDF8"></div><div><b>Surface</b><small>#FFFDF8 · 卡片</small></div></div>
+        <div class="color-card"><div class="color-chip" style="background:#142022"></div><div><b>Ink</b><small>#142022 · 正文</small></div></div>
+        <div class="color-card"><div class="color-chip" style="background:#0B5F5B"></div><div><b>Teal</b><small>#0B5F5B · 主操作</small></div></div>
+        <div class="color-card"><div class="color-chip" style="background:#DCEEE9"></div><div><b>Teal Soft</b><small>#DCEEE9 · 选中/玩家气泡</small></div></div>
+        <div class="color-card"><div class="color-chip" style="background:#E7DFD2"></div><div><b>Sand</b><small>#E7DFD2 · 次级容器</small></div></div>
+        <div class="color-card"><div class="color-chip" style="background:#8F3E27"></div><div><b>Clay</b><small>#8F3E27 · 危险/强调</small></div></div>
+        <div class="color-card"><div class="color-chip" style="background:#A9772B"></div><div><b>Gold</b><small>#A9772B · 未提交/提醒</small></div></div>
+      </div>
+      <p style="margin-top:12px">主色对比：Teal on Surface ≈ 7.5:1；Ink on Paper ≈ 14:1；Clay on Surface ≈ 6.6:1。正文禁用浅灰描边字。</p>
+    </div>
+    <div class="panel">
+      <h3>字体 · 层级</h3>
+      <div class="type-sample" style="font-family:var(--serif);font-size:26px;font-weight:700">故事标题 <small>Serif 26 / 700</small></div>
+      <div class="type-sample" style="font-family:var(--serif);font-size:16px;font-weight:600">角色名 · 小标题 <small>Serif 16 / 600</small></div>
+      <div class="type-sample" style="font-family:var(--serif);font-size:15px;line-height:1.9">正文叙事：雨把仓库铁皮敲得很响，林晚站在门边没有撑伞。<small>Serif 15 / 1.9</small></div>
+      <div class="type-sample" style="font-size:14px;font-weight:600">界面标题 <small>Sans 14 / 600</small></div>
+      <div class="type-sample" style="font-size:13px">界面正文与表单 <small>Sans 13 / 1.6</small></div>
+      <div class="type-sample" style="font-size:11px;color:var(--muted)">辅助说明 · 元信息 <small>Sans 11 / 1.5</small></div>
+      <p style="margin-top:12px">圆角：卡片 18dp / 输入框 12dp / 主按钮 14dp / 弹层 24dp。触控目标不小于 44dp；主按钮高度 46dp。</p>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:16px;border-color:#B9DAD2;background:#F4FAF8">
+    <h3>世界书怎么进提示词 · 实现约束（不许忘）</h3>
+    <p style="margin-bottom:10px">世界书不是整本塞给 LLM，也不让 LLM 自己翻；由微澜内核统一判断「能不能进、该不该进、放哪里」。</p>
+    <div class="ia-map">
+      <div class="ia-node"><b>① 硬过滤 · 能不能进</b><span>启用与作用域（随卡 / 本段 / 全局 / 人物）；关键词 / 次级词 / 触发逻辑；扫描深度、延迟、粘性、冷却、概率、递归、包含组；玩家在场、角色已知、场景相关。</span></div>
+      <div class="ia-arrow">→</div>
+      <div class="ia-node"><b>② 排序去重 · 该不该进</b><span>按优先级 / 顺序、场景与状态相关度排序；与角色卡、当前状态、已带入条目去重；按上下文预算裁剪，固定带入也受预算约束，不是无限常驻。</span></div>
+      <div class="ia-arrow">→</div>
+      <div class="ia-node"><b>③ 按位置装配</b><span>顺序决定同时命中时的先后；深度 / 插入位置决定放进上下文哪一处；同 seed 可复现。LLM 只拿最终切片，不知道整本世界书还有什么。</span></div>
+    </div>
+    <div class="grid cols-2" style="margin-top:12px">
+      <div class="state-box"><b>策略字段都还有用：</b>常驻 / 固定带入（规则、文风、公理）、关键词 / 次级词 / 逻辑、扫描深度、插入位置 / 深度、顺序 / 优先级、概率、包含组、递归、粘性 / 冷却 / 延迟。普通用户折叠在「更多触发选项」，高级用户可改，导入导出保留完整值。</div>
+      <div class="state-box"><b>边界与验收：</b>常驻不写当前时间 / 地点 / 关系；保存后下一回合拼接生效，不改写已发生事实；要让当前世界变化，只走候选提交与内核校验。未启用 / 未命中 / 不可见 / 超预算的条目不得进入提示词；固定带入也必须去重与裁剪。</div>
+    </div>
+  </div>
+
+  <div class="grid cols-3" style="margin-top:16px">
+    <div class="panel"><h3>按钮与选择</h3><div class="comp-row"><div class="btn primary sm">保存并收起</div><div class="btn secondary sm">取消</div><div class="btn danger sm">彻底卸载</div></div><div class="comp-row"><div class="btn soft sm">继续故事</div><div class="mini-btn">＋ 新开一段</div></div><div class="comp-row"><span class="chip teal">已启用</span><span class="chip gold">未提交</span><span class="chip clay">系统</span><span class="chip">随卡</span></div></div>
+    <div class="panel"><h3>表单与折叠</h3><div class="state-box"><b>展开态：</b>点条目/卡/槽位 → 原地展开；底部固定「保存并收起 / 取消」；保存成功后自动收回并回到原滚动位置。</div><div class="state-box" style="margin-top:8px"><b>折叠态：</b>折叠行只显示标题 + 一行摘要（关键词、深度、启用状态）；点开后所有字段可改、可删、可新增，不锁只读。</div></div>
+    <div class="panel"><h3>异常状态</h3><div class="state-box"><b>错误：</b>顶部横幅（Clay 浅底），说明问题 + 下一步；不弹全屏。</div><div class="state-box" style="margin-top:8px"><b>加载：</b>骨架条或「正在读取完整设定…」；不阻塞返回。</div><div class="state-box" style="margin-top:8px"><b>生成中：</b>输入框禁用 + 取消按钮；世界状态不变。</div></div>
+  </div>
+</section>
+
+<section id="handoff">
+  <div class="sec-head"><span class="sec-no">05</span><h2>落地清单</h2><p>设计先过目，确认后再按此改 Compose；不在设计未定时继续零碎补丁。</p></div>
+  <div class="panel">
+    <ul class="checklist">
+      <li>底栏改为「故事 / 世界 / 库 / 设置」四项；聊天成为阅读推送页，不再占底栏</li>
+      <li>故事首页：当前故事大卡 + 最近故事列表 + 首次使用空态</li>
+      <li>库内四个分段：角色卡 / 世界书 / 提示词 / 人物；卡片原地下拉编辑</li>
+      <li>角色卡、世界书条目、提示词槽位：点开 → 修改 → 保存并收起</li>
+      <li>角色卡主按钮：有旧会话继续最近；无会话开始故事；另设「＋ 新开一段」</li>
+      <li>新会话确认弹层，明确旧会话保留、开场白与会话带入</li>
+      <li>世界书作用域露出：随卡 / 本段故事 / 全局 / 人物（按后端能力逐步启用）</li>
+      <li>世界书由内核统一筛选带入：硬过滤（启用/作用域/关键词/逻辑/扫描深度/时效/概率/递归/包含组/可见性）→ 排序去重 → 预算裁剪 → 按深度装配；LLM 只拿最终切片</li>
+      <li>常驻、关键词、扫描深度、插入深度、顺序、概率等策略保留可调，折叠进「更多触发选项」</li>
+      <li>保存世界书或卡后提示「下一回合带入生效，不改写已发生事实」；P1 补本回合带入预览（固定带入 / 命中条目 / 过滤原因）</li>
+      <li>聊天阅读页：隐藏底栏、开场白首条消息、状态胶囊、固定输入栏</li>
+      <li>候选底部条：2/3 指示、左右滑动、重生成 / 继续写 / 采用这条</li>
+      <li>世界页：时间天气、当前地点、在场角色、系统事件三层</li>
+      <li>设置页：连接状态、日光纸主题与字号、主题兼容、备份与存储</li>
+      <li>卸载卡红色确认弹层，列出卡 / 世界书 / 会话 / 关联数据</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer>
+  <b>微澜 UI/UX 设计稿 v2 · 日光纸</b> · 2026-12-22 · 高保真 13 屏 + 组件与状态规范。<br>
+  设计原则：故事优先；正文可读性优先；高频微调原地完成；未提交候选不改世界；危险操作说清后果。
+</footer>
+</div>
+</body>
+</html>

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! world-narrate：提示词装配、上下文压缩、OpenAI 兼容 LLM 接入、候选草稿与效果解析。
 //!
 //! M4 设计基线：设计稿 §11.43 / §11.44 / §11.63.1–11.63.4 / §11.63.7 / §15.2–15.4 / §15.7。

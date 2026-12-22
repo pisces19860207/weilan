@@ -53,7 +53,7 @@ python tools\preflight.py --install-hooks
 
 1. `DONE(证据)` / `ABANDONED(原因)` 逐项对照任务判据；**缺项＝未完成**；
 2. 改动文件与提交短号；没改哪些也写清；
-3. 实际跑过的验证命令与读数（区别「真跑」「单测」「仅读代码」「推断」）；交付前至少跑 `python tools\ci_checks.py` 与 `python tools\check_ledger.py`（改了账本时先 `--selftest`）；
+3. 实际跑过的验证命令与读数（区别「真跑」「单测」「仅读代码」「推断」）；交付前至少跑 `python tools\ci_checks.py`、`python tools\check_first_party_headers.py`、`python tools\check_license_registry.py` 与 `python tools\check_ledger.py`（改了账本时先 `--selftest`）；
 4. 未解决项 / 未知项 / 需要用户拍板项；
 5. **清洁回执**：临时脚本、截图、日志、锁、工作树、分支、磁盘前后（各一行）。
 
@@ -80,6 +80,9 @@ python tools\preflight.py --install-hooks
 - **内容素材与用户存档不进本仓库**：本仓只放代码、Schema、测试夹具（脱敏/虚构）与工程文档。
 - **能用世界模型接管的就交给世界模型**；新功能先问「这段状态该由谁持有」，不要塞进 UI 或提示词里。
 - **全自研，零第三方**（ADR-0002 / T-29）：Rust 内核与规格层只用 Rust `std` 与 workspace 路径包；不引入 serde/serde_json/regex 等外部 crate；Schema 遇到未支持 pattern/format/关键字要显式报错，不能静默放宽。
+- **新写/改代码先写文件头与声明**（T-41）：所有第一方 `.kt/.kts/.rs/.py/.toml/.properties/.yml/.yaml`、`tools/hooks/*`、`AndroidManifest.xml` 与 `res/**/*.xml` 顶部固定两行「版权声明 + 第一方代码声明」，其后保留「本文件职责 / 口径 / 依赖边界」中文说明；改职责或边界时同步改文件头，不能只复制不改。新增文件可先跑 `python tools\check_first_party_headers.py --fix` 再补说明；第三方 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`、`rust/Cargo.lock` 不盖第一方章。
+- **第三方先登记再使用**（T-40）：尽量不用第三方；任何新增/替换/升级 Gradle 依赖、构建插件或 `licenses/*.txt`，必须先登记 `licenses/dependencies.json`、`THIRD-PARTY-LICENSES.md` 与 `licenses/README.md`，Rust 禁止第三方 crate；第三方原有版权/许可声明不得删除或改写成第一方；`python tools\check_license_registry.py` 必须通过。
+- **干完活自己打扫干净，别撑爆 C 盘**（T-42）：交付前删自己产生的临时脚本/截图/日志/下载/测试目录与构建中间产物（如 `$env:TEMP\weilan-*`、`rust/target`、`app/build` 中非交付产物；需要留作真机验收的 debug APK 除外），清理前后 C 盘可用空间写进清洁回执；**禁止**无差别 `git clean -fdx`、清别人工作树/未提交改动、清全局 Gradle/Cargo 缓存或删用户文件。
 
 ## 工具与报告
 

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+# 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 name: CI
 
 on:
@@ -31,6 +33,16 @@ jobs:
 
       - name: 检查纪律、文档链接与禁止入库文件
         run: python tools/ci_checks.py
+
+      - name: 许可证与依赖登记门禁（自检 + 实检）
+        run: |
+          python3 tools/check_license_registry.py --selftest
+          python3 tools/check_license_registry.py
+
+      - name: 第一方代码头门禁（自检 + 实检）
+        run: |
+          python3 tools/check_first_party_headers.py --selftest
+          python3 tools/check_first_party_headers.py
 
       - name: 账本一致性门禁（自检 + 实检）
         run: |
@@ -147,6 +159,25 @@ jobs:
         if: steps.detect.outputs.exists == 'true'
         uses: android-actions/setup-android@v4
 
+      - name: 安装 Rust 工具链（Android 原生库）
+        if: steps.detect.outputs.exists == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: 安装 Android NDK
+        if: steps.detect.outputs.exists == 'true'
+        shell: bash
+        run: |
+          # 与 app/build.gradle.kts 的 ndkVersionValue 保持一致（NDK r27 不默认 16KB 对齐）
+          NDK_VERSION=$(sed -nE 's/^val ndkVersionValue = "([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          test -n "$NDK_VERSION"
+          test -n "$SDK_ROOT"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "ndk;${NDK_VERSION}"
+          test -d "$SDK_ROOT/ndk/${NDK_VERSION}"
+
       - name: Gradle 缓存
         if: steps.detect.outputs.exists == 'true'
         uses: actions/cache@v6
@@ -158,11 +189,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Android 单测与 Lint
+      - name: Android 单测、Lint 与 Debug 构建
         if: steps.detect.outputs.exists == 'true'
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon testDebugUnitTest lint
+          ./gradlew --no-daemon testDebugUnitTest lint assembleDebug
+
+      - name: .so 16KB 页对齐门禁（APK 内 lib/<abi>/*.so）
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          python3 tools/check_16k_alignment.py --selftest
+          python3 tools/check_16k_alignment.py --artifact 'app/build/outputs/apk/debug/*.apk'
+
+      - name: 许可文本随 APK 门禁（assets/licenses）
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          python3 tools/check_license_assets.py --selftest
+          python3 tools/check_license_assets.py --artifact 'app/build/outputs/apk/debug/*.apk'
 
       - name: Android 未建立时说明
         if: steps.detect.outputs.exists != 'true'

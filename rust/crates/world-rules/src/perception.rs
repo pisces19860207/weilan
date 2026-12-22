@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 感知与信息隔离：`PerceptionFilter` / `PlayerView`（事件发生 ≠ 玩家知道；隐藏事件不进玩家视角切片）。
 //!
 //! `PlayerView` 可转成 M4 `world_narrate::StateSlice`（复用其类型，不重写 M4）；只暴露玩家可见字段，

@@ -1,0 +1,472 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
+// 微澜（Weilan / ZG Kernel）第一方代码
+// 本文件：设置页及其子页——模型连接、外观主题、备份恢复、系统与关于/许可。
+// 口径：设置不参与剧情；玩家配置集中在连接档案和进程内存密钥，主题兼容酒馆声明式主题包但不执行 CSS/JS。
+package com.weilan.app
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val settingsEntries = listOf(
+    Triple("connections", "模型连接", "接口地址、模型与密钥引用；密钥只存本次进程内存，不落盘、不进备份。"),
+    Triple("themes", "外观主题", "默认「日光纸」亮底高对比；可导入酒馆兼容的声明式主题包，不执行 CSS/JS。"),
+    Triple("backup", "备份与恢复", "导出当前故事聊天记录（JSONL / TXT），或做整包备份与恢复（不含 API 密钥）。"),
+    Triple("system", "系统与关于", "App 内系统挂件自动弹出、微澜内核契约版本、开源许可与关于信息。"),
+)
+
+/** 设置首页：四组入口，点进去是独立子页，返回键回到本页。 */
+@Composable
+internal fun SettingsScreen(state: WeilanState) {
+    var page by remember { mutableStateOf<String?>(null) }
+    when (page) {
+        "connections" -> ConnectionsScreen(state) { page = null }
+        "themes" -> ThemesScreen(state) { page = null }
+        "backup" -> BackupScreen(state) { page = null }
+        "system" -> SystemScreen(state, onOpenLicenses = { page = "licenses" }) { page = null }
+        "licenses" -> LicenseScreen { page = "system" }
+        else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+            Spacer(Modifier.height(8.dp))
+            Text("设置", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text("这些是全局配置，不影响故事里已经提交的历史。", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
+            settingsEntries.forEach { (key, title, desc) ->
+                WeilanCard(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { page = key },
+                ) {
+                    Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                            Text(desc, fontSize = 12.sp, color = Muted, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text("›", fontSize = 24.sp, color = Teal)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            WeilanCard(Modifier.fillMaxWidth(), containerColor = SurfaceMuted) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("微澜 Weilan", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                    Text(
+                        "第一方代码保留所有权利；第三方依赖与许可证统一登记在仓库 licenses/ 与安装包内许可说明中。",
+                        fontSize = 12.sp, color = Muted, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsSubHeader(title: String, subtitle: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SmallButton("‹ 返回") { onBack() }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text(subtitle, fontSize = 12.sp, color = Muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+// ------------------------------ 模型连接 ------------------------------
+
+@Composable
+private fun ConnectionsScreen(state: WeilanState, onBack: () -> Unit) {
+    var id by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var base by remember { mutableStateOf("https://api.openai.com/v1") }
+    var model by remember { mutableStateOf("") }
+    var ctx by remember { mutableStateOf("8192") }
+    var maxOut by remember { mutableStateOf("1024") }
+    var secretRef by remember { mutableStateOf("main") }
+    var temp by remember { mutableStateOf("") }
+    var bind by remember { mutableStateOf(true) }
+    var pendingDelete by remember { mutableStateOf<J.O?>(null) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+        SettingsSubHeader("模型连接", "密钥只通过 secret_ref 引用；真实密钥仅保存在本次进程内存里", onBack)
+        WeilanCard(Modifier.fillMaxWidth(), containerColor = InfoBg, borderColor = Teal.copy(alpha = 0.28f)) {
+            Text(
+                "云端接口要求 https，本地回环地址可用 http。保存后点「测试连接」确认模型可用；新连接会绑定到当前故事，只影响下一回合。",
+                Modifier.padding(13.dp), fontSize = 12.sp, color = InfoInk, lineHeight = 18.sp,
+            )
+        }
+        SectionTitle("连接档案（${state.connections.size}）", trailing = "")
+        if (state.connections.isEmpty()) {
+            WeilanCard(Modifier.fillMaxWidth(), containerColor = SurfaceMuted) {
+                Text("还没有连接档案。填写下方表单并保存一个即可。", Modifier.padding(14.dp), fontSize = 13.sp, color = Muted)
+            }
+        }
+        state.connections.forEach { p ->
+            val pid = p.str("profile_id") ?: ""
+            WeilanCard(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                Column(Modifier.padding(13.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(p.str("name") ?: "未命名连接", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Ink, modifier = Modifier.weight(1f))
+                        MetaChip("secret: ${p.str("secret_ref") ?: "无"}")
+                    }
+                    Text(
+                        "${p.str("api_base").orEmpty()} · model=${p.str("model").orEmpty()} · ctx=${p.long("context_window")} · max=${p.long("max_output_tokens")}",
+                        fontSize = 12.sp, color = Muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 5.dp),
+                    )
+                    Row(
+                        Modifier.padding(top = 9.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SmallButton("载入编辑") {
+                            id = pid
+                            name = p.str("name") ?: ""
+                            base = p.str("api_base") ?: ""
+                            model = p.str("model") ?: ""
+                            ctx = (p.long("context_window") ?: 8192L).toString()
+                            maxOut = (p.long("max_output_tokens") ?: 1024L).toString()
+                            secretRef = p.str("secret_ref") ?: ""
+                            temp = p.num("temperature")?.toString() ?: ""
+                        }
+                        SmallButton("测试连接") { state.testConnection(p.str("api_base") ?: "", p.str("model") ?: "", p.str("secret_ref") ?: "") }
+                        SmallButton("删除", destructive = true) { pendingDelete = p }
+                    }
+                }
+            }
+        }
+        if (state.profileTestResult.isNotBlank()) {
+            Text("测试结果：${state.profileTestResult}", fontSize = 12.sp, color = Teal, modifier = Modifier.padding(vertical = 6.dp))
+        }
+
+        SectionTitle("编辑 / 新建档案")
+        WeilanField(id, { id = it }, "profile_id", singleLine = true)
+        Spacer(Modifier.height(8.dp))
+        WeilanField(name, { name = it }, "显示名", singleLine = true)
+        Spacer(Modifier.height(8.dp))
+        WeilanField(base, { base = it }, "api_base（云端必须 https；本地回环可 http）", singleLine = true)
+        Spacer(Modifier.height(8.dp))
+        WeilanField(model, { model = it }, "model", singleLine = true, placeholder = "例如 deepseek-chat")
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            WeilanField(ctx, { ctx = it }, "context_window", Modifier.weight(1f), singleLine = true)
+            WeilanField(maxOut, { maxOut = it }, "max_output_tokens", Modifier.weight(1f), singleLine = true)
+            WeilanField(temp, { temp = it }, "temperature", Modifier.weight(1f), singleLine = true, placeholder = "可选")
+        }
+        Spacer(Modifier.height(8.dp))
+        WeilanField(secretRef, { secretRef = it }, "secret_ref（引用名，不是密钥本身）", singleLine = true)
+        Spacer(Modifier.height(10.dp))
+        SmallButton(if (bind) "保存后绑定当前故事：开" else "保存后绑定当前故事：关", selected = bind) { bind = !bind }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PrimaryButton("保存档案", enabled = !state.busy, modifier = Modifier.weight(1f), onClick = {
+                state.saveConnection(id, name, base, model, ctx.toIntOrNull() ?: 8192, maxOut.toIntOrNull() ?: 1024, secretRef, temp, bind)
+            })
+            SmallButton("刷新") { state.refreshConnections() }
+            SmallButton("清空表单") {
+                id = ""; name = ""; model = ""; temp = ""
+            }
+        }
+
+        SectionTitle("本次进程内存密钥")
+        WeilanCard(Modifier.fillMaxWidth(), containerColor = SurfaceMuted) {
+            Column(Modifier.padding(13.dp)) {
+                Text(
+                    "密钥不落盘、不进备份、不进日志；App 进程结束后需要重新输入。下方填写的是「${secretRef.ifBlank { "secret_ref" }}」对应的真实密钥。",
+                    fontSize = 12.sp, color = Muted, lineHeight = 18.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                WeilanField(
+                    value = state.apiKeyInput,
+                    onChange = { state.apiKeyInput = it },
+                    label = "API 密钥",
+                    singleLine = true,
+                    placeholder = "仅保存在本次进程内存",
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PrimaryButton("仅保存到进程内存", onClick = { state.setMemorySecret(secretRef, state.apiKeyInput) })
+                    SmallButton("清除输入") { state.apiKeyInput = "" }
+                }
+                Text(
+                    "已缓存引用：${state.secrets.keys.joinToString("、").ifEmpty { "无" }}",
+                    fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+
+    pendingDelete?.let { p ->
+        ConfirmDialog(
+            title = "删除连接「${p.str("name") ?: p.str("profile_id") ?: ""}」？",
+            message = "只删除这条连接档案，不会删除故事、卡或世界书。若当前故事正绑定它，需要重新指定连接。",
+            confirmLabel = "确认删除",
+            destructive = true,
+            onConfirm = {
+                pendingDelete = null
+                state.deleteConnection(p.str("profile_id") ?: "")
+            },
+            onDismiss = { pendingDelete = null },
+        )
+    }
+}
+
+// ------------------------------ 外观主题 ------------------------------
+
+@Composable
+private fun ThemesScreen(state: WeilanState, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var themeJson by remember { mutableStateOf("") }
+    val openTheme = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val text = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+            if (text != null) themeJson = text else state.error = "读取主题文件失败"
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+        SettingsSubHeader("外观主题", "默认日光纸为亮底高对比；主题包只做声明式 token 与素材替换", onBack)
+        WeilanCard(Modifier.fillMaxWidth(), containerColor = InfoBg, borderColor = Teal.copy(alpha = 0.28f)) {
+            Column(Modifier.padding(13.dp)) {
+                Text("日光纸（默认）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = InfoInk)
+                Text(
+                    "当前界面保持日光纸（默认）。已登记主题：${state.activeTheme?.ifBlank { "无" } ?: "无"}。主题包只保存声明式 token 与素材，不改写角色卡、世界书或提示词，也不会覆盖默认的高对比与字号基线。",
+                    fontSize = 12.sp, color = InfoInk, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        SectionTitle("导入主题包")
+        Text(
+            "支持酒馆风格的声明式主题 JSON（颜色/字体/素材 token）；不执行 CSS/JS。可粘贴内容，或从文件选择 theme.json。",
+            fontSize = 12.sp, color = Muted, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 6.dp),
+        )
+        WeilanField(
+            value = themeJson, onChange = { themeJson = it }, label = "theme.json 内容",
+            minLines = 5, maxLines = 10, placeholder = "粘贴主题包 JSON…",
+        )
+        Spacer(Modifier.height(9.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PrimaryButton("导入主题", enabled = !state.busy && themeJson.isNotBlank(), modifier = Modifier.weight(1f), onClick = {
+                runCatching { state.importThemeJson(themeJson) }.onFailure { state.error = "主题 JSON 非法" }
+            })
+            SmallButton("选主题文件") { openTheme.launch(arrayOf("*/*")) }
+            SmallButton("刷新") { state.refreshThemes() }
+        }
+        SectionTitle("已装主题（${state.themes.size}）", trailing = "当前：${state.activeTheme ?: "默认"}")
+        if (state.themes.isEmpty()) {
+            WeilanCard(Modifier.fillMaxWidth(), containerColor = SurfaceMuted) {
+                Text("目前只有默认日光纸，还没有导入额外主题包。", Modifier.padding(14.dp), fontSize = 13.sp, color = Muted)
+            }
+        }
+        state.themes.forEach { t ->
+            val tid = t.str("theme_id") ?: ""
+            val active = state.activeTheme == tid
+            WeilanCard(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                borderColor = if (active) Teal.copy(alpha = 0.5f) else OutlineSoft,
+            ) {
+                Column(Modifier.padding(13.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            t.str("name") ?: "未命名主题", fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                            color = Ink, modifier = Modifier.weight(1f),
+                        )
+                        MetaChip(if (active) "使用中" else "v${t.str("version") ?: "?"}", active = active)
+                    }
+                    Text("theme_id=$tid · extends=${t.str("extends")?.ifBlank { "无" } ?: "无"}", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                    Row(Modifier.padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallButton(if (active) "当前主题" else "设为当前主题") { state.applyTheme(tid) }
+                        SmallButton("移除", destructive = true) { state.removeTheme(tid) }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+// ------------------------------ 备份与恢复 ------------------------------
+
+@Composable
+private fun BackupScreen(state: WeilanState, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var pendingContent by remember { mutableStateOf("") }
+    var pendingName by remember { mutableStateOf("weilan-export.json") }
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+        if (uri != null) {
+            val ok = runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { it.write(pendingContent.toByteArray(Charsets.UTF_8)) }
+            }.isSuccess
+            state.info = if (ok) "已通过系统文件选择器保存" else "保存失败：无法写入所选文件"
+        }
+    }
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val text = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+            if (text != null) state.importBackupContent(text) else state.error = "读取备份文件失败"
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+        SettingsSubHeader("备份与恢复", "导出只涉及你主动点击的文件；API 密钥不会进入备份", onBack)
+        SectionTitle("导出当前故事聊天")
+        WeilanCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(13.dp)) {
+                Text(
+                    "为当前故事生成可读的 JSONL 或 TXT 文件；如果没有打开故事，会提示先生成失败报告。",
+                    fontSize = 12.sp, color = Muted, lineHeight = 18.sp,
+                )
+                Row(Modifier.padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallButton("生成 JSONL") { state.exportChat("jsonl") }
+                    SmallButton("生成 TXT") { state.exportChat("txt") }
+                }
+            }
+        }
+        SectionTitle("整包备份 / 恢复")
+        WeilanCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(13.dp)) {
+                Text(
+                    "整包备份含角色卡、世界书、提示词、连接（不含密钥）与故事存档；恢复会合并/覆盖到当前安装，请先做一次备份。",
+                    fontSize = 12.sp, color = Muted, lineHeight = 18.sp,
+                )
+                Row(Modifier.padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallButton("生成整包备份") { state.exportBackup() }
+                    SmallButton("从文件恢复备份") { openBackup.launch(arrayOf("*/*")) }
+                }
+            }
+        }
+        if (state.lastExportName.isNotBlank()) {
+            SectionTitle("上次导出")
+            WeilanCard(Modifier.fillMaxWidth(), containerColor = SurfaceMuted) {
+                Column(Modifier.padding(13.dp)) {
+                    Text("${state.lastExportName} · ${state.lastExportContent.length} 字符", fontSize = 13.sp, color = Ink, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrimaryButton("通过系统文件选择器保存", onClick = {
+                            pendingContent = state.lastExportContent
+                            pendingName = state.lastExportName
+                            saver.launch(pendingName)
+                        })
+                        SmallButton("清空导出缓存") { state.clearExportCache() }
+                    }
+                }
+            }
+        }
+        if (state.info?.contains("导出") == true || state.info?.contains("备份") == true) {
+            Text(state.info ?: "", fontSize = 12.sp, color = Teal, modifier = Modifier.padding(top = 6.dp))
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+// ------------------------------ 系统与关于 / 许可 ------------------------------
+
+@Composable
+private fun SystemScreen(state: WeilanState, onOpenLicenses: () -> Unit, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+        SettingsSubHeader("系统与关于", "系统挂件、内核契约与许可信息", onBack)
+        SectionTitle("系统挂件（App 内）")
+        WeilanCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("事件自动弹出", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.weight(1f))
+                    SmallButton(if (state.widgetAutoPopup) "已开启" else "已关闭", selected = state.widgetAutoPopup) {
+                        state.widgetAutoPopup = !state.widgetAutoPopup
+                    }
+                }
+                Text(
+                    "挂件只在微澜 App 内显示，不是系统悬浮窗。它按当前故事与时间线隔离，按事件编号去重；挂件按钮只登记你的选择，由微澜校验结算。",
+                    fontSize = 12.sp, color = Muted, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+        SectionTitle("关于微澜")
+        WeilanCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp)) {
+                Text("微澜 Weilan", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+                Text("由微澜维护的 Android 互动叙事 App", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 3.dp))
+                Spacer(Modifier.height(10.dp))
+                Text("微澜内核契约版本：${state.client.version()}", fontSize = 13.sp, color = Ink)
+                Text("本地存储：微澜内核 SQLite（唯一事实权威）", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                Text(
+                    "第一方代码保留所有权利；第三方依赖与许可证正文统一登记。继续使用即表示你已阅读并同意仓库中的许可与贡献者条款。",
+                    fontSize = 12.sp, color = Muted, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton("查看开源许可与声明", onClick = onOpenLicenses)
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+@Composable
+private fun LicenseScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val docs = remember {
+        listOf(
+            Triple("weilan", "微澜许可", "LICENSE-weilan.txt"),
+            Triple("third", "第三方声明", "THIRD-PARTY-LICENSES.md"),
+            Triple("apache", "Apache-2.0", "Apache-2.0.txt"),
+        )
+    }
+    var selected by remember { mutableStateOf("weilan") }
+    var cache by remember { mutableStateOf(mapOf<String, String>()) }
+    LaunchedEffect(selected) {
+        if (selected !in cache) {
+            val name = docs.firstOrNull { it.first == selected }?.third ?: return@LaunchedEffect
+            val text = runCatching {
+                ctx.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.getOrElse { "未找到许可文本（assets/licenses/$name）。" }
+            cache = cache + (selected to text)
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+        SettingsSubHeader("许可与声明", "安装包内随附的许可文本，可在设备上直接查阅", onBack)
+        SegmentedTabs(docs.map { it.first to it.second }, selected) { selected = it }
+        Spacer(Modifier.height(10.dp))
+        WeilanCard(Modifier.fillMaxWidth()) {
+            SelectionContainer {
+                Text(
+                    cache[selected] ?: "正在读取许可文本…",
+                    Modifier.padding(14.dp), fontSize = 12.sp, color = Ink, lineHeight = 19.sp,
+                )
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}

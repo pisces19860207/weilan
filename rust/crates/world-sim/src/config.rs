@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 微澜 世界推演配置：所有步进单位、SNN 参数、焦点与冷却都有默认值且可序列化调整。
 #![forbid(unsafe_code)]
 

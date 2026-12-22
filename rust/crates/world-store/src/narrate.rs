@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! M4 持久化：草稿/候选/消息/摘要/档案（content.db v3 与 save_<id>.db v3）。
 //!
 //! 全部走类型化接口；`commit_turn` 所需的写操作都在 [`Tx`] 上提供，保证单事务提交。
@@ -444,6 +446,21 @@ impl SaveStore {
         }
         tx.commit()
     }
+
+    /// 分支复制后把聊天消息归属到子会话（只改子副本；返回迁移行数）。
+    pub fn reassign_session_messages(
+        &self,
+        old_session_id: &str,
+        new_session_id: &str,
+    ) -> Result<u64, StoreError> {
+        let conn = self.connection_ref()?;
+        let mut stmt =
+            conn.prepare("UPDATE chat_messages SET session_id = ?2 WHERE session_id = ?1")?;
+        stmt.bind_text(1, old_session_id)?;
+        stmt.bind_text(2, new_session_id)?;
+        stmt.execute()?;
+        Ok(conn.changes().max(0) as u64)
+    }
 }
 
 fn row_to_draft(stmt: &crate::sqlite_ffi::Statement<'_>) -> Result<Option<TurnDraft>, StoreError> {
@@ -812,6 +829,7 @@ impl<'a> Tx<'a> {
         Ok(())
     }
 
+    /// 分支复制后把聊天消息归属到子会话（只改子副本；返回迁移行数）。
     pub fn insert_summary(&self, summary: &MemorySummary) -> Result<(), StoreError> {
         let covers = Json::Array(
             summary

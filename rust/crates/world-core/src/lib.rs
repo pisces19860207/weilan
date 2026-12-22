@@ -1,7 +1,10 @@
-//! 微澜世界内核（M0 规格冻结骨架，全自研零第三方依赖）。
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
+//! 微澜内核（ZG Kernel）：微澜的世界模型确定性内核，代码落点 `world-core`（全自研零第三方依赖）。
 //!
-//! 当前只承载自研 JSON 编解码、Schema 校验入口与版本常量；世界状态、草稿/提交、
-//! 分支与 RNG 在 M1/M4 按设计稿 15.2/15.4 落地。
+//! 最纯内核为 `state / rng / sha256 / json`：规范化状态、内容哈希、快照、确定性 RNG 与可复现回放；
+//! `records` / Schema 校验等公共记录与规格支撑也暂放本 crate。`world-sim`、`world-rules`、`world-store`
+//! 等上层均建立在 `world-core` 的确定性状态底座之上。
 //!
 //! M0 的 Schema 校验器是**自维护的 Draft 2020-12 子集**，覆盖 `spec/schema/`
 //! 实际使用的关键字；遇到未支持的关键字、format 或 pattern 会报错，避免静默放宽。

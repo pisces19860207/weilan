@@ -1,3 +1,6 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
+// 本文件：world-store 单测——内容导入/世界书条目增删改、存档与叙事候选的落库与重载。
 use super::content::{FaultPoint, card_assets_rel_dir, card_cache_rel_dir};
 use super::*;
 use std::fs;
@@ -1139,4 +1142,183 @@ fn v4_sim_state_and_system_event_dedupe_with_auto_upgrade_from_v3() {
         .insert_system_event(&bad, "2026-01-01T00:00:00Z")
         .expect_err("非法事件");
     assert_eq!(err3.kind(), "Validation");
+}
+
+#[test]
+fn card_and_lore_entry_edit_in_place_then_reload() {
+    let temp = TempDir::new("edit");
+    let store = Store::open(temp.path()).expect("打开存储");
+    let imported = store.import_card(&import_v2_json()).expect("导入 V2 卡");
+    let patch = Json::object(vec![
+        ("name", Json::from("石阿青·微调")),
+        ("description", Json::from("新的角色描述")),
+        ("personality", Json::from("冷静、嘴硬心软")),
+        ("first_mes", Json::from("新的开场白")),
+        ("tags", Json::Array(vec![Json::from("测试")])),
+    ]);
+    let updated = store
+        .content()
+        .update_card_fields(&imported.card_id, &patch)
+        .expect("微调卡片");
+    assert_eq!(
+        updated
+            .get("payload")
+            .and_then(|p| p.get("psychology"))
+            .and_then(|p| p.get("description"))
+            .and_then(Json::as_str),
+        Some("新的角色描述")
+    );
+    let summaries = store.list_cards().expect("重新列出");
+    let edited = summaries
+        .iter()
+        .find(|card| card.card_id == imported.card_id)
+        .expect("修改后的卡");
+    assert_eq!(edited.name, "石阿青·微调");
+
+    let lore_pkg = import_lorebook_from_path(&fixture_dir().join("lorebook-weilan.json"))
+        .expect("导入世界书 fixture");
+    let lore_out = store.import_lorebook(None, &lore_pkg).expect("导入世界书");
+    let books = store.load_lorebooks(&lore_out.card_id).expect("读取世界书");
+    let (lore_id, book) = books.first().expect("至少一本世界书");
+    let entry = book
+        .get("entries")
+        .and_then(Json::as_array)
+        .and_then(|entries| entries.first())
+        .expect("至少一条世界书条目");
+    let entry_id = entry.get("id").and_then(Json::as_str).expect("entry id");
+    let patch = Json::object(vec![
+        ("title", Json::from("雨夜书页")),
+        ("keys", Json::Array(vec![Json::from("书页")])),
+        ("aliases", Json::Array(vec![Json::from("旧书")])),
+        ("content", Json::from("新的世界书正文")),
+        ("priority", Json::from(7i64)),
+        ("enabled", Json::Bool(true)),
+        ("constant", Json::Bool(true)),
+    ]);
+    store
+        .content()
+        .update_lore_entry(&lore_out.card_id, lore_id, entry_id, &patch)
+        .expect("微调世界书条目");
+    let books = store
+        .load_lorebooks(&lore_out.card_id)
+        .expect("重新读取世界书");
+    let (_, book) = books.first().expect("世界书仍在");
+    let entry = book
+        .get("entries")
+        .and_then(Json::as_array)
+        .and_then(|entries| entries.first())
+        .expect("条目仍在");
+    assert_eq!(
+        entry.get("content").and_then(Json::as_str),
+        Some("新的世界书正文")
+    );
+    assert_eq!(entry.get("priority").and_then(Json::as_i64), Some(7));
+    assert_eq!(
+        entry
+            .get("conditions")
+            .and_then(|c| c.get("constant"))
+            .and_then(Json::as_bool),
+        Some(true)
+    );
+
+    // 策略字段：递归、时效窗口、包含组、位置/深度、正则关键词与备注都可微调。
+    let advanced = Json::object(vec![
+        ("comment", Json::from("雨夜备注")),
+        (
+            "recursion",
+            Json::object(vec![
+                ("enabled", Json::Bool(true)),
+                ("max_hops", Json::from(1i64)),
+            ]),
+        ),
+        (
+            "timed",
+            Json::object(vec![
+                ("sticky", Json::from(2i64)),
+                ("cooldown", Json::from(3i64)),
+                ("delay", Json::from(1i64)),
+            ]),
+        ),
+        ("inclusion_group", Json::from("夜雨")),
+        ("position", Json::from("after_history")),
+        ("depth", Json::from(2i64)),
+        ("regex_keys", Json::Bool(true)),
+    ]);
+    store
+        .content()
+        .update_lore_entry(&lore_out.card_id, lore_id, entry_id, &advanced)
+        .expect("微调世界书策略字段");
+    let books = store
+        .load_lorebooks(&lore_out.card_id)
+        .expect("重新读取世界书");
+    let (_, book) = books.first().expect("世界书仍在");
+    let entry = book
+        .get("entries")
+        .and_then(Json::as_array)
+        .and_then(|entries| entries.first())
+        .expect("条目仍在");
+    assert_eq!(
+        entry.get("comment").and_then(Json::as_str),
+        Some("雨夜备注")
+    );
+    assert_eq!(
+        entry
+            .get("recursion")
+            .and_then(|r| r.get("max_hops"))
+            .and_then(Json::as_i64),
+        Some(1)
+    );
+    assert_eq!(
+        entry
+            .get("timed")
+            .and_then(|t| t.get("cooldown"))
+            .and_then(Json::as_i64),
+        Some(3)
+    );
+    assert_eq!(
+        entry.get("inclusion_group").and_then(Json::as_str),
+        Some("夜雨")
+    );
+    assert_eq!(
+        entry.get("position").and_then(Json::as_str),
+        Some("after_history")
+    );
+    assert_eq!(entry.get("depth").and_then(Json::as_i64), Some(2));
+    assert_eq!(entry.get("regex_keys").and_then(Json::as_bool), Some(true));
+
+    // 可新增与删除条目，最后一条不允许删空。
+    let created = store
+        .content()
+        .create_lore_entry(
+            &lore_out.card_id,
+            lore_id,
+            &Json::object(vec![
+                ("id", Json::from("entry-extra")),
+                ("keys", Json::Array(vec![Json::from("灯火")])),
+                ("content", Json::from("新城新增条目")),
+            ]),
+        )
+        .expect("新增世界书条目");
+    assert_eq!(
+        created
+            .get("entry")
+            .and_then(|e| e.get("id"))
+            .and_then(Json::as_str),
+        Some("entry-extra")
+    );
+    store
+        .content()
+        .delete_lore_entry(&lore_out.card_id, lore_id, "entry-extra")
+        .expect("删除新增条目");
+    let books = store
+        .load_lorebooks(&lore_out.card_id)
+        .expect("重新读取世界书");
+    let (_, book) = books.first().expect("世界书仍在");
+    assert!(
+        book.get("entries")
+            .and_then(Json::as_array)
+            .is_some_and(|entries| entries
+                .iter()
+                .all(|e| e.get("id").and_then(Json::as_str) != Some("entry-extra")))
+    );
 }

@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 动态存档 `save_<save_id>.db`：单事务提交、失败回滚、状态持久化、快照（`VACUUM INTO`）
 //! 与按快照回滚（替换主库 + 清理 WAL/SHM + 失败恢复）。
 #![forbid(unsafe_code)]
@@ -232,6 +234,57 @@ impl SaveStore {
         }
     }
 
+    /// FFI/M5 最小元数据写入口：单事务写 `save_meta`（不暴露裸 SQL）。
+    pub fn set_meta_value(&mut self, key: &str, value: &str) -> Result<(), StoreError> {
+        let tx = self.begin()?;
+        tx.set_meta(key, value)?;
+        tx.commit()
+    }
+
+    /// FFI/M5 最小元数据删除入口：单事务删除指定 `save_meta` 键。
+    pub fn delete_meta_value(&mut self, key: &str) -> Result<(), StoreError> {
+        let tx = self.begin()?;
+        {
+            let mut stmt = tx.prepare("DELETE FROM save_meta WHERE key = ?1")?;
+            stmt.bind_text(1, key)?;
+            stmt.execute()?;
+        }
+        tx.commit()
+    }
+
+    /// 分支复制：用 `VACUUM INTO` 生成独立存档库（含世界状态、聊天、草稿、Persona 快照与挂载元数据）。
+    /// 目标已存在 → Conflict；失败清理半成品；父存档保持不变。
+    pub fn branch_copy_to(&mut self, new_save_id: &str) -> Result<SaveStore, StoreError> {
+        validate_save_id(new_save_id)?;
+        let target = save_db_path(&self.root, new_save_id);
+        if target.exists() {
+            return Err(StoreError::conflict("目标分支存档已存在"));
+        }
+        let parent = self.meta("branch_parent_save_id")?.unwrap_or_default();
+        let escaped = target.to_string_lossy().replace('\'', "''");
+        let sql = format!("VACUUM INTO '{escaped}';");
+        let result = self.conn()?.execute_batch(&sql);
+        if let Err(err) = result {
+            let _ = fs::remove_file(&target);
+            return Err(err);
+        }
+        let child = SaveStore::open(&self.root, new_save_id)?;
+        {
+            let conn = child.conn()?;
+            let tx = Tx::begin_immediate(conn)?;
+            tx.set_meta("branch_parent_save_id", &self.save_id)?;
+            tx.set_meta(
+                "branch_from_save_id",
+                if parent.is_empty() {
+                    &self.save_id
+                } else {
+                    &parent
+                },
+            )?;
+            tx.commit()?;
+        }
+        Ok(child)
+    }
     /// 生成快照：先登记元数据，再用 `VACUUM INTO` 生成独立库文件（失败清理，不留半写）。
     pub fn snapshot(
         &mut self,

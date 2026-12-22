@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! world-narrate 错误模型：LLM 错误、装配/压缩错误、草稿服务错误。
 //!
 //! `Display` 只输出简短中文，不包含密钥、完整内部 URL、SQL 或存档路径。

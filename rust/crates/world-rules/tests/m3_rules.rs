@@ -1,3 +1,5 @@
+// Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.
+// 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 //! 微澜 M3 规则层测试：基础科学原语、现实/题材规则注册、系统实体结算、世界书 NPC 解析与清理、生理、关系桥接、感知与 M4 接线。
 #![forbid(unsafe_code)]
 

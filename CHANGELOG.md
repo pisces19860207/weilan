@@ -1,3 +1,56 @@
+## 2026-12-22 · UI/UX v2 真机复验与三处回归修复
+
+- 真机（Honor PGT-AN10 / Android 17）安装最新 Debug APK 复验 UI/UX v2：四底栏、故事页/库页、阅读页消息气泡与草稿恢复均正常，SQLite 数据与旧会话完整保留。
+- 修复三处 UI/UX v2 回归：① 阅读页候选区新增「采用」按钮（调用 `commitSelected()`），提交后世界 `rev` 递增且消息落库；② 阅读页角色标签与气泡兼容内核返回的 `user/assistant/system`（玩家气泡右对齐），库页角色显示正常；③ `WeilanState.httpMessages` 将 `user` 映射为 `user`（原只识别 `player`，导致玩家历史消息被当成 assistant 发给模型）。真机复测请求角色序列为 `system / assistant / user / assistant / user / assistant / user`，候选生成与提交 `rev=2、rev=3` 均成功。
+- 验证：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --offline -- -D warnings`、`cargo test --workspace --all-features --offline`（158 passed / 0 failed）、`validate-fixtures`（M0 报告无 diff）、`ci_checks.py`、`check_ledger.py --selftest`、`check_ledger.py`、`check_16k_alignment.py --selftest/--artifact`、`gradlew --no-daemon testDebugUnitTest lint assembleDebug` 全部通过。
+
+## 2026-12-22 · 第一方代码头与专有声明门禁
+
+- 为全部第一方源码、构建脚本、工具脚本、CI 配置、Manifest 与 XML 资源补齐统一文件头：版权声明 `Copyright (C) 2026 小信多多 (xinxiaoduoduo). All rights reserved.` + 「本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。」；保留原有的职责/口径/依赖边界说明并补充测试与构建脚本说明。
+- 第三方 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`、`rust/Cargo.lock` 不盖第一方章，避免把专有声明误加到第三方文件上。
+- 新增 `tools/check_first_party_headers.py`（纯 Python 标准库）：核对第一方代码头与 shebang/coding/XML 声明位置，支持 `--fix` 补头；`--selftest` 覆盖合规判绿、缺头、只写一半、补头保 shebang、shebang 错位。CI `discipline` job 新增「第一方代码头门禁（自检 + 实检）」；`docs/制度总账.md` 新增 T-41，`docs/CI.md`、`tools/README.md`、`README.md` 同步；`AGENTS.md`、`docs/开工纪律.md`、`docs/工作纪律.md` 写入硬性提醒：先写文件头/声明、职责变化同步更新、第三方不盖第一方章且新增依赖必须登记。
+- 新增 T-42 收工打扫与磁盘纪律：清理自己的临时脚本/截图/日志/下载/测试目录/构建中间产物，回执写 C 盘可用空间前后，C 盘紧张时优先清自己的构建缓存，禁止 `git clean -fdx`、清全局缓存或动用户/他人文件；同步 `AGENTS.md`、`docs/开工纪律.md`、`docs/工作纪律.md`。
+- 验证：`check_first_party_headers.py --selftest` 与实检通过（127 个第一方文件）；`ci_checks.py`、`check_license_registry.py`、`check_ledger.py` 通过。
+
+## 2026-12-22 · UI/UX v2「日光纸」落地 Compose 与代码结构整理
+
+- Android UI 重构为「日光纸」四底栏：**故事 / 世界 / 库 / 设置**，阅读页改为全屏推送页（无底栏），候选未提交区、输入区固定底部并适配输入法安全区；新增 `WeilanTheme.kt`、`WeilanComponents.kt`、`WeilanShell.kt`、`StoryScreens.kt`、`WorldScreen.kt`、`LibraryScreens.kt`、`SettingsScreens.kt`、`WeilanWidget.kt`，`MainActivity.kt` 收敛为入口。
+- 高频微调：角色卡/世界卡、世界书条目、提示词槽位、人物均「点开就地编辑、保存并收起、下一回合生效」；角色卡新增作者备注、备用开场白、卡版本；世界书条目可增删并微调备注、位置/深度、包含组、递归（0–2 跳）、时效（Sticky/Cooldown/Delay）、正则关键词、概率与优先级；卸载即彻底删除卡、绑定世界书、存档与关联数据，不保留原件。
+- 内核补口：`world-store` 扩展 `update_lore_entry` 策略字段、新增 `create_lore_entry` / `delete_lore_entry`、扩展 `update_card_fields`；`world-ffi` 新增对应方法与 `query_lore_preview`，由微澜内核统一裁决哪些世界书条目进入提示词（关键词/常驻、递归、包含组、概率、时效、优先级与预算）；Android `WeilanState` 改为调用该 FFI，不再在 Kotlin 复制世界书规则。
+- 术语与说明：用户可见文案统一为「故事 / 库 / 设置 → 模型连接 / 由微澜维护 / 由微澜校验后结算」，不出现「世界模型」；所有 Kotlin 文件头补齐「本文件职责 / 口径 / 依赖边界」；新增 [`docs/代码结构.md`](docs/代码结构.md) 记录文件地图、四底栏关系、微调字段与生成数据流；README 同步 UI/UX v2 已落地与许可阅读入口。
+- 验证：`gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug` 通过；`cargo check --workspace` 通过；`cargo test -p world-lore` 8 passed / 0 failed；`check_license_registry.py` 与 `check_license_assets.py --artifact` 通过。Windows 本机 `world-store` / `world-ffi` 的 SQLite 引擎测试仍受系统 SQLite 加载限制（`no such table: schema_migrations` / 临时目录拒绝访问），未在本次改动中绕过；新 UI 尚未完成真机复验。
+
+## 2026-12-22 · 新增依赖与许可证登记门禁（尽量不用第三方）
+
+- 新增 `licenses/dependencies.json`：机器可读登记表，登记当前 10 个 Gradle 依赖坐标、2 个构建插件与 1 份许可证正文（含 SHA256）；规则明确「尽量不用第三方，新增任何依赖/许可证正文必须先登记」。
+- 新增 `tools/check_license_registry.py`（纯 Python 标准库）：核对 Gradle 依赖/插件与登记表双向一致、`licenses/*.txt` 双向一致与 SHA256、`THIRD-PARTY-LICENSES.md` / `licenses/README.md` 登记文字；`rust/Cargo.lock` 出现 `registry+`/`git+` 直接判红；动态/非字面量 Gradle 依赖直接判红防绕过；`--selftest` 用合成正负例验证「已登记判绿、新依赖/新许可证/第三方 Rust crate/新插件均判红」。
+- `THIRD-PARTY-LICENSES.md` 补齐精确 Maven 坐标、Kotlin Compose 编译器插件 id 与 T-40 变更规则；`licenses/README.md`、`tools/README.md`、`docs/CI.md`、`docs/制度总账.md`（新增 T-40）、`docs/在飞.md`（LICENSE-REG 已销）同步。
+- `.github/workflows/ci.yml` 的 `discipline` job 在 `ci_checks.py` 后新增「许可证与依赖登记门禁（自检 + 实检）」；未新增任何第三方依赖。
+- 验证：`check_license_registry.py --selftest` 与实检通过（10 个 Gradle 依赖、2 个构建插件、1 份许可证正文；Rust 第三方来源 0 个）。
+
+## 2026-12-22 · APK 许可文本随包 CI 门禁
+
+- 新增 `tools/check_license_assets.py`（纯 Python 标准库）：检查 APK 内 `assets/licenses/LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt` 齐全、非空、与仓库真源逐字节一致且 Apache 正文 SHA256 未漂移；`--selftest` 验证缺文件/空文件/旧内容/无资产均判红。
+- `.github/workflows/ci.yml` 的 Android job 在 `assembleDebug` 后新增「许可文本随 APK 门禁」步骤（`--selftest` + `--artifact`）；`docs/CI.md`、`tools/README.md`、`docs/制度总账.md` 新增 T-39，`docs/在飞.md` 登记 LICENSE-CI 并已销。
+- 验证：`check_license_assets.py --selftest`、`--artifact 'app/build/outputs/apk/debug/*.apk'` 通过（1 个 APK，3 项许可文本齐全且与真源一致）；`ci_checks.py`、`check_ledger.py`、`check_ledger.py --selftest` 通过。
+
+## 2026-12-22 · 许可证与第三方声明（第一方收紧为保留所有权利）
+
+- 根 `LICENSE`：第一方代码（`app/**`、`rust/**`、`spec/**`、`tools/**`、`.github/**`、`docs/**` 与仓内配置、第一方图标/文案）明确为「保留所有权利」；未经书面许可不得复制、修改、再分发、再许可、出租、出售或商用；允许 GitHub 浏览、本地克隆阅读检索、在本人设备安装官方包；不得自行从源码构建/反向工程（法律强制允许除外）。
+- 新增 `CLA.md`：外部贡献须签个人版 CLA（版权许可 + 再许可/relicense + 专利许可）；新增 `THIRD-PARTY-LICENSES.md` 与 `licenses/Apache-2.0.txt`、`licenses/README.md`：登记 AndroidX / Compose / Kotlin / Gradle Wrapper（Apache-2.0）、Rust 标准库（MIT OR Apache-2.0，选用 Apache 正文）、JUnit（EPL-1.0，仅测试期不随包）、系统 SQLite（Public Domain 平台库）；`rust/Cargo.lock` 仍仅 14 个本地包、无第三方 crate。
+- `app/build.gradle.kts` 新增 `syncLicenseAssets`（`preBuild` 触发），把 `LICENSE`（改名 `LICENSE-weilan.txt`）、`THIRD-PARTY-LICENSES.md`、`licenses/*.txt` 同步到 `assets/licenses/` 随 APK 打包；M5 尚未加应用内阅读页，待 UI/UX v2 定稿接「设置 → 关于 → 开源许可」。
+- `tools/ci_checks.py` 新增「许可口径」门禁：校验 `LICENSE` 的保留所有权利/CLA 指引、`CLA.md` 再许可条款、`THIRD-PARTY-LICENSES.md` 的随包名与 Apache 申明、`Apache-2.0.txt` SHA256、`app/build.gradle.kts` 的许可资产装配；`docs/制度总账.md` 新增 T-38；`.gitattributes` 固定许可文件 LF 换行。
+- 验证：`tools/ci_checks.py`、`tools/check_ledger.py --selftest`、`tools/check_ledger.py`、`assembleDebug` 与 APK 内 `assets/licenses/` 清点（见本轮交付记录）；未新增、未改动任何第三方依赖。
+
+## 2026-12-22 · M5 Android Compose 客户端与手写 FFI 接入（M5-UI，真机核心链路已验证）
+
+- Android 工程：根 Gradle 9.6.0 / AGP 9.4.0 / Kotlin Compose 2.2.10；`app/`（`compileSdk=37`、`targetSdk=37`、`minSdk=28`、`abiFilters=["arm64-v8a"]`、`versionName=0.1.0`）；`cargoBuildAndroid` + `syncNativeLib` 用 NDK 27 交叉编译 `world-ffi` 为 `libworld_ffi.so`，固定 16KB 页对齐链接参数。
+- Compose 客户端（`app/src/main/java/com/weilan/app/`）：`MainActivity` 5 页签（Sessions / Chat / World / Cards / More）＋ Persona / Theme / Connection / Prompt / Backup / System 子页；候选 Swipe/提交、分支/检查点/rollback、消息编辑/排除/删除、卡导入卸载、备份导出导入、系统挂件（Canvas 地图、可拖动挂件）；自制 `MiniJson` 与 `HttpTransport`（HTTPS 不静默降级，明文仅限 localhost/127.0.0.1/10.0.2.2）。
+- 原生桥（`com.weilan.kernel`）：`NativeBridge` 调 JNI；新增 `AndroidSqliteBridge` 用官方 `SQLiteDatabase` 承接内核 SQLite C ABI（ADR-0006）。
+- Rust 后端：`world-ffi` 改为 `rlib + cdylib`，手写 C ABI/JNI 薄桥（ADR-0005），51 个 JSON 方法覆盖会话/世界、回合候选提交、消息编辑、检查点/分支/rollback、Persona、系统事件、连接/提示词档案、卡导入卸载、主题、备份、`catch_up`/`sim_tick`；`world-store` 新增 `branch_copy_to`/`set_meta_value`/`delete_meta_value`/`reassign_session_messages` 与 Android `@self` SQLite 加载；`world-theme` 最小实现（2 tests）；`world-ffi` 新增 3 tests（含完整流程）。
+- 门禁：`tools/check_16k_alignment.py` 与 CI Android job（`assembleDebug` 后检查 APK 内 `.so` 16KB 对齐）＋ `docs/CI.md`、`docs/制度总账.md` T-32/T-33、`docs/ADR-0005`、`docs/ADR-0006`、`docs/M5交付.md`。
+- 验证：Rust `fmt` / `clippy -D warnings` / `cargo test --workspace --all-features --offline` **158 passed / 0 failed**；`validate-fixtures` PASS 且 M0 报告无 diff；`ci_checks.py` / `check_ledger.py --selftest` / `check_ledger.py` 退出码 0；Android `testDebugUnitTest lint assembleDebug` 通过（MiniJson 4/0、HttpTransport 7/0）；16KB 对齐门禁通过。**真机（Honor PGT-AN10 / Android 17）已验证**：SQLite 桥生效（首屏不再「本地存储读写失败」）、重启持久化、Persona 创建、连接档案、Mock LLM 候选生成与提交、角色卡导入并开始故事、分支/检查点、整包备份生成；真机阶段修复「未提交草稿重开未恢复 + BUSY 误映射」与「分支消息未迁移到子会话」两个缺陷。未验证项：真实云端 HTTPS、备份恢复选择器、世界卡探索 10 分钟长测。
+
 ## 2026-12-21
 
 - 初始化微澜仓库：按主仓证道（zhengdao）的纪律建立 `AGENTS.md`、`docs/工作纪律.md`、`docs/开工纪律.md`、`docs/制度总账.md`、`docs/在飞.md`、`docs/设计稿索引.md` 与 `tools/preflight.py`、`tools/hooks/pre-commit`。
@@ -19,6 +72,7 @@
 - 新增 [`docs/ADR-0004-核心角色分层神经小核心.md`](docs/ADR-0004-核心角色分层神经小核心.md)；`docs/设计稿索引.md` 记录补遗（设计稿 v1.70 原文不改）；`docs/制度总账.md` 新增 T-31；`docs/在飞.md` 的 M3-SIM 租约改为分层小核心 64/128/256。
 - 追加实现：`world-sim` 新增 `CoreNeuronConfig`/`CoreNeuron`/`CoreNeuronRegistry`（默认 256、校验 64/128/256、8 维顺序 `fear/trust/hostility/closeness/alertness/calm/curiosity/stress`、稀疏 fan-in 8、确定性种子、最小 STDP、离线有界补算、焦点预算 `max_active_core_neurons=4096`）；`SimState` 增 `core_neurons`/`core_readouts` 并兼容旧 JSON；`world-rules` 新增 `NeuronTier`（`core` 兼容 `Large`）、`CoreReadout` 五标量粗标签/偏置，NPC 自治/系统结算/关系判定接入偏置入口但不绕过硬规则，`PlayerView` 仅暴露可见实体粗标签；`sim-smoke` 输出 `core_count` 与 `core_readouts`；`world-store` 沿用 v4 无迁移变更。
 - 追加门禁：`fmt` / `clippy -D warnings` / `cargo test --workspace --all-features --offline` **153 passed / 0 failed**（基础 147 + 追加 6），`validate-fixtures` PASS 且 M0 报告无 diff，`ci_checks.py`/`check_ledger.py` 退出码 0，`sim-smoke --ticks 5` 两次输出逐字节一致（`core_count=1`，林晚 `large/256`，`summary_label=平静`，`state_hash=e4b0bb51b14d4f281e00e4da867c9c1f6c3c56ac4031e969f405dcddf31377ca`）。
+- 内核命名：中文名 **微澜内核**，英文名 **ZG Kernel**，中文简称 **ZG 内核**；代码落点仍为 `world-core`（最纯内核为 `state / rng / sha256 / json` 的确定性状态底座），已同步 `docs/设计稿索引.md`、`README.md` 与 `world-core` 文件头。
 
 ## 2026-12-21 · M4 叙事与候选提交（M4-NARRATE）
 

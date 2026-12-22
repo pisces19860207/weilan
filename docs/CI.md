@@ -17,7 +17,8 @@
 
 检查项：
 
-- 关键文件齐全（AGENTS / 纪律 / 制度总账 / 在飞 / 设计稿索引 / 钩子 / workflow 等）；
+- 关键文件齐全（AGENTS / 纪律 / 制度总账 / 在飞 / 设计稿索引 / 钩子 / workflow / `LICENSE`、`CLA.md`、`THIRD-PARTY-LICENSES.md`、`licenses/` 等）；
+- 许可口径（T-38）：`LICENSE` 的保留所有权利与 CLA 指引、`CLA.md` 再许可条款、`THIRD-PARTY-LICENSES.md` 随包名与 Apache-2.0 声明、`licenses/Apache-2.0.txt` SHA256、`app/build.gradle.kts` 的 `syncLicenseAssets` 与 assets 接线；
 - 已跟踪文件未命中禁止入库规则（密钥、keystore、`.env`、`local.properties`、数据库、存档、构建包等）；
 - 高信号秘密扫描（GitHub PAT、AWS key、`sk-`、Slack token、私钥块）；
 - `tools/**/*.py` Python 语法；
@@ -26,6 +27,30 @@
 - workflow 基本形状（`on:`、`jobs:`、无 Tab 缩进）；
 - 全部 Markdown 相对链接指向真实存在的本地文件；
 - 跟踪文件不超过 10 MiB。
+
+随后运行许可证与依赖登记门禁（T-40）：
+
+```bash
+python3 tools/check_license_registry.py --selftest
+python3 tools/check_license_registry.py
+```
+
+- 尽量不用第三方：`rust/Cargo.lock` 出现 `registry+` / `git+` 第三方 crate 来源直接判红；
+- Gradle 依赖坐标与构建插件必须出现在 `licenses/dependencies.json`，且坐标/插件 id 与许可证写进 `THIRD-PARTY-LICENSES.md`；新增未登记依赖或插件判红；
+- `licenses/*.txt` 与 `dependencies.json` 的 `licenseFiles` 双向一致、SHA256 匹配，且文件名登记在 `licenses/README.md` 与 `THIRD-PARTY-LICENSES.md`；未登记的新许可证正文判红；
+- 动态/非字面量依赖（变量或 `gradle/libs.versions.toml`）无法核对，直接判红，防绕过登记；
+- `--selftest` 用合成正负例先证明：已登记判绿、新依赖/新许可证/第三方 Rust crate/新插件均判红。
+
+随后运行第一方代码头门禁（T-41）：
+
+```bash
+python3 tools/check_first_party_headers.py --selftest
+python3 tools/check_first_party_headers.py
+```
+
+- 第一方源码、构建脚本、工具脚本、CI 配置、Manifest 与 XML 资源开头必须带版权声明与「第一方代码」声明；缺失、只写一半或把 shebang / coding / XML 声明挤错位置都判红；
+- 第三方 `gradlew`、`gradlew.bat`、`gradle/wrapper/*`、`rust/Cargo.lock` 不盖第一方章，避免把专有声明误加到第三方文件上；
+- `--selftest` 用合成正负例先证明：合规判绿、缺头判红、只写一半判红、`--fix` 补齐且不挤走 shebang、错位判红。
 
 随后运行账本一致性门禁（T-27）：
 
@@ -42,6 +67,10 @@ python tools/check_ledger.py
 
 ```powershell
 python tools\ci_checks.py
+python tools\check_license_registry.py --selftest
+python tools\check_license_registry.py
+python tools\check_first_party_headers.py --selftest
+python tools\check_first_party_headers.py
 python tools\check_ledger.py --selftest
 python tools\check_ledger.py
 ```
@@ -61,8 +90,21 @@ python tools\check_ledger.py
 检测仓库根 `gradlew`：
 
 - 不存在：打印「尚未建立（M0 未开工），Android job 明确跳过」；
-- 存在：安装 Temurin 21、Android SDK、Gradle 缓存，运行
-  `./gradlew --no-daemon testDebugUnitTest lint`。
+- 存在：安装 Temurin 21、Android SDK、Rust 工具链（含 `aarch64-linux-android` target）与 `app/build.gradle.kts` 声明的 NDK，运行
+  `./gradlew --no-daemon testDebugUnitTest lint assembleDebug`；
+- 构建完成后运行 **16KB 页对齐门禁**：
+  ```bash
+  python3 tools/check_16k_alignment.py --selftest
+  python3 tools/check_16k_alignment.py --artifact 'app/build/outputs/apk/debug/*.apk'
+  ```
+  逐个检查 APK 内 `lib/<abi>/*.so`：每个 `PT_LOAD` 的 `p_align >= 0x4000`、是 16KB 的整数倍，且 `p_offset ≡ p_vaddr (mod 0x4000)`。4KB 对齐、同余违例、空 `.so` 包都直接判红；漏了不会在 4KB 页设备崩，而是在 16KB 页设备上 `loadLibrary` 失败，所以必须由 CI 挡。
+- 构建完成后还运行 **APK 许可文本随包门禁**（T-39）：
+  ```bash
+  python3 tools/check_license_assets.py --selftest
+  python3 tools/check_license_assets.py --artifact 'app/build/outputs/apk/debug/*.apk'
+  ```
+  检查 APK 内 `assets/licenses/LICENSE-weilan.txt`、`THIRD-PARTY-LICENSES.md`、`Apache-2.0.txt` 齐全、非空、与仓库真源逐字节一致，且 Apache 正文 SHA256 未漂移；缺任一文件、空文件或打包了旧内容都直接判红。
+- 本地等价命令：`python tools\check_16k_alignment.py --selftest`、`python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`、`python tools\check_license_assets.py --selftest`、`python tools\check_license_assets.py --artifact 'app\build\outputs\apk\debug\*.apk'`；Rust 侧链接参数已在 `app/build.gradle.kts` 固定为 `-Wl,-z,max-page-size=16384` 与 `-Wl,-z,common-page-size=16384`（NDK 27 不默认 16KB）。
 - ⚠️ JDK / AGP / compileSdk / minSdk 在 M0/M5 落地 Android 工程时按设计稿与主仓口径复核后更新本 workflow 与 `docs/CI.md`；当前只是骨架，不把它当成最终版本承诺。
 
 ## 依赖版本（核对日期：2026-12-21）
@@ -82,6 +124,6 @@ python tools\check_ledger.py
 ## 门禁口径
 
 - **CI 红就是红**：不用「让 CI 变绿」当需求去改业务规则；禁止复活设计稿 §11.63.9 明确不做的项。
-- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；Rust 工程已在 M0 建立，再加 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`（均在 `rust/` 下执行）。
+- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_license_registry.py --selftest` + `python tools\check_license_registry.py` + `python tools\check_first_party_headers.py --selftest` + `python tools\check_first_party_headers.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；Rust 工程已在 M0 建立，再加 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`（均在 `rust/` 下执行）；Android 工程构建后加 `python tools\check_16k_alignment.py --selftest` 与 `python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`、`python tools\check_license_assets.py --selftest` 与 `python tools\check_license_assets.py --artifact 'app\build\outputs\apk\debug\*.apk'`。
 - CI 读数报告：带 commit 短号 + run 编号/时间 + 失败步骤；缺任一项按传闻处理。
 - CI 通过不等于验收通过：功能判据仍按 `docs/开工纪律.md` 的 `DONE(证据)` 对照。

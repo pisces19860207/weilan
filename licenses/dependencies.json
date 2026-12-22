@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "asOf": "2026-12-22",
+  "policy": "尽量不用第三方；新增任何依赖、插件或许可证正文前必须先登记并同步 THIRD-PARTY-LICENSES.md、licenses/README.md 与 APK 随包清单，未登记即门禁判红。",
+  "rust": {
+    "thirdPartySourcesAllowed": false,
+    "note": "Cargo.lock 只允许本地 workspace 包；出现 registry+/git+ 来源即判红（T-29 / T-40）。"
+  },
+  "gradlePlugins": [
+    {
+      "id": "com.android.application",
+      "version": "9.4.0",
+      "license": "Apache-2.0",
+      "kind": "official-build"
+    },
+    {
+      "id": "org.jetbrains.kotlin.plugin.compose",
+      "version": "2.2.10",
+      "license": "Apache-2.0",
+      "kind": "official-build"
+    }
+  ],
+  "gradleDependencies": [
+    {
+      "coordinate": "androidx.compose:compose-bom",
+      "scope": "implementation",
+      "license": "Apache-2.0",
+      "kind": "official-framework"
+    },
+    {
+      "coordinate": "androidx.core:core-ktx",
+      "scope": "implementation",
+      "license": "Apache-2.0",
+      "kind": "official-framework"
+    },
+    {
+      "coordinate": "androidx.activity:activity-compose",
+      "scope": "implementation",
+      "license": "Apache-2.0",
+      "kind": "official-framework"
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-runtime-ktx",
+      "scope": "implementation",
+      "license": "Apache-2.0",
+      "kind": "official-framework"
+    },
+    {
+      "coordinate": "androidx.compose.ui:ui",
+      "scope": "implementation",
+      "license": "Apache-2.0",
+      "kind": "official-framework"
+    },
+    {
+      "coordinate": "androidx.compose.ui:ui-graphics",
+      "scope": "implementation",
+      "license": "Apache-2.0",
+      "kind": "official-framework"
+    },
+    {
+      "coordinate": "androidx.compose.ui:ui-tooling-preview",
+      "scope": "implementation",
+      "license": "Apache-2.0",
+      "kind": "official-framework"
+    },
+    {
+      "coordinate": "androidx.compose.material3:material3",
+      "scope": "implementation",
+      "license": "Apache-2.0",
+      "kind": "official-framework"
+    },
+    {
+      "coordinate": "androidx.compose.ui:ui-tooling",
+      "scope": "debugImplementation",
+      "license": "Apache-2.0",
+      "kind": "official-framework"
+    },
+    {
+      "coordinate": "junit:junit",
+      "scope": "testImplementation",
+      "license": "EPL-1.0",
+      "kind": "test-only"
+    }
+  ],
+  "licenseFiles": [
+    {
+      "file": "Apache-2.0.txt",
+      "spdx": "Apache-2.0",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+  ]
+}
