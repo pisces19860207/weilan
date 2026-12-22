@@ -7,7 +7,7 @@
 
 文件：[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
 
-触发：`push` 到 `main`、指向 `main` 的 `pull_request`、`workflow_dispatch`。
+触发：`push` 到 `main`、指向 `main` 的 `pull_request`、`workflow_dispatch`；并作为可复用工作流供 `release.yml` 通过 `workflow_call` 调用。
 
 并发：同一 ref 的旧运行在 PR 上取消；`main` 上不取消（`cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`），避免掐掉别人正在等的构建。
 
@@ -40,6 +40,18 @@ python3 tools/check_license_registry.py
 - `licenses/*.txt` 与 `dependencies.json` 的 `licenseFiles` 双向一致、SHA256 匹配，且文件名登记在 `licenses/README.md` 与 `THIRD-PARTY-LICENSES.md`；未登记的新许可证正文判红；
 - 动态/非字面量依赖（变量或 `gradle/libs.versions.toml`）无法核对，直接判红，防绕过登记；
 - `--selftest` 用合成正负例先证明：已登记判绿、新依赖/新许可证/第三方 Rust crate/新插件均判红。
+
+随后运行发布版本门禁（T-45）：
+
+```bash
+python3 tools/check_release.py --selftest
+python3 tools/check_release.py --check-version
+```
+
+- 校验 `app/build.gradle.kts` 的 `versionName`（`x.y.z` 语义化版本）与 `versionCode`（正整数）存在且合法；
+- 校验 `CHANGELOG.md` 含 `## v<versionName>` 段落（发布前必须定稿）；
+- 发布 workflow 额外跑 `--tag vX.Y.Z`，校验 tag 与 `versionName` 一致；
+- `--selftest` 覆盖版本非法、`versionCode<=0`、缺 CHANGELOG 段落、tag 不匹配等正负例。
 
 随后运行第一方代码头门禁（T-41）：
 
@@ -119,6 +131,16 @@ python tools\check_ledger.py
 - 本地等价命令：`python tools\check_16k_alignment.py --selftest`、`python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`、`python tools\check_license_assets.py --selftest`、`python tools\check_license_assets.py --artifact 'app\build\outputs\apk\debug\*.apk'`；Rust 侧链接参数已在 `app/build.gradle.kts` 固定为 `-Wl,-z,max-page-size=16384` 与 `-Wl,-z,common-page-size=16384`（NDK 27 不默认 16KB）。
 - ⚠️ JDK / AGP / compileSdk / minSdk 在 M0/M5 落地 Android 工程时按设计稿与主仓口径复核后更新本 workflow 与 `docs/CI.md`；当前只是骨架，不把它当成最终版本承诺。
 
+### 发布工作流：发布签包与 GitHub Release（T-45）
+
+文件：[`.github/workflows/release.yml`](../.github/workflows/release.yml)，流程见 [`发布流程.md`](发布流程.md)。
+
+- 触发：push `v*` tag；**只有用户明确确认发版后才打 tag**。
+- `ci` job：`uses: ./.github/workflows/ci.yml`，先跑全套 CI 门禁（纪律、许可、Rust、Android Debug 构建与产物门禁），不绿不发布。
+- `validate` job：要求 tag 提交在 `origin/main` 历史内；跑 `check_release.py --selftest` 与 `--tag vX.Y.Z`，核对 tag / `versionName` / `CHANGELOG`。
+- `build` job：用 GitHub Secrets 注入 release keystore（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），构建 `:app:assembleRelease`；再跑 `apksigner verify`、16KB 对齐、APK 许可随包门禁，产出 `weilan-vX.Y.Z-arm64-v8a.apk` + `SHA256SUMS`，用 `gh release create` 创建 release（已存在则拒绝覆盖）。
+- 当前状态（2026-12-23）：工作流与门禁已就位；**v0.1.0 未打 tag、未发版**，等真机收尾与用户确认。
+
 ## 依赖版本（核对日期：2026-12-21）
 
 | Action | 使用版本 | 来源 |
@@ -136,7 +158,7 @@ python tools\check_ledger.py
 ## 门禁口径
 
 - **CI 红就是红**：不用「让 CI 变绿」当需求去改业务规则；禁止复活设计稿 §11.63.9 明确不做的项。
-- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_license_registry.py --selftest` + `python tools\check_license_registry.py` + `python tools\check_first_party_headers.py --selftest` + `python tools\check_first_party_headers.py` + `python tools\check_unsafe_boundary.py --selftest` + `python tools\check_unsafe_boundary.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；Rust 工程已在 M0 建立，再加 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`（均在 `rust/` 下执行）；Android 工程构建后加 `python tools\check_16k_alignment.py --selftest` 与 `python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`、`python tools\check_license_assets.py --selftest` 与 `python tools\check_license_assets.py --artifact 'app\build\outputs\apk\debug\*.apk'`。
+- 本地交付前：`python tools\preflight.py doctor` + `python tools\ci_checks.py` + `python tools\check_license_registry.py --selftest` + `python tools\check_license_registry.py` + `python tools\check_release.py --selftest` + `python tools\check_release.py --check-version` + `python tools\check_first_party_headers.py --selftest` + `python tools\check_first_party_headers.py` + `python tools\check_unsafe_boundary.py --selftest` + `python tools\check_unsafe_boundary.py` + `python tools\check_ledger.py --selftest` + `python tools\check_ledger.py`；Rust 工程已在 M0 建立，再加 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`、`cargo run -p weilan-cli -- validate-fixtures --report spec/reports/m0-import-report.md`（均在 `rust/` 下执行）；Android 工程构建后加 `python tools\check_16k_alignment.py --selftest` 与 `python tools\check_16k_alignment.py --artifact 'app\build\outputs\apk\debug\*.apk'`、`python tools\check_license_assets.py --selftest` 与 `python tools\check_license_assets.py --artifact 'app\build\outputs\apk\debug\*.apk'`。
 - CI 读数报告：带 commit 短号 + run 编号/时间 + 失败步骤；缺任一项按传闻处理。
 - CI 通过不等于验收通过：功能判据仍按 `docs/开工纪律.md` 的 `DONE(证据)` 对照。
 

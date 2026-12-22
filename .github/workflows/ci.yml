@@ -8,6 +8,7 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -38,6 +39,11 @@ jobs:
         run: |
           python3 tools/check_license_registry.py --selftest
           python3 tools/check_license_registry.py
+
+      - name: 发布版本与 CHANGELOG 门禁（自检 + 实检）
+        run: |
+          python3 tools/check_release.py --selftest
+          python3 tools/check_release.py --check-version
 
       - name: 第一方代码头门禁（自检 + 实检）
         run: |

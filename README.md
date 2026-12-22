@@ -31,6 +31,7 @@ Android 独立互动叙事 App：**微澜内核（ZG Kernel，Rust 世界模型�
 | 每条规矩的依据、机制、复核周期 | 私有侧 `..\_weilan-private\docs\制度总账.md`（公开仓 [`docs/制度总账.md`](docs/制度总账.md) 只是占位） |
 | 现在谁在改哪些文件（文件租约） | 私有侧 `..\_weilan-private\docs\在飞.md`（公开仓 [`docs/在飞.md`](docs/在飞.md) 只是占位） |
 | CI 门禁、条件 job、Action 版本记录 | [`docs/CI.md`](docs/CI.md) |
+| 版本号、打 tag、签名构建与 GitHub Release | [`docs/发布流程.md`](docs/发布流程.md) |
 
 ## 开工唯一入口
 
@@ -55,7 +56,7 @@ python tools\check_ledger.py --selftest
 python tools\check_ledger.py
 ```
 
-CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 生效，含许可口径（T-38）、许可证与第三方依赖登记（T-40）与账本一致性（T-27）门禁；制度总账与在飞表已按主仓口径转私有侧，公开仓只留占位，本地 `check_ledger.py` 优先读 `..\_weilan-private\docs\`，CI 无私有侧时明确 SKIP 退 0（T-43）；Rust job 自 M0 起实际运行格式、Clippy、单测与 Schema/夹具校验，M1 起额外确认/安装系统 SQLite 并探测运行时版本；Android job 在对应工程建立后自动激活，并在 `assembleDebug` 后校验 16KB 页对齐（T-33）与 APK 许可文本随包（T-39）；详见 [`docs/CI.md`](docs/CI.md)。
+CI 已在 `.github/workflows/ci.yml` 立起：纪律与仓库卫生 job 生效，含许可口径（T-38）、许可证与第三方依赖登记（T-40）、发布版本/CHANGELOG（T-45）与账本一致性（T-27）门禁；制度总账与在飞表已按主仓口径转私有侧，公开仓只留占位，本地 `check_ledger.py` 优先读 `..\_weilan-private\docs\`，CI 无私有侧时明确 SKIP 退 0（T-43）；Rust job 自 M0 起实际运行格式、Clippy、单测与 Schema/夹具校验，M1 起额外确认/安装系统 SQLite 并探测运行时版本；Android job 在对应工程建立后自动激活，并在 `assembleDebug` 后校验 16KB 页对齐（T-33）与 APK 许可文本随包（T-39）；发布流程由 `.github/workflows/release.yml` 在 `v*` tag 上自动跑全套 CI、校验版本、签名构建并创建 GitHub Release（当前未打 tag、未发版），详见 [`docs/CI.md`](docs/CI.md) 与 [`docs/发布流程.md`](docs/发布流程.md)。
 
 M1 无头验收命令（详见 [`docs/M1交付.md`](docs/M1交付.md)）：
 

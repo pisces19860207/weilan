@@ -45,10 +45,13 @@ REQUIRED = [
     "tools/check_ledger.py",
     "tools/check_first_party_headers.py",
     "tools/check_unsafe_boundary.py",
+    "tools/check_release.py",
+    "docs/发布流程.md",
     "licenses/dependencies.json",
     "tools/hooks/pre-commit",
     "tools/hooks/pre-merge-commit",
     ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
 ]
 
 FORBIDDEN_GLOBS = [
