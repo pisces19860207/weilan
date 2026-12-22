@@ -18,6 +18,7 @@
 4. **世界模型是唯一事实权威。** UI 与 LLM 不直连 SQLite；LLM 只叙事、只提议；
    未选中的回复候选不写世界状态，**只有 `commit_turn` 提交选中候选才生效一次**；
    世界状态写入必须经 `world-patch` 校验。
+   **代码语言边界（T-46）**：第一方产品代码只能是 Rust 底子（`rust/**`）+ Kotlin 外壳（`app/src/**`）+ Jetpack Compose UI；禁止 Java/C/C++/JS/TS/Python 等语言、Groovy `.gradle`、`res/layout*` XML 布局与传统 View 体系进入产品代码；第一方文件头、许可证与第三方许可证登记/随包分别走 `check_first_party_headers.py`、`check_license_registry.py`、`check_license_assets.py`。
 5. **先核最新外部事实，再动手。** 涉及世界模型 / 神经元 / 大模型 / 第三方 API / SDK / 标准协议 / 平台政策的活，先搜**官方文档 / 最新发布 / changelog**，
    采用最新且主流在用的方案，把来源链接、版本或日期写进交付报告，并在数据层带 `source` + `asOf`；没有官方来源就标「未核最新」。
    **不知道就搜，禁止凭记忆沿用旧模型 ID / 旧接口 / 旧标准**（例：DeepSeek 旧 `deepseek-chat` 已停服，当前用 `deepseek-flash`，以官方文档/实测为准；大模型几乎月更）。
