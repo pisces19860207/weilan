@@ -217,6 +217,32 @@ fn verr(code: &str, message: impl Into<String>) -> FfiError {
         path: None,
     })
 }
+/// M3.2-S4：对候选文本跑统一规则门控（S3 体感 + 衣物 + 解剖几何 + 可见性）。
+fn lore_gate_for_save(
+    save: &world_store::SaveStore,
+    text: &str,
+) -> Option<world_rules::LoreGateReport> {
+    let rec = save.load_state().ok()??;
+    let body = world_sim::load_sim_state(save)
+        .ok()
+        .flatten()
+        .map(|sim| sim.body_readout.to_json())
+        .unwrap_or_else(|| Json::object(vec![]));
+    Some(world_rules::gate_candidate(&rec.state, "player", &body, text))
+}
+
+/// 冲突回执：稳定错误码 `LORE_CONFLICT` + 冲突码列表 + 每条冲突说明（可重试，不落库）。
+fn lore_conflict_err(report: &world_rules::LoreGateReport, prefix: &str) -> FfiError {
+    let codes = report.codes().join(", ");
+    let detail = report
+        .conflicts
+        .iter()
+        .map(|c| format!("{}（{}）：{}", c.code, c.entry, c.message))
+        .collect::<Vec<_>>()
+        .join("；");
+    verr("LORE_CONFLICT", format!("{prefix}（{codes}）：{detail}"))
+}
+
 fn opt_str<'a>(req: &'a Json, key: &str) -> Option<&'a str> {
     req.get(key).and_then(Json::as_str)
 }
@@ -1182,8 +1208,16 @@ impl Engine {
         if let Ok(Some(rec)) = save.load_state() {
             if let Ok(Some(sim)) = world_sim::load_sim_state(&save) {
                 let mut slice = world_narrate::StateSlice::from_world_state(&rec.state);
+                world_rules::append_lore_slice(&mut slice, &rec.state, "player");
                 world_rules::append_body_slice(&mut slice, &sim.body_readout.to_json());
                 ctx.state_slice = Some(slice);
+            }
+        }
+        // M3.2-S4：候选生成前先过统一门控（纯规则）；有冲突即拦下并回执，不落库、可重试。
+        let candidate_parsed = world_narrate::parse_model_output(&raw);
+        if let Some(report) = lore_gate_for_save(&save, &candidate_parsed.text_display) {
+            if !report.allowed {
+                return Err(lore_conflict_err(&report, "候选与当前世界状态冲突，请重试"));
             }
         }
         let backend = MockLlmBackend::new(vec![Ok(raw)]);
@@ -1206,6 +1240,16 @@ impl Engine {
         let draft_id = req_str(req, "draft_id")?;
         let variant_id = req_str(req, "variant_id")?;
         let mut save = self.save_of(&s)?;
+        // M3.2-S4：带冲突标记的候选不得直接落库（提交前再过同一门控入口）。
+        if let Ok(Some(draft)) = save.load_draft(draft_id) {
+            if let Some(variant) = draft.variants.iter().find(|v| v.variant_id == variant_id) {
+                if let Some(report) = lore_gate_for_save(&save, &variant.text_display) {
+                    if !report.allowed {
+                        return Err(lore_conflict_err(&report, "候选带规则冲突，拒绝落库"));
+                    }
+                }
+            }
+        }
         let res = world_patch::commit_turn(&mut save, draft_id, variant_id).map_err(patch_err)?;
         // M7-PERF-03：提交后按 §15.5 的 30 条阈值自动更新确定性摘要；任何摘要失败都不阻塞回合。
         let params = world_sim::PerfParams::default();

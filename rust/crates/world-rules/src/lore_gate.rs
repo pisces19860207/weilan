@@ -526,9 +526,14 @@ pub fn gate_candidate(
         ));
     }
 
-    // 2) 衣物动作前置门控。
+    // 2) 衣物动作前置门控（仅当该实体已建档 `garments`；旧世界没有衣物真值时不臆测）。
+    let has_garments = entity.get("garments").is_some();
     let garments = garments_of_entity(&entity);
-    let garment_gate = gate_garment_action(&garments, entity_id, candidate_text);
+    let garment_gate = if has_garments {
+        gate_garment_action(&garments, entity_id, candidate_text)
+    } else {
+        GarmentGate::pass()
+    };
     if garment_gate.blocked {
         conflicts.push(conflict(
             garment_gate.code,
@@ -540,21 +545,25 @@ pub fn gate_candidate(
 
     // 3) 衣物文本 vs 状态冲突（10 条）。
     let erection = erection_of(&entity);
-    for item in check_garment_text(state, &garments, erection, candidate_text) {
-        if !conflicts.iter().any(|existing| existing.code == item.code) {
-            conflicts.push(item);
+    if has_garments {
+        for item in check_garment_text(state, &garments, erection, candidate_text) {
+            if !conflicts.iter().any(|existing| existing.code == item.code) {
+                conflicts.push(item);
+            }
         }
     }
 
-    // 4) 解剖几何（10 条中的 9 条；可见性在 5）。
-    let params = BodyTopologyParams::from_entity(&entity);
-    for topo in check_topology(&params, erection, candidate_text) {
-        conflicts.push(conflict(
-            topo.code,
-            topo.entry,
-            topo.message,
-            "按世界模型真值改写（档案设定优先）",
-        ));
+    // 4) 解剖几何（10 条中的 9 条；可见性在 5；仅当该实体已建档 `body_topology`）。
+    if entity.get("body_topology").is_some() {
+        let params = BodyTopologyParams::from_entity(&entity);
+        for topo in check_topology(&params, erection, candidate_text) {
+            conflicts.push(conflict(
+                topo.code,
+                topo.entry,
+                topo.message,
+                "按世界模型真值改写（档案设定优先）",
+            ));
+        }
     }
 
     // 5) 遮挡与视线（04-玩法 #13）。
@@ -603,6 +612,9 @@ pub fn append_lore_slice(
             slice.text.push('\n');
         }
         slice.text.push_str(&format!("garments：{summary}"));
+    }
+    if entity.get("body_topology").is_none() {
+        return;
     }
     let params = BodyTopologyParams::from_entity(entity);
     let topo = format!(

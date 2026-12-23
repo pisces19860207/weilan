@@ -636,7 +636,13 @@ fn root_cover_and_rectum_and_prostate() {
 /// 04-玩法 #14 自口可达性（science::reachable）+ #13 公共场合遮挡与视线（science::line_of_sight）。
 #[test]
 fn self_reach_and_visibility_use_science_primitives() {
-    let neutral = world(vec![], None, 80, vec![], None);
+    let neutral = world(
+        vec![],
+        Some(Json::object(vec![("tip_shape", Json::from("rounded"))])),
+        80,
+        vec![],
+        None,
+    );
     has(
         &gate_candidate(&neutral, "player", &calm(), "身体对折，含到自己的龟头。"),
         "topology.self_reach_failed",
