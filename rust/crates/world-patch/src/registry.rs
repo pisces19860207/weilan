@@ -140,9 +140,23 @@ impl ValueKind {
 /// 解析后的可写目标（实体/关系引用的存在性由状态校验器检查）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    WorldVar { key: String },
-    EntityField { entity_id: String, field: String },
-    RelationshipField { rel_id: String, field: String },
+    WorldVar {
+        key: String,
+    },
+    EntityField {
+        entity_id: String,
+        field: String,
+    },
+    RelationshipField {
+        rel_id: String,
+        field: String,
+    },
+    /// `/entities/<entity_id>/garments/<garment_id>/<field>`（M3.2-S4 衣物状态机）。
+    GarmentField {
+        entity_id: String,
+        garment_id: String,
+        field: String,
+    },
 }
 
 /// 变量注册表（白名单）。
@@ -151,6 +165,7 @@ pub struct VariableRegistry {
     pub world: BTreeMap<String, ValueKind>,
     pub entity_fields: BTreeMap<String, ValueKind>,
     pub relationship_fields: BTreeMap<String, ValueKind>,
+    pub garment_fields: BTreeMap<String, ValueKind>,
 }
 
 impl Default for VariableRegistry {
@@ -160,12 +175,13 @@ impl Default for VariableRegistry {
 }
 
 impl VariableRegistry {
-    /// M4 默认白名单。
+    /// M4 默认白名单（M3.2-S4 增衣物字段）。
     pub fn default_m4() -> Self {
         let mut registry = Self {
             world: BTreeMap::new(),
             entity_fields: BTreeMap::new(),
             relationship_fields: BTreeMap::new(),
+            garment_fields: BTreeMap::new(),
         };
         registry.register_world_var(
             "time",
@@ -219,7 +235,48 @@ impl VariableRegistry {
                 allow_empty: true,
             },
         );
+        // M3.2-S4：衣物状态机字段（只注册 position/open_state/covered/strain/worn_by/slot）。
+        registry.register_garment_field(
+            "worn_by",
+            ValueKind::String {
+                max_len: 64,
+                allow_empty: true,
+            },
+        );
+        registry.register_garment_field(
+            "slot",
+            ValueKind::StringEnum(
+                world_core::GarmentSlot::ALL
+                    .iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect(),
+            ),
+        );
+        registry.register_garment_field(
+            "position",
+            ValueKind::StringEnum(
+                world_core::GarmentPosition::ALL
+                    .iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect(),
+            ),
+        );
+        registry.register_garment_field(
+            "open_state",
+            ValueKind::StringEnum(
+                world_core::OpenState::ALL
+                    .iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect(),
+            ),
+        );
+        registry.register_garment_field("covered", ValueKind::Bool);
+        registry.register_garment_field("strain", ValueKind::Integer { min: 0, max: 3 });
         registry
+    }
+
+    pub fn register_garment_field(&mut self, field: &str, kind: ValueKind) {
+        self.garment_fields.insert(field.to_string(), kind);
     }
 
     pub fn register_world_var(&mut self, key: &str, kind: ValueKind) {
@@ -276,10 +333,47 @@ impl VariableRegistry {
                 if entity_id.is_empty() {
                     return Err(PatchError::validation("INVALID_PATH", "实体 id 不能为空"));
                 }
+                if segments[2] == "garments" {
+                    // M3.2-S4：`/entities/<id>/garments/<garment_id>/<field>`；整表/整件替换仍拒。
+                    if segments.len() < 5 {
+                        return Err(PatchError::validation(
+                            "PROTECTED_PATH",
+                            "不能整体替换衣物集合或整件衣物状态，只能逐字段写入",
+                        ));
+                    }
+                    if segments.len() != 5 {
+                        return Err(PatchError::validation(
+                            "UNKNOWN_PATH",
+                            "衣物路径只支持 /entities/<id>/garments/<garment_id>/<field>",
+                        ));
+                    }
+                    let garment_id = &segments[3];
+                    if garment_id.is_empty() {
+                        return Err(PatchError::validation("INVALID_PATH", "衣物 id 不能为空"));
+                    }
+                    let field = &segments[4];
+                    let kind = self.garment_fields.get(field).ok_or_else(|| {
+                        PatchError::validation("UNKNOWN_PATH", format!("未注册的衣物字段：{field}"))
+                    })?;
+                    return Ok((
+                        Target::GarmentField {
+                            entity_id: entity_id.clone(),
+                            garment_id: garment_id.clone(),
+                            field: field.clone(),
+                        },
+                        kind.clone(),
+                    ));
+                }
+                if segments[2] == "body_topology" || segments[2] == "topology" {
+                    return Err(PatchError::validation(
+                        "PROTECTED_PATH",
+                        "body_topology 是角色档案真值受保护字段，不可经 patch 改写",
+                    ));
+                }
                 if segments[2] != "dynamic_state" {
                     return Err(PatchError::validation(
                         "PROTECTED_PATH",
-                        "实体静态字段受保护，只能写 dynamic_state",
+                        "实体静态字段受保护，只能写 dynamic_state 与 garments",
                     ));
                 }
                 if segments.len() != 4 {

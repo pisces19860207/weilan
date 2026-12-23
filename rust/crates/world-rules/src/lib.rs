@@ -7,8 +7,11 @@
 #![forbid(unsafe_code)]
 
 pub mod body_bias;
+pub mod body_topology;
 pub mod causality;
 pub mod error;
+pub mod garment;
+pub mod lore_gate;
 pub mod npc;
 pub mod perception;
 pub mod physiology;
@@ -22,7 +25,13 @@ pub mod system;
 pub const CRATE_NAME: &str = "world-rules";
 
 pub use body_bias::{BodyGate, gate_action};
+pub use body_topology::{
+    NEUTRAL_FOLD_REACH_CM, NEUTRAL_TORSO_CM, TopologyConflict, check_topology,
+    self_fellatio_reachable,
+};
 pub use error::{RuleError, codes};
+pub use garment::{GarmentGate, gate_garment_action};
+pub use lore_gate::{LoreConflict, LoreGateReport, append_lore_slice, gate_candidate};
 pub use npc::{
     CoreReadout, NeuronProfile, NeuronSink, NeuronTier, NpcAction, NpcAutonomyContext,
     NpcAutonomyOptions, NpcAutonomyOutcome, NpcCleanupReport, NpcImportOutcome, NpcMappingReport,

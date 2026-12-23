@@ -11,12 +11,18 @@
 //! 全部实现只用 `std`，不引入 serde / serde_json / regex / jsonschema 等第三方 crate。
 #![forbid(unsafe_code)]
 
+pub mod garment;
 pub mod json;
 pub mod records;
 pub mod rng;
 pub mod sha256;
 pub mod state;
+pub mod topology;
 
+pub use garment::{
+    GARMENT_FIELDS, GarmentError, GarmentPosition, GarmentSlot, GarmentState, OpenState,
+    garments_of_entity, validate_transition,
+};
 pub use json::Json;
 pub use records::{
     ChatMessage, ConnectionProfile, DraftStatus, EffectOp, LoreActivation, MemorySummary,
@@ -26,6 +32,10 @@ pub use records::{
 pub use rng::{ChaCha8, WorldRng};
 pub use sha256::{Sha256, sha256, sha256_hex};
 pub use state::{Snapshot, WorldEngine, WorldState, now_iso8601};
+pub use topology::{
+    ANCHOR_ORDER, BodyTopologyParams, CurvatureDir, PIERCING_SITES, TipShape, anchor_before,
+    anchor_index,
+};
 
 /// 冻结的 Schema 版本。
 pub const SCHEMA_VERSION: u32 = 1;
