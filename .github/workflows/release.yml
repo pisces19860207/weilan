@@ -98,40 +98,55 @@ jobs:
       - name: 检查签名 Secrets 齐全
         shell: bash
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KS_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
         run: |
           set -euo pipefail
-          : "${ANDROID_KEYSTORE_BASE64:?缺少 GitHub Secret ANDROID_KEYSTORE_BASE64}"
-          : "${ANDROID_KEYSTORE_PASSWORD:?缺少 GitHub Secret ANDROID_KEYSTORE_PASSWORD}"
-          : "${ANDROID_KEY_ALIAS:?缺少 GitHub Secret ANDROID_KEY_ALIAS}"
-          : "${ANDROID_KEY_PASSWORD:?缺少 GitHub Secret ANDROID_KEY_PASSWORD}"
+          : "${KS_B64:?缺少 GitHub Secret RELEASE_KEYSTORE_B64}"
+          : "${KS_PASS:?缺少 GitHub Secret RELEASE_KEYSTORE_PASSWORD}"
+          : "${KS_ALIAS:?缺少 GitHub Secret RELEASE_KEY_ALIAS}"
+
+      - name: 还原正式 release 签名密钥并校验证书指纹
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          EXPECTED_SHA256: B93169F211C6B3D9FDAE36B2C614C23BEF28EAE3582E4D8BCA0657C27AC86EC2
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/weilan-release.keystore"
+          printf '%s' "$KS_B64" | tr -d '\r\n' | base64 -d > "$KS"
+          chmod 600 "$KS"
+          echo "已写入签名密钥副本: $KS ($(stat -c%s "$KS") 字节)"
+          FP="$(keytool -list -v -keystore "$KS" \
+                  -storepass "$KS_PASS" -alias "$KS_ALIAS" 2>/dev/null \
+                | grep -m1 'SHA256:' \
+                | sed 's/.*SHA256: *//' \
+                | tr -d ':' | tr 'a-f' 'A-F')"
+          echo "release keystore 证书 SHA-256 = $FP"
+          if [ "$FP" != "$EXPECTED_SHA256" ]; then
+            echo "::error::RELEASE_KEYSTORE_B64 里不是那把正式 release key（期望 $EXPECTED_SHA256，实际 $FP）"
+            exit 1
+          fi
 
       - name: 构建签名 Release APK
         shell: bash
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ZHENGDAO_KEYSTORE_FILE: ${{ runner.temp }}/weilan-release.keystore
+          ZHENGDAO_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          ZHENGDAO_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ZHENGDAO_KEY_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          KS="$RUNNER_TEMP/weilan-release.keystore"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
-          chmod 600 "$KS"
-          cleanup() { rm -f "$KS"; }
-          trap cleanup EXIT
           chmod +x ./gradlew
-          ./gradlew --no-daemon :app:assembleRelease \
-            -Pandroid.injected.signing.store.file="$KS" \
-            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+          ./gradlew --no-daemon :app:assembleRelease
 
       - name: 校验签名、16KB 对齐、许可随包并生成 SHA256
         shell: bash
+        env:
+          EXPECTED_SHA256: B93169F211C6B3D9FDAE36B2C614C23BEF28EAE3582E4D8BCA0657C27AC86EC2
         run: |
           set -euo pipefail
           APK=$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n1)
@@ -140,6 +155,13 @@ jobs:
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner | sort -V | tail -n1)
           test -x "$APKSIGNER"
           "$APKSIGNER" verify --verbose "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/weilan-apksigner-out.txt
+          FP="$(grep -m1 'SHA-256 digest' /tmp/weilan-apksigner-out.txt | awk '{print $NF}' | tr -d ':' | tr 'a-f' 'A-F')"
+          echo "产物证书 SHA-256 = $FP"
+          if [ "$FP" != "$EXPECTED_SHA256" ]; then
+            echo "::error::打出来的包不是那把正式 release key 签的（期望 $EXPECTED_SHA256，实际 $FP）"
+            exit 1
+          fi
           python3 tools/check_16k_alignment.py --selftest
           python3 tools/check_16k_alignment.py --artifact "$APK"
           python3 tools/check_license_assets.py --selftest
@@ -165,3 +187,8 @@ jobs:
             "release-out/SHA256SUMS" \
             --title "微澜 ${TAG}" \
             --generate-notes
+
+      - name: 清理临时签名密钥与校验中间文件
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/weilan-release.keystore" /tmp/weilan-apksigner-out.txt
