@@ -119,6 +119,9 @@ pub struct PlayerView {
     pub fields: BTreeMap<String, String>,
     pub text: String,
     pub source_fields: Vec<String>,
+    /// M3.2-S3：玩家**自身**体感读数（`body_reflex::BodyReadout::to_json`）。
+    /// 只读派生量：不是世界事实，LLM 只能读、不能写（`world-patch` 无此路径）。
+    pub body: Option<Json>,
 }
 
 impl PlayerView {
@@ -183,8 +186,105 @@ impl PlayerView {
                 Json::Array(self.visible_entities.clone()),
             ),
             ("system_events", Json::Array(self.system_events.clone())),
+            ("body", self.body.clone().unwrap_or(Json::Null)),
         ])
     }
+}
+
+/// 体感读数的粗粒度标签（只给标签，不给神经元级细节）。
+///
+/// 阈值与 `world-sim::body_reflex::BodyReadout::labels` 同口径（S3 校准：≥45 强、20–44 中）。
+pub fn body_labels(body: &Json) -> Vec<String> {
+    const ITEMS: [(&str, &str, &str); 9] = [
+        ("touch", "触觉", "触觉"),
+        ("heat", "热感", "热感"),
+        ("arousal", "唤起", "唤起"),
+        ("inhibition", "抑制", "抑制"),
+        ("recovery", "恢复", "恢复"),
+        ("pain", "疼痛", "疼痛"),
+        ("itch", "刺痒", "刺痒"),
+        ("constraint", "约束", "约束"),
+        ("reflex", "反射", "反射"),
+    ];
+    let mut out = Vec::new();
+    for (key, strong, medium) in ITEMS {
+        let value = body.get(key).and_then(Json::as_i64).unwrap_or(0);
+        if value >= 45 {
+            out.push(format!("{strong}强"));
+        } else if value >= 20 {
+            out.push(format!("{medium}中"));
+        }
+    }
+    if let Some(flags) = body.get("flags").and_then(Json::as_object) {
+        if flags.get("tremor").and_then(Json::as_bool).unwrap_or(false) {
+            out.push("发抖".to_string());
+        }
+        if flags
+            .get("holding_breath")
+            .and_then(Json::as_bool)
+            .unwrap_or(false)
+        {
+            out.push("屏息".to_string());
+        }
+        if flags
+            .get("garment_strain")
+            .and_then(Json::as_bool)
+            .unwrap_or(false)
+        {
+            out.push("衣料绷紧".to_string());
+        }
+    }
+    out
+}
+
+/// 把体感读数写进状态切片：`fields.body_readout` / `fields.body_labels` + 文本里的 `body` 行。
+///
+/// 口径（设计稿 §11.67 二）：切片只给**粗粒度标签 + 数值**；读数进 `<world_state>` 只读区，
+/// 不出现在 `<world_effects>` 可写路径上。
+pub fn append_body_slice(slice: &mut StateSlice, body: &Json) {
+    let labels = body_labels(body);
+    let numbers = [
+        "touch",
+        "heat",
+        "arousal",
+        "inhibition",
+        "recovery",
+        "pain",
+        "itch",
+        "constraint",
+        "reflex",
+    ]
+    .iter()
+    .filter_map(|key| {
+        body.get(key)
+            .and_then(Json::as_i64)
+            .map(|v| format!("{key}={v}"))
+    })
+    .collect::<Vec<_>>()
+    .join(",");
+    if numbers.is_empty() {
+        return;
+    }
+    let label_text = if labels.is_empty() {
+        "无显著体感".to_string()
+    } else {
+        labels.join("、")
+    };
+    slice
+        .fields
+        .insert("body_readout".to_string(), numbers.clone());
+    slice
+        .fields
+        .insert("body_labels".to_string(), label_text.clone());
+    slice
+        .source_fields
+        .push("sim.body_readout(read_only)".to_string());
+    if !slice.text.trim().is_empty() {
+        slice.text.push('\n');
+    }
+    slice
+        .text
+        .push_str(&format!("body：{label_text}（{numbers}）"));
 }
 
 fn entity_location(entity: &Json) -> Option<String> {
@@ -221,6 +321,18 @@ pub fn build_player_view(
     state: &WorldState,
     system_events: &[Json],
     filter: &PerceptionFilter,
+) -> PlayerView {
+    build_player_view_with_body(state, system_events, filter, None)
+}
+
+/// 与 `build_player_view` 相同，额外带上玩家自身**体感读数**（`body_readout` 的 JSON）。
+///
+/// 读数只读：进 `fields` / `text` / `body`，不进任何可写路径；None 时行为与旧接口完全一致。
+pub fn build_player_view_with_body(
+    state: &WorldState,
+    system_events: &[Json],
+    filter: &PerceptionFilter,
+    body: Option<&Json>,
 ) -> PlayerView {
     let location = filter.location.clone().or_else(|| {
         state
@@ -428,6 +540,24 @@ pub fn build_player_view(
     if let Some(tags) = fields.get("emotion_tags") {
         lines.push(format!("emotion_tags：{tags}"));
     }
+    // M3.2-S3：玩家自身体感读数（只读，粗粒度标签 + 数值）。
+    if let Some(readout) = body {
+        let mut body_slice = StateSlice {
+            text: String::new(),
+            fields: BTreeMap::new(),
+            source_fields: Vec::new(),
+        };
+        append_body_slice(&mut body_slice, readout);
+        if let Some(line) = body_slice.text.split('\n').next_back() {
+            if !line.trim().is_empty() {
+                lines.push(line.to_string());
+            }
+        }
+        for (key, value) in body_slice.fields {
+            fields.insert(key, value);
+        }
+        source_fields.extend(body_slice.source_fields);
+    }
     let text = lines.join("\n");
 
     PlayerView {
@@ -445,6 +575,7 @@ pub fn build_player_view(
         fields,
         text,
         source_fields,
+        body: body.cloned(),
     }
 }
 

@@ -1,3 +1,14 @@
+## 2026-12-23 · 体感读数接线（M3.2-S3 / `M3.2-BODY-03`，`feat/m3.2-body-s3`）
+
+- **挂载与推进**：`SimState` 增 `body: BodyReflex` + `body_readout: BodyReadout`，随 `sim_state` 行存档（旧档缺键回落默认新核，快照 578 B）；`SimConfig.body` 承接 `BodyParams`，`sim_tick` 每 tick 推进一次（`dt_ms=100`），输入取**生理结算之前**的快照（结算后的值会让 `arousal` 恒为 0）。
+- **输入装配**：新增 `world-sim/src/body_input.rs`，按 33 个 `ChannelSpec` 名从 `PhysiologyState` 映射；无来源通道（`slide`/`grip`/`rhythm_slope`/`restraint`/`itch` 与整个 G7）保持 0，不用剧情文本编造输入；玩家 `stimuli["player"]` 同时驱动体感与生理 `intimate_stimulus`（1:10），两套数同源。
+- **只读门控**：新增 `world-rules/src/body_bias.rs::gate_action`——约束 ≥40 且衣料绷紧/脱除词 → `body.constraint_blocks_undress`；抑制 ≥30 且逃脱词 → `body.inhibition_blocks_escape`；疼痛 ≥25 且重体力词 → `body.pain_blocks_exertion`；疼痛 ≥12 → 放行但刺激折 700‰。门控在系统结算之前生效，被拦动作不进结算（`SimOutcome.body_gate`）。
+- **提示词与世界页**：`PlayerView.body` + `build_player_view_with_body` + `append_body_slice`，读数以 `body：<标签>（k=v,…）` 一行进 `<world_state>`（注入点在 `world-ffi`，`world-narrate` 不依赖 `world-sim`）；`get_state_slice` 带读数；世界页新增「此刻身体」只读展示 9 读数 + 标签。
+- **只读证明**：读数不进 `WorldState`/`content_hash`（人为改读数后 `state_hash` 不变）；`world-patch` 对 `/body_readout`、`/sim/body_readout`、`/entities/*/body_readout` 全返回 `UNKNOWN_PATH`/`PROTECTED_PATH`；`<world_state>` 带读数但不进 `<world_effects>`。
+- **参数实测（`M7-PERF-11` 并入）**：③ SNN 扫参出读数——`bench-body` 主机 release 2.07–2.45 µs/步（input=600），input 0 死寂 / 600 工作点 / 900–1000 适应占优，`threshold` 600 起唤起出现、≥800 静默，`inhibit` 为幅度主旋钮，`refractory` 只影响节奏；`bench-neuron` 10 万神经元 0.10 µs/神经元步；`bench-body` 增 `--threshold/--refractory/--inhibit` 扫参开关。②仅本地预算侧有读数（`bench-lore` 1000 条 / 4000 字符 / 命中 4 / used 3948），模型侧 cache 未测；①提示词 token、④Author's Note 遵循度、⑤带标注召回率**未实测**（缺模型凭据、评测集、召回标注集）。`PerfParams::recommended()` 未改。
+- **测试**：world-sim（lib 13 / body_reflex 12 / m3_sim 12 / body_wire 5）、world-rules（lib 7 / body_bias 5 / body_slice 5 / m3_rules 11）、world-narrate（8+12+10）全绿；`fmt` / `clippy -D warnings` / `:app:compileDebugKotlin --offline` 通过。
+- **未完成**：真机一轮未做（`adb devices` 无设备，Honor PGT-AN10 未连接），世界页读数真机截图与 `rev`/`content_hash` 真机核对缺失，全部标「未实测」；S4（`M2.2-LORE-01` 首批 20 条硬接管）不在本单。**未打 tag、未发版。**
+
 ## v0.1.0（2026-12-23 首次发布）
 
 - **版本与 tag**：`versionName=0.1.0`、`versionCode=1`；`v0.1.0` tag 落在 `main` 历史内，由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 自动跑全套 CI → 校验 tag 与版本 → 签名构建 → 创建 GitHub Release；发布流程与门禁见 [`docs/发布流程.md`](docs/发布流程.md)。

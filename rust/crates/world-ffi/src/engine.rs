@@ -16,7 +16,7 @@ use world_core::{
 };
 use world_narrate::transport::CancelFlag;
 use world_narrate::{CardStatic, MockLlmBackend, TurnContext};
-use world_rules::{PerceptionFilter, build_player_view};
+use world_rules::{PerceptionFilter, build_player_view_with_body};
 use world_store::{SaveStore, Store};
 use world_theme::{ThemePack, ThemeRegistry};
 
@@ -1134,8 +1134,16 @@ impl Engine {
         let store = self.store()?;
         let prompt = self.prompt_profile(&store, s.prompt_profile_id.as_deref())?;
         let conn = self.connection_profile(&store, s.profile_id.as_deref())?;
-        let ctx = TurnContext::new(draft.session_id.clone(), s.epoch, card, prompt, conn)
+        let mut ctx = TurnContext::new(draft.session_id.clone(), s.epoch, card, prompt, conn)
             .with_user_name(opt_str(req, "user_name").unwrap_or("玩家"));
+        // M3.2-S3：把玩家自身体感读数带进 <world_state>（只读切片，不进可写路径）。
+        if let Ok(Some(rec)) = save.load_state() {
+            if let Ok(Some(sim)) = world_sim::load_sim_state(&save) {
+                let mut slice = world_narrate::StateSlice::from_world_state(&rec.state);
+                world_rules::append_body_slice(&mut slice, &sim.body_readout.to_json());
+                ctx.state_slice = Some(slice);
+            }
+        }
         let backend = MockLlmBackend::new(vec![Ok(raw)]);
         let cancel = CancelFlag::new();
         let variant = if let Some(parent) = opt_str(req, "continue_variant_id") {
@@ -1308,7 +1316,16 @@ impl Engine {
             .map_err(store_err)?
             .ok_or_else(|| FfiError::NotFound("世界状态不存在".into()))?;
         let events = save.load_system_events().map_err(store_err)?;
-        let view = build_player_view(&rec.state, &events, &PerceptionFilter::default());
+        // M3.2-S3：体感读数是玩家自身派生量，随状态切片一起下发（只读，不进世界真值）。
+        let body = world_sim::load_sim_state(&save)
+            .map_err(|e| verr(e.code(), e.message()))?
+            .map(|sim| sim.body_readout.to_json());
+        let view = build_player_view_with_body(
+            &rec.state,
+            &events,
+            &PerceptionFilter::default(),
+            body.as_ref(),
+        );
         Ok(view.to_json())
     }
 

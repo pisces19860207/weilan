@@ -324,6 +324,95 @@ impl BodyReadout {
             ),
         ])
     }
+
+    /// 从 JSON 还原读数（宽松：缺失/非法值回落 0/false），供 `sim_state` 存档恢复。
+    pub fn from_json(value: &Json) -> Self {
+        let mut out = Self::default();
+        let Some(obj) = value.as_object() else {
+            return out;
+        };
+        out.touch = obj.get("touch").and_then(Json::as_i64).unwrap_or(0) as i32;
+        out.heat = obj.get("heat").and_then(Json::as_i64).unwrap_or(0) as i32;
+        out.arousal = obj.get("arousal").and_then(Json::as_i64).unwrap_or(0) as i32;
+        out.inhibition = obj.get("inhibition").and_then(Json::as_i64).unwrap_or(0) as i32;
+        out.recovery = obj.get("recovery").and_then(Json::as_i64).unwrap_or(0) as i32;
+        out.pain = obj.get("pain").and_then(Json::as_i64).unwrap_or(0) as i32;
+        out.itch = obj.get("itch").and_then(Json::as_i64).unwrap_or(0) as i32;
+        out.constraint = obj.get("constraint").and_then(Json::as_i64).unwrap_or(0) as i32;
+        out.reflex = obj.get("reflex").and_then(Json::as_i64).unwrap_or(0) as i32;
+        if let Some(flags) = obj.get("flags").and_then(Json::as_object) {
+            out.flags.tremor = flags.get("tremor").and_then(Json::as_bool).unwrap_or(false);
+            out.flags.holding_breath = flags
+                .get("holding_breath")
+                .and_then(Json::as_bool)
+                .unwrap_or(false);
+            out.flags.garment_strain = flags
+                .get("garment_strain")
+                .and_then(Json::as_bool)
+                .unwrap_or(false);
+        }
+        if let Some(Json::Array(items)) = obj.get("fired") {
+            for (slot, item) in out.fired.iter_mut().zip(items.iter()) {
+                *slot = item.as_u64().unwrap_or(0).min(8) as u8;
+            }
+        }
+        out
+    }
+
+    /// 粗粒度标签（设计稿 §11.67 二：切片只给标签 + 数值，不给神经元级细节）。
+    ///
+    /// 阈值：≥60 记「强/高」，30–59 记「中」，其余不出现；flags 各自一项。
+    pub fn labels(&self) -> Vec<&'static str> {
+        let values = [
+            self.touch,
+            self.heat,
+            self.arousal,
+            self.inhibition,
+            self.recovery,
+            self.pain,
+            self.itch,
+            self.constraint,
+            self.reflex,
+        ];
+        let mut out: Vec<&'static str> = Vec::new();
+        for (idx, value) in values.iter().enumerate() {
+            if *value >= 45 {
+                out.push(match idx {
+                    0 => "触觉强",
+                    1 => "热感强",
+                    2 => "唤起高",
+                    3 => "抑制强",
+                    4 => "恢复中",
+                    5 => "疼痛强",
+                    6 => "刺痒强",
+                    7 => "约束强",
+                    _ => "反射明显",
+                });
+            } else if *value >= 20 {
+                out.push(match idx {
+                    0 => "触觉中",
+                    1 => "热感中",
+                    2 => "唤起中",
+                    3 => "抑制中",
+                    4 => "恢复中",
+                    5 => "疼痛中",
+                    6 => "刺痒中",
+                    7 => "约束中",
+                    _ => "反射中",
+                });
+            }
+        }
+        if self.flags.tremor {
+            out.push("发抖");
+        }
+        if self.flags.holding_breath {
+            out.push("屏息");
+        }
+        if self.flags.garment_strain {
+            out.push("衣料绷紧");
+        }
+        out
+    }
 }
 
 /// 局部体感小核：按需挂载、只读输出、状态可序列化。
