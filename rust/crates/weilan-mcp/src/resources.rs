@@ -116,6 +116,13 @@ pub const RESOURCES: &[ResourceSpec] = &[
         description: "可提取变量、映射表与不支持字段说明",
         text: include_str!("../resources/silly-theme-conversion.md"),
     },
+    ResourceSpec {
+        uri: "weilan://spec/web-platform",
+        name: "网络平台制卡数据规格",
+        mime_type: "text/markdown",
+        description: "网络平台世界书导出 profile（WebPlatformBook）、变量四件（WebPlatformVars）与条目展示分组/运行期互斥组口径",
+        text: include_str!("../resources/web-platform.md"),
+    },
 ];
 
 pub fn list_resources() -> Json {
@@ -168,6 +175,7 @@ mod tests {
             "weilan://spec/lint-rules",
             "weilan://spec/theme",
             "weilan://spec/theme-example",
+            "weilan://spec/web-platform",
         ] {
             let read = read_resource(uri).unwrap();
             let contents = read.get("contents").and_then(Json::as_array).unwrap();
@@ -205,6 +213,37 @@ mod tests {
         assert!(lore_entry_text.contains("展示分组"));
         assert!(lore_entry_text.contains("运行期互斥组"));
         assert!(lore_entry_text.contains("未分组"));
+
+        let web_platform = read_resource("weilan://spec/web-platform").unwrap();
+        let web_platform_text = web_platform
+            .get("contents")
+            .and_then(Json::as_array)
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("text"))
+            .and_then(Json::as_str)
+            .unwrap();
+        for token in [
+            "group",
+            "inclusion_group",
+            "展示分组",
+            "运行期互斥组",
+            "1000",
+            "20000",
+            "whole_package",
+            "裸数组",
+            "ai_variable_json",
+            "ai_variable_template",
+            "ai_variable_prompt",
+            "extend.ai_variable_enabled",
+            "Handlebars",
+            "export_web_book",
+            "check_web_vars",
+        ] {
+            assert!(
+                web_platform_text.contains(token),
+                "web-platform 资源缺少说明：{token}"
+            );
+        }
         assert!(read_resource("weilan://spec/unknown").is_err());
     }
 }

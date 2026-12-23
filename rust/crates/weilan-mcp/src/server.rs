@@ -317,6 +317,8 @@ mod tests {
             "lint_worldbook",
             "classify_entries",
             "query_lore",
+            "export_web_book",
+            "check_web_vars",
             "parse_dot",
             "validate_graph",
             "export_dot",
@@ -369,6 +371,22 @@ mod tests {
             .and_then(Json::as_str)
             .unwrap();
         assert!(text.contains("主题包规范"));
+        let web_spec = world_core::json::parse_str(
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/read\",\"params\":{\"uri\":\"weilan://spec/web-platform\"}}",
+        )
+        .unwrap();
+        let resp = server.handle_message(&web_spec, &ctx()).unwrap();
+        let web_spec_text = resp
+            .get("result")
+            .and_then(|r| r.get("contents"))
+            .and_then(Json::as_array)
+            .unwrap()[0]
+            .get("text")
+            .and_then(Json::as_str)
+            .unwrap();
+        assert!(web_spec_text.contains("group"));
+        assert!(web_spec_text.contains("inclusion_group"));
+        assert!(web_spec_text.contains("ai_variable_json"));
 
         let missing = world_core::json::parse_str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\",\"arguments\":{}}}").unwrap();
         let resp = server.handle_message(&missing, &ctx()).unwrap();
