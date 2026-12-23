@@ -134,6 +134,46 @@ internal fun WorldScreen(state: WeilanState, onGoLibrary: () -> Unit) {
                 }
             }
         }
+        SectionTitle("此刻身体")
+        val bodyReadout = view?.obj("body")
+        if (bodyReadout == null) {
+            Notice("体感读数会随互动推进；采纳一次候选后再看这里。")
+        } else {
+            val labels = bodyReadoutLabels(bodyReadout)
+            WeilanCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(
+                        if (labels.isEmpty()) "此刻没有明显体感" else labels.joinToString("、"),
+                        style = WeilanType.UiTitleSmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    BODY_READOUT_ITEMS.chunked(3).forEach { rowItems ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowItems.forEach { item ->
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.second, style = WeilanType.Caption)
+                                    Text(
+                                        "${bodyReadout.long(item.first) ?: 0L}",
+                                        style = WeilanType.Meta,
+                                        fontSize = 14.sp,
+                                    )
+                                }
+                            }
+                            repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    Text(
+                        "由微澜按当前身体状态算出，只读；候选无法改动这些数。",
+                        style = WeilanType.Caption,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+        }
+
         SectionTitle("此刻在场", trailing = "${entities.size} 人")
         if (entities.isEmpty()) {
             Notice(if (state.mapEnabled) "当前还没有记录在场者；采纳候选后这里会更新。" else "这张世界卡还没有记录在场者。")
@@ -260,6 +300,33 @@ internal fun WorldScreen(state: WeilanState, onGoLibrary: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+/** 世界页展示的 9 个体感读数（键与 world-sim 的 BodyReadout::to_json 一致）。 */
+private val BODY_READOUT_ITEMS = listOf(
+    "touch" to "触觉",
+    "heat" to "热感",
+    "arousal" to "唤起",
+    "inhibition" to "抑制",
+    "recovery" to "恢复",
+    "pain" to "疼痛",
+    "itch" to "刺痒",
+    "constraint" to "约束",
+    "reflex" to "反射",
+)
+
+/** 粗粒度标签：与 world-sim 的 BodyReadout::labels 同阈值（≥45 强、20–44 中）。 */
+private fun bodyReadoutLabels(body: J.O): List<String> {
+    val labels = mutableListOf<String>()
+    BODY_READOUT_ITEMS.forEach { (key, label) ->
+        val value = body.long(key) ?: 0L
+        if (value >= 45L) labels.add("${label}强") else if (value >= 20L) labels.add("${label}中")
+    }
+    val flags = body.obj("flags")
+    if (flags?.bool("tremor") == true) labels.add("发抖")
+    if (flags?.bool("holding_breath") == true) labels.add("屏息")
+    if (flags?.bool("garment_strain") == true) labels.add("衣料绷紧")
+    return labels
 }
 
 /** Canvas 地图：暖青渐变底 + 淡线 + 实体标记；无坐标时保留占位空态。 */

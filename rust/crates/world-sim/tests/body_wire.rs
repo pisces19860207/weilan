@@ -74,7 +74,7 @@ fn setup_with(pain: i64, arousal: i64, injury: i64) -> (WorldState, SimState, Si
 
 /// 一个只按动作触发的系统实体：`run_dock` 命中则 points +1（用于验证门控是否真的拦住结算）。
 fn run_dock_entity() -> Json {
-    let entity = Json::object(vec![
+    Json::object(vec![
         ("schema_version", Json::from(1u64)),
         ("system_id", Json::from("sys-dock".to_string())),
         ("display_name", Json::from("码头".to_string())),
@@ -114,8 +114,7 @@ fn run_dock_entity() -> Json {
                 ("priority", Json::from(10i64)),
             ])]),
         ),
-    ]);
-    entity
+    ])
 }
 
 fn run_dock_action() -> SimTickInput {

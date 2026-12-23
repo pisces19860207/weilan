@@ -541,3 +541,38 @@ fn fixture_context_parses_and_begins_turn() {
     // fixture 中的旧消息不含 setvar 泄漏，世界书查询只在生成期扫描
     assert_eq!(save.load_state().unwrap().unwrap().rev, 7);
 }
+
+#[test]
+fn world_state_block_carries_body_readout_slice() {
+    // M3.2-S3：体感读数以「粗粒度标签 + 数值」进 <world_state>，不另开可写通道。
+    let mut input = base_input();
+    input.state.fields.insert(
+        "body_readout".to_string(),
+        "touch=20,heat=12,pain=43,constraint=10".to_string(),
+    );
+    input
+        .state
+        .fields
+        .insert("body_labels".to_string(), "疼痛强、发抖".to_string());
+    input
+        .state
+        .source_fields
+        .push("sim.body_readout(read_only)".to_string());
+    input.state.text.push_str("\nbody：疼痛强、发抖（pain=43）");
+
+    let preview = PromptAssembler::assemble(&input).expect("装配");
+    let state_msg = preview
+        .messages
+        .iter()
+        .find(|m| m.layer == LayerKind::WorldState)
+        .expect("world_state 层");
+    assert!(state_msg.content.contains("<world_state>"));
+    assert!(
+        state_msg.content.contains("body：疼痛强、发抖"),
+        "{}",
+        state_msg.content
+    );
+    assert!(state_msg.content.contains("pain=43"));
+    // 读数只出现在 <world_state>，不进 <world_effects> 契约
+    assert!(!state_msg.content.contains("body_readout"));
+}

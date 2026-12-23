@@ -30,7 +30,10 @@ pub use npc::{
     advance_npc_autonomy_with_readouts, is_npc_entry, parse_npc_entry, register_lore_npcs,
     unregister_lore_npcs,
 };
-pub use perception::{PerceptionFilter, PlayerView, build_player_view, learn_event_from_log};
+pub use perception::{
+    PerceptionFilter, PlayerView, append_body_slice, body_labels, build_player_view,
+    build_player_view_with_body, learn_event_from_log,
+};
 pub use physiology::{
     PhysiologyUpdateContext, PhysiologyUpdateOutcome, PhysiologyUpdateRecord, update_physiology,
 };
