@@ -1,3 +1,10 @@
+## 2026-12-23 · 体感读数接线 S3b：玩家生理档案种入 + 真机一轮（`M3.2-BODY-03` / `M7-PERF-11`）
+
+- **玩家生理档案种入**：`world-ffi` 新增 `ensure_player_physiology`——`create_world` 建新世界、`catch_up` 补算旧会话时若 `entities` 无 `player` 则种入 `role_type: player` + `dynamic_state.physiology = PhysiologyState::default()`（不覆盖已有 `player`，之后只由 `world-rules::physiology` 推进；`world-patch` 白名单不含 `physiology`，LLM 写不进）。此前全仓无生产路径创建玩家实体，体感读数恒为环境基线（热感 5、其余 0）。
+- **测试**：world-sim `body_wire` 新增 `default_physiology_advances_body_readouts_from_ambient_baseline`（6 条）；world-ffi `engine_tests` 新增 `s3b_player_physiology_seeded_and_readouts_move_after_catch_up`（种入 / 补算后切片带读数与 `body：` 行 / `WorldState` 无 `body_readout` / 旧会话回填；9 条）。
+- **真机一轮（Honor PGT-AN10 · Android 17）**：debug APK 装真机、设置页进程内存填 DeepSeek 密钥走两轮真实回合——旧会话「苍蓝大陆·落难滩」补算 60 分钟后世界页「此刻身体」由「此刻没有明显体感 / 热感 5」变为「恢复中 / 热感 14、恢复 22、反射 10」（rev 421→481、`entities=[player]`）；两轮 DeepSeek 候选采纳后 rev 482→483、`content_hash` 变，`world_state` 全程无 `body_readout`，`sim_state` tick 480 与读数不变（`commit_turn` 不推 sim，`stimuli` 暂无来源）。
+- **`M7-PERF-11` 复测**：①提示词 token、④Author's Note 遵循度、⑤大世界书召回率、②模型侧缓存命中仍**未实测**（App 不回传 `usage`/cache 字段，无评测集与标注召回集）；③维持主机扫参读数，**真机单步耗时未实测**；未改 `PerfParams::recommended()`。
+- **环境坑**：本机 winsqlite3 下存档建表失败与 `save_id` 文件名相关（探针实测 4 个 id 两过一个失败），新用例沿用本机能建表的 `harbor-m7` / `w-m7`。未打 tag、未发版。
 ## 2026-12-23 · 体感读数接线（M3.2-S3 / `M3.2-BODY-03`，`feat/m3.2-body-s3`）
 
 - **挂载与推进**：`SimState` 增 `body: BodyReflex` + `body_readout: BodyReadout`，随 `sim_state` 行存档（旧档缺键回落默认新核，快照 578 B）；`SimConfig.body` 承接 `BodyParams`，`sim_tick` 每 tick 推进一次（`dt_ms=100`），输入取**生理结算之前**的快照（结算后的值会让 `arousal` 恒为 0）。
