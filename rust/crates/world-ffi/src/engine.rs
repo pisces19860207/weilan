@@ -245,6 +245,40 @@ fn lore_conflict_err(report: &world_rules::LoreGateReport, prefix: &str) -> FfiE
     verr("LORE_CONFLICT", format!("{prefix}（{codes}）：{detail}"))
 }
 
+/// M3.2-S5：commit_turn 落库前后抓真实快照，算本轮 Δ 并存进 `sim_state.last_delta`（只读派生量）。
+fn record_turn_delta(
+    save: &mut world_store::SaveStore,
+    before_state: Option<&world_core::WorldState>,
+    before_body: Option<&Json>,
+) {
+    let (Some(before_state), Some(before_body)) = (before_state, before_body) else {
+        return;
+    };
+    let Ok(Some(after_rec)) = save.load_state() else {
+        return;
+    };
+    let Ok(Some(mut sim)) = world_sim::load_sim_state(save) else {
+        return;
+    };
+    let delta = world_rules::turn_delta::TurnDelta::compute(
+        before_state,
+        before_body,
+        &after_rec.state,
+        &sim.body_readout.to_json(),
+    );
+    sim.last_delta = Some(delta.to_json());
+    if let Ok(tx) = save.begin() {
+        let saved = tx.save_sim_state(
+            &sim.world_id,
+            sim.ticks_simulated,
+            &sim.to_json().to_json_string(),
+        );
+        if saved.is_ok() {
+            let _ = tx.commit();
+        }
+    }
+}
+
 fn opt_str<'a>(req: &'a Json, key: &str) -> Option<&'a str> {
     req.get(key).and_then(Json::as_str)
 }
@@ -1210,8 +1244,15 @@ impl Engine {
         if let Ok(Some(rec)) = save.load_state() {
             if let Ok(Some(sim)) = world_sim::load_sim_state(&save) {
                 let mut slice = world_narrate::StateSlice::from_world_state(&rec.state);
-                world_rules::append_lore_slice(&mut slice, &rec.state, "player");
-                world_rules::append_body_slice(&mut slice, &sim.body_readout.to_json());
+                // M3.2-S5：统一反馈切片（scene → relationships → garments → body_topology → body → Δ → events，
+                // 守字符预算；只读派生量，不进 content_hash、不进可写路径）。
+                world_rules::append_feedback_slice(
+                    &mut slice,
+                    &rec.state,
+                    "player",
+                    &sim.body_readout.to_json(),
+                    sim.last_delta.as_ref(),
+                );
                 ctx.state_slice = Some(slice);
             }
         }
@@ -1252,7 +1293,14 @@ impl Engine {
                 }
             }
         }
+        // M3.2-S5：落库前抓 before 快照（真实状态 + 体感读数），落库后与 after 对比算本轮 Δ。
+        let before_state = save.load_state().ok().flatten().map(|rec| rec.state);
+        let before_body = world_sim::load_sim_state(&save)
+            .ok()
+            .flatten()
+            .map(|sim| sim.body_readout.to_json());
         let res = world_patch::commit_turn(&mut save, draft_id, variant_id).map_err(patch_err)?;
+        record_turn_delta(&mut save, before_state.as_ref(), before_body.as_ref());
         // M7-PERF-03：提交后按 §15.5 的 30 条阈值自动更新确定性摘要；任何摘要失败都不阻塞回合。
         let params = world_sim::PerfParams::default();
         let usable_messages = save
@@ -1449,6 +1497,9 @@ impl Engine {
         let cfg = world_sim::SimConfig::default();
         // 离线补算启用空闲推演：NPC 自治、系统结算、生理更新都参与（Default 全为 false 只适合裸步进）。
         let input = world_sim::SimTickInput::idle();
+        // M3.2-S5：离线补算同样以 before/after 真实快照覆盖「离线补算以来」的本轮 Δ。
+        let before_state = world.clone();
+        let before_body = sim.body_readout.to_json();
         let outcomes = world_sim::catch_up(&mut world, &mut sim, &cfg, minutes, &input)
             .map_err(|e| verr(e.code(), e.message()))?;
         if let Some(last) = outcomes.last() {
@@ -1462,6 +1513,13 @@ impl Engine {
                 .iter()
                 .flat_map(|outcome| outcome.system_events.iter().cloned())
                 .collect();
+            let delta = world_rules::turn_delta::TurnDelta::compute(
+                &before_state,
+                &before_body,
+                &world,
+                &sim.body_readout.to_json(),
+            );
+            sim.last_delta = Some(delta.to_json());
             world_sim::commit_sim_outcome(&mut save, &world, &sim, &merged)
                 .map_err(|e| verr(e.code(), e.message()))?;
         }

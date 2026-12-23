@@ -20,6 +20,7 @@ pub mod rule;
 pub mod science;
 pub mod science_tables;
 pub mod system;
+pub mod turn_delta;
 
 /// 供 M0 workspace 冒烟测试引用的 crate 标识。
 pub const CRATE_NAME: &str = "world-rules";
@@ -67,4 +68,7 @@ pub use system::{
     SystemAction, SystemEntity, SystemEventType, SystemRule, SystemRuntime, SystemVisibility,
     TriggerKind, TriggerSpec, settle_all_systems, settle_all_systems_with_readouts, settle_system,
     settle_system_with_bias,
+};
+pub use turn_delta::{
+    SLICE_BUDGET_CHARS, TurnDelta, append_feedback_slice, relationship_line, scene_line,
 };

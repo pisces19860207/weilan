@@ -109,6 +109,8 @@ pub struct SimState {
     pub body: crate::body_reflex::BodyReflex,
     /// 体感核最新一步读数（只给规则偏置、提示词切片与世界页用）。
     pub body_readout: crate::body_reflex::BodyReadout,
+    /// M3.2-S5：上一回合/离线补算的只读 Δ（`world_rules::TurnDelta::to_json()`）；旧存档缺键为 None。
+    pub last_delta: Option<Json>,
 }
 
 impl Default for SimState {
@@ -140,6 +142,7 @@ impl SimState {
             core_readouts: BTreeMap::new(),
             body: crate::body_reflex::BodyReflex::new(),
             body_readout: crate::body_reflex::BodyReadout::default(),
+            last_delta: None,
         }
     }
 
@@ -333,6 +336,10 @@ impl SimState {
         // M3.2-S3：体感核快照与最新读数（只读派生量，不进 content_hash）。
         obj.insert("body".to_string(), self.body.to_json());
         obj.insert("body_readout".to_string(), self.body_readout.to_json());
+        // M3.2-S5：上一回合 Δ（只读派生量，不进 content_hash；None 时不写键）。
+        if let Some(delta) = &self.last_delta {
+            obj.insert("last_delta".to_string(), delta.clone());
+        }
         Json::Object(obj)
     }
 
@@ -449,6 +456,38 @@ impl SimState {
         if let Some(value) = obj.get("body_readout") {
             state.body_readout = crate::body_reflex::BodyReadout::from_json(value);
         }
+        // M3.2-S5：旧 sim_state 无 last_delta → None，不报错、不臆造。
+        if let Some(value) = obj.get("last_delta") {
+            if !matches!(value, Json::Null) {
+                state.last_delta = Some(value.clone());
+            }
+        }
         Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// M3.2-S5：last_delta 随 sim_state 存档往返；旧存档缺键 → None（不报错、不臆造）。
+    #[test]
+    fn last_delta_roundtrip_and_old_save_defaults_none() {
+        let sim = SimState::new("world:s5", &SimConfig::default());
+        let json = sim.to_json();
+        assert!(json.get("last_delta").is_none(), "无 Δ 时不写键");
+        assert!(SimState::from_json(&json).unwrap().last_delta.is_none());
+
+        let mut with_delta = sim.clone();
+        with_delta.last_delta = Some(Json::object(vec![(
+            "body",
+            Json::Array(vec![Json::object(vec![
+                ("channel", Json::from("heat")),
+                ("before", Json::from(5i64)),
+                ("after", Json::from(14i64)),
+            ])]),
+        )]));
+        let restored = SimState::from_json(&with_delta.to_json()).unwrap();
+        assert_eq!(restored.last_delta, with_delta.last_delta);
     }
 }
