@@ -1,3 +1,13 @@
+## v0.2.0（2026-12-24 发布）
+
+- **版本与发布**：`versionName=0.2.0`、`versionCode=2`；`v0.2.0` tag 由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 自动执行全套 CI → 校验 tag / 版本 / CHANGELOG → 校验共享 release keystore 证书指纹 `B93169F2…86EC2` → 签名构建 `arm64-v8a` APK → 校验产物签名 / 16KB 对齐 / 许可随包 → 创建 GitHub Release（`weilan-v0.2.0-arm64-v8a.apk` + `SHA256SUMS`）。
+- **v0.2 底座（S1–S7）**：S1 语料能力缺口盘点（19 本世界书 / 199 条逐条分类）；S2/S3 局部体感小核 `world-sim::body_reflex`（8 组 × 8 LIF = 64、9 个读数）、33 通道装配、`<world_state>` 只读切片、世界页「此刻身体」与真机读数；S4 首批 20 条世界书接管与 `LORE_CONFLICT` 真机链路；S5 反馈切片与只读 Δ 行；S6 液体预算 / 关系五变量 / `scene_anchor` / 事件 TTL / `species_profile` 四缺口；S7 收口与真机补测。
+- **密钥与模型连接**：API 密钥由仅进程内存改为 AndroidKeyStore AES-256-GCM 加密落盘（应用私有 `weilan_secrets`，跨重启 / 跨游戏 / 跨会话保留，仅用户更换或删除时变更；不进备份、不写日志）；模型连接在 OpenAI Chat Completions 基础上新增 OpenAI Responses 与 Anthropic Messages 原生协议，连接档案可按协议保存与测试连接。
+- **世界书与作者工具链**：V02-FIX-01～09 清零（具体冲突提示、提示词统一走 Rust、Sticky/Cooldown 真实链路、世界书可配扫描深度/预算、`keysecondary` + `logic`、状态词只读召回、S6 只读观察区、命名收口）；世界书条目标准新增展示分组 `group` 与运行期互斥组 `inclusion_group` 分离；`weilan-mcp` 新增 `weilan://spec/lore-entry` 只读资源并同步相关规格；库 → 世界书改为 `LazyColumn`「书 → 展示分组 → 条目」两级懒加载、按书/按组缓存、20 条独立分页、手风琴分组与切换前自动保存。
+- **发布工程**：微澜发布签名与主仓证道、终端仓统一使用共享 `zhengdao-release.jks`（alias `zhengdao`），仓库 Secrets 对齐为 `RELEASE_KEYSTORE_B64` / `RELEASE_KEYSTORE_PASSWORD` / `RELEASE_KEY_ALIAS`，构建前后双校验证书指纹。
+- **已知未验证 / 限制**：`M7-PERF-11` ①提示词 token / ②模型侧缓存 / ④Author's Note 遵循度 / ⑤大世界书标注召回率仍缺 usage 回传、评测集与标注集，未实测；`M7-PERF-12` 10 万 NPC / 10 万回合落库体积未做；S6 `species_profile.reflex_flags`/`cycle_days` 仅解析保留，`fluid_budget` 未进 S5 Δ 行，声学复用通用 `ttl_minutes`；`position`/`depth` 在 v1 不生效、`regex_keys` 不支持（兼容保留并在导入/编辑页提示）；S4 具体子码与 S6 只读观察区为真机 + 可控 Mock LLM 证据，真实模型侧仅证明原链路拒答/改写现象。
+- **验证**：`f64618e`（V02-FIX）与 `8180bd8`（世界书展示分组 + 懒加载）合入 main 后 CI 全绿；Rust workspace 298+ 测试、Android 单测 39+、`validate-fixtures`、全部 Python 门禁通过；真机以 Honor PGT-AN10（Android 17）为准，中/低端机型不做承诺。
+
 ## 2026-12-23 · 世界书展示分组与「书 → 分组 → 条目」懒加载（`perf/lore-list-lazy`）
 
 - **展示分组进入标准**：`spec/schema/lore-entry.v1.json` 增可选 `group`（string/null，仅展示/编辑/导入映射；空值或缺失归入「未分组」）；`world-lore::LoreEntry` 保留 `group` 但不参与检索/递归/概率/包含组，`inclusion_group` 运行语义不变；`world-store` 更新条目保留两个字段。
