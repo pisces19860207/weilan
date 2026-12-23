@@ -1021,7 +1021,7 @@ private fun PersonasTab(state: WeilanState) {
             val opened = selected == id
             val current = boundPersonaId == id
             val pname = p.str("name") ?: "?"
-            val page = p.long("age")?.toString()
+            val page = personaAgeOf(p)?.toString()
             WeilanCard(
                 Modifier.fillMaxWidth().padding(top = 7.dp),
                 borderColor = if (opened) Color(0xFFB8CFC7) else Line,
@@ -1033,7 +1033,7 @@ private fun PersonasTab(state: WeilanState) {
                                 selected = null
                             } else {
                                 selected = id
-                                editJson = p.json()
+                                editJson = personaDraftJson(p)
                             }
                         }.padding(13.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1063,8 +1063,8 @@ private fun PersonasTab(state: WeilanState) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SmallButton(if (current) "当前 Persona" else "切换 Persona", selected = current) { state.bindPersona(id) }
-                        SmallButton("重铸：迁移快照") { selected = id; editJson = p.json(); recastMode = "migrate" }
-                        SmallButton("重铸：另开分支") { selected = id; editJson = p.json(); recastMode = "branch" }
+                        SmallButton("重铸：迁移快照") { selected = id; editJson = personaDraftJson(p); recastMode = "migrate" }
+                        SmallButton("重铸：另开分支") { selected = id; editJson = personaDraftJson(p); recastMode = "branch" }
                     }
                     if (opened) {
                         Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
