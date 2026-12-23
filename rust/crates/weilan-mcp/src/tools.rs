@@ -65,6 +65,8 @@ impl ToolRouter {
             "lint_worldbook" => self.lint_worldbook(effective),
             "classify_entries" => self.classify_entries(effective),
             "query_lore" => self.query_lore(effective),
+            "export_web_book" => self.export_web_book(effective),
+            "check_web_vars" => self.check_web_vars(effective),
             // 关系图
             "parse_dot" => self.tool_parse_dot(effective),
             "validate_graph" => self.tool_validate_graph(effective),
@@ -474,6 +476,37 @@ impl ToolRouter {
                 "仅在无内容包引用（引用计数 0）时删除主题包目录与资产；被引用时拒绝并列出 owners。",
                 vec![("theme_id", "string")],
                 vec!["theme_id"],
+            ),
+            t(
+                "export_web_book",
+                "把微澜世界书（inline lorebook/entries 或 pack_id）按网络平台 profile 导出到 exports/：默认裸数组，whole_package=true 时输出包对象；默认上限 1000 条/20000 字、可配，超限报数整次拒绝不截断，保留展示分组 group 与全部条目字段。",
+                vec![
+                    ("lorebook", "json"),
+                    ("entries", "json"),
+                    ("pack_id", "string"),
+                    ("lore_id", "string"),
+                    ("lorebook_index", "number"),
+                    ("whole_package", "boolean"),
+                    ("package_fields", "json"),
+                    ("max_entries", "number"),
+                    ("max_value_chars", "number"),
+                    ("out", "string"),
+                ],
+                vec![],
+            ),
+            t(
+                "check_web_vars",
+                "检测并校验网络平台变量四件（ai_variable_json / ai_variable_template / ai_variable_prompt / extend.ai_variable_enabled）：支持 card、model_config 或直接字段；Handlebars 子集引用缺失字段即报错，返回规范化 model_config 与提示。",
+                vec![
+                    ("card", "json"),
+                    ("model_config", "json"),
+                    ("ai_variable_json", "json"),
+                    ("ai_variable_template", "string"),
+                    ("ai_variable_prompt", "string"),
+                    ("enabled", "boolean"),
+                    ("ai_variable_enabled", "boolean"),
+                ],
+                vec![],
             ),
             t(
                 "audit_tail",
@@ -898,6 +931,315 @@ impl ToolRouter {
             ("sha256", Json::from(sha256_hex(text.as_bytes()))),
             ("bytes", Json::from(text.len() as u64)),
             ("card", exported),
+        ]))
+    }
+
+    fn web_book_entries_from_args(
+        &self,
+        args: &Json,
+    ) -> Result<(Vec<Json>, Option<Json>, String), McpError> {
+        if let Some(pack_id) = opt_str(args, "pack_id") {
+            let pack = self.workspace.read_pack(&pack_id)?;
+            let books = pack
+                .get("lorebooks")
+                .and_then(Json::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if books.is_empty() {
+                return Err(McpError::validation("内容包没有 lorebooks 可导出"));
+            }
+            let selected = if let Some(lore_id) = opt_str(args, "lore_id") {
+                books
+                    .iter()
+                    .find(|book| {
+                        book.get("lore_id").and_then(Json::as_str) == Some(lore_id.as_str())
+                    })
+                    .ok_or_else(|| {
+                        McpError::not_found(format!("内容包中没有 lore_id={lore_id} 的世界书"))
+                    })?
+            } else {
+                let index = opt_u64(args, "lorebook_index", 0)?;
+                let index = usize::try_from(index)
+                    .map_err(|_| McpError::invalid_params("lorebook_index 超出范围"))?;
+                books.get(index).ok_or_else(|| {
+                    McpError::invalid_params(format!("lorebook_index 越界：{index}"))
+                })?
+            };
+            let entries = selected
+                .get("entries")
+                .and_then(Json::as_array)
+                .cloned()
+                .ok_or_else(|| McpError::validation("所选世界书缺少 entries 数组"))?;
+            let package_fields =
+                world_card::web_platform::WebPlatformBook::package_fields_of(Some(&pack));
+            return Ok((entries, package_fields, format!("pack:{pack_id}")));
+        }
+        let source = if args.get("lorebook").is_some() {
+            parse_json_arg(args, "lorebook")?
+        } else if args.get("entries").is_some() {
+            parse_json_arg(args, "entries")?
+        } else {
+            return Err(McpError::invalid_params(
+                "export_web_book 需要 lorebook、entries 或 pack_id",
+            ));
+        };
+        match source {
+            Json::Array(items) => Ok((items, None, "inline".to_string())),
+            Json::Object(ref map) => {
+                if let Some(Json::Array(items)) = map.get("entries") {
+                    let fields =
+                        world_card::web_platform::WebPlatformBook::package_fields_of(Some(&source));
+                    return Ok((items.clone(), fields, "inline".to_string()));
+                }
+                if let Some(Json::Array(items)) = map.get("world_book") {
+                    let fields =
+                        world_card::web_platform::WebPlatformBook::package_fields_of(Some(&source));
+                    return Ok((items.clone(), fields, "inline".to_string()));
+                }
+                Err(McpError::invalid_params(
+                    "lorebook 需要包含 entries 数组（或直接传条目数组）",
+                ))
+            }
+            _ => Err(McpError::invalid_params(
+                "lorebook 需要是 JSON 对象或条目数组",
+            )),
+        }
+    }
+
+    fn export_web_book(&self, args: &Json) -> Result<Json, McpError> {
+        use world_card::web_platform::{
+            DEFAULT_MAX_ENTRIES, DEFAULT_MAX_VALUE_CHARS, WebPlatformBook, WebPlatformBookError,
+            WebPlatformProfile,
+        };
+        let whole_package = opt_bool(args, "whole_package", false)?;
+        let raw_max_entries = if args.get("max_entries").is_some() {
+            opt_u64(args, "max_entries", DEFAULT_MAX_ENTRIES as u64)?
+        } else {
+            DEFAULT_MAX_ENTRIES as u64
+        };
+        let raw_max_chars = if args.get("max_value_chars").is_some() {
+            opt_u64(args, "max_value_chars", DEFAULT_MAX_VALUE_CHARS as u64)?
+        } else {
+            DEFAULT_MAX_VALUE_CHARS as u64
+        };
+        let max_entries = usize::try_from(raw_max_entries)
+            .map_err(|_| McpError::invalid_params("max_entries 超出范围"))?;
+        let max_value_chars = usize::try_from(raw_max_chars)
+            .map_err(|_| McpError::invalid_params("max_value_chars 超出范围"))?;
+        let profile = WebPlatformProfile::new(max_entries, max_value_chars)
+            .map_err(|err| McpError::invalid_params(err.to_string()))?;
+        let (entries, auto_package_fields, source) = self.web_book_entries_from_args(args)?;
+        let package_fields = match args.get("package_fields") {
+            None | Some(Json::Null) => auto_package_fields,
+            Some(_) => Some(parse_json_arg(args, "package_fields")?),
+        };
+        let text =
+            WebPlatformBook::export(&entries, whole_package, package_fields.as_ref(), &profile)
+                .map_err(|err| match err {
+                    WebPlatformBookError::Precheck(limit) => McpError::new(
+                        "LIMIT_EXCEEDED",
+                        format!(
+                            "{}（超限数量：条数 +{}，字数 +{}）",
+                            limit.message, limit.over_entries, limit.over_chars
+                        ),
+                    ),
+                    WebPlatformBookError::InvalidLimit { message, .. } => {
+                        McpError::invalid_params(message)
+                    }
+                    other => McpError::validation(other.to_string()),
+                })?;
+        let default_out = format!(
+            "exports/web-book-{}.json",
+            if whole_package { "package" } else { "array" }
+        );
+        let out = opt_str(args, "out").unwrap_or(default_out);
+        let target = self.workspace.resolve_write(&out, ALLOWED_WRITE_PREFIXES)?;
+        std::fs::write(&target, text.as_bytes())?;
+        let parsed = world_core::json::parse_str(&text)
+            .map_err(|err| McpError::validation(format!("导出产物 JSON 解析失败：{err}")))?;
+        let value_chars: usize = entries
+            .iter()
+            .map(|entry| {
+                ["value", "content"]
+                    .iter()
+                    .find_map(|key| {
+                        entry
+                            .get(key)
+                            .and_then(Json::as_str)
+                            .map(|value| value.chars().count())
+                    })
+                    .unwrap_or(0)
+            })
+            .sum();
+        Ok(Json::object(vec![
+            ("exported", Json::from(true)),
+            ("format", Json::from("web-platform-book")),
+            (
+                "shell",
+                Json::from(if whole_package {
+                    "whole_package"
+                } else {
+                    "bare_array"
+                }),
+            ),
+            ("source", Json::from(source)),
+            ("path", Json::from(out)),
+            ("sha256", Json::from(sha256_hex(text.as_bytes()))),
+            ("bytes", Json::from(text.len() as u64)),
+            ("entry_count", Json::from(entries.len() as u64)),
+            ("value_chars", Json::from(value_chars as u64)),
+            ("max_entries", Json::from(max_entries as u64)),
+            ("max_value_chars", Json::from(max_value_chars as u64)),
+            ("world_book", parsed),
+        ]))
+    }
+
+    fn check_web_vars(&self, args: &Json) -> Result<Json, McpError> {
+        use world_card::web_platform::{
+            KEY_ENABLED, KEY_JSON, KEY_PROMPT, KEY_TEMPLATE, VarsDetection, WebPlatformVars,
+        };
+        let (skeleton_json, template, prompt, enabled, source, detection) = if let Some(_card_arg) =
+            args.get("card").filter(|value| !value.is_null())
+        {
+            let card = parse_json_arg(args, "card")?;
+            let detection = WebPlatformVars::detect(&card);
+            if !detection.uses_panel() {
+                return Ok(Json::object(vec![
+                    ("ok", Json::from(true)),
+                    ("valid", Json::from(true)),
+                    ("source", Json::from("card")),
+                    ("detection", detection.to_json()),
+                    ("notices", Json::Array(Vec::new())),
+                ]));
+            }
+            let model_config = card
+                .get("model_config")
+                .and_then(Json::as_object)
+                .ok_or_else(|| McpError::validation("card.model_config 必须是 JSON 对象"))?;
+            let skeleton = model_config
+                .get(KEY_JSON)
+                .and_then(Json::as_str)
+                .ok_or_else(|| {
+                    McpError::validation("model_config 见到面板字段但缺少字符串 ai_variable_json")
+                })?
+                .to_string();
+            let template = model_config
+                .get(KEY_TEMPLATE)
+                .and_then(Json::as_str)
+                .map(str::to_string);
+            let prompt = model_config
+                .get(KEY_PROMPT)
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string();
+            (
+                skeleton,
+                template,
+                prompt,
+                detection.enabled,
+                "card",
+                detection,
+            )
+        } else if args.get("model_config").is_some() {
+            let config = parse_json_arg(args, "model_config")?;
+            let map = config
+                .as_object()
+                .ok_or_else(|| McpError::validation("model_config 必须是 JSON 对象"))?;
+            let has_key = |key: &str| map.contains_key(key);
+            let enabled = map
+                .get("extend")
+                .and_then(Json::as_object)
+                .and_then(|extend| extend.get(KEY_ENABLED))
+                .and_then(Json::as_bool);
+            let detection = VarsDetection {
+                has_json: has_key(KEY_JSON),
+                has_template: has_key(KEY_TEMPLATE),
+                has_prompt: has_key(KEY_PROMPT),
+                enabled,
+            };
+            let skeleton = map
+                .get(KEY_JSON)
+                .and_then(Json::as_str)
+                .ok_or_else(|| McpError::validation("model_config.ai_variable_json 必须是字符串"))?
+                .to_string();
+            let template = map
+                .get(KEY_TEMPLATE)
+                .and_then(Json::as_str)
+                .map(str::to_string);
+            let prompt = map
+                .get(KEY_PROMPT)
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string();
+            (
+                skeleton,
+                template,
+                prompt,
+                enabled,
+                "model_config",
+                detection,
+            )
+        } else {
+            let skeleton = match args.get(KEY_JSON) {
+                Some(Json::String(text)) => text.clone(),
+                Some(value) if value.is_object() => value.to_json_string(),
+                Some(Json::Null) | None => {
+                    return Err(McpError::invalid_params(
+                        "check_web_vars 需要 card、model_config 或 ai_variable_json",
+                    ));
+                }
+                Some(_) => {
+                    return Err(McpError::invalid_params(
+                        "ai_variable_json 必须是字符串或 JSON 对象",
+                    ));
+                }
+            };
+            let template = match args.get(KEY_TEMPLATE) {
+                Some(Json::String(text)) => Some(text.clone()),
+                Some(Json::Null) | None => None,
+                Some(_) => {
+                    return Err(McpError::invalid_params(
+                        "ai_variable_template 必须是字符串",
+                    ));
+                }
+            };
+            let prompt = match args.get(KEY_PROMPT) {
+                Some(Json::String(text)) => text.clone(),
+                Some(Json::Null) | None => String::new(),
+                Some(_) => {
+                    return Err(McpError::invalid_params("ai_variable_prompt 必须是字符串"));
+                }
+            };
+            let enabled_value = args.get("enabled").or_else(|| args.get(KEY_ENABLED));
+            let enabled = match enabled_value {
+                Some(Json::Bool(value)) => Some(*value),
+                Some(Json::Null) | None => None,
+                Some(_) => return Err(McpError::invalid_params("enabled 必须是布尔值")),
+            };
+            let detection = VarsDetection {
+                has_json: true,
+                has_template: template.is_some(),
+                has_prompt: !prompt.is_empty(),
+                enabled,
+            };
+            (skeleton, template, prompt, enabled, "fields", detection)
+        };
+        let exported =
+            WebPlatformVars::export(&skeleton_json, template.as_deref(), &prompt, enabled)
+                .map_err(|err| McpError::validation(err.message))?;
+        let notices = exported
+            .notices
+            .iter()
+            .cloned()
+            .map(Json::from)
+            .collect::<Vec<_>>();
+        Ok(Json::object(vec![
+            ("ok", Json::from(true)),
+            ("valid", Json::from(true)),
+            ("source", Json::from(source)),
+            ("detection", detection.to_json()),
+            ("model_config", exported.model_config),
+            ("notices", Json::Array(notices)),
         ]))
     }
 
@@ -2598,5 +2940,276 @@ mod repair_tests {
                 .map(|books| books.len()),
             Some(1)
         );
+    }
+
+    fn web_platform_workspace(tag: &str) -> (ToolRouter, std::path::PathBuf) {
+        let dir = crate::util::scratch_dir(&format!(
+            "weilan-mcp-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let ws = Workspace::open(&dir).expect("workspace");
+        (ToolRouter::new(ws), dir)
+    }
+
+    #[test]
+    fn export_web_book_default_shell_package_limit_and_audit() {
+        let (router, dir) = web_platform_workspace("web-book");
+        let ctx = RequestContext::new("test", "127.0.0.1", None);
+        let lorebook = world_core::json::parse_str(
+            r#"{"schema_version":1,"lore_id":"web-book","scope":"world","entries":[
+              {"id":"g1","keys":["潮汐"],"aliases":["涨潮"],"keysecondary":["夜"],"logic":"AND_ANY",
+               "conditions":{"enabled":true},"priority":10,"content":"潮汐条目","group":"场景/潮汐"},
+              {"id":"g2","keys":["灯塔"],"content":"灯塔条目","priority":5}
+            ]}"#,
+        )
+        .unwrap();
+        let base_args = Json::object(vec![
+            ("lorebook", lorebook.clone()),
+            ("out", Json::from("exports/web-book-array.json")),
+        ]);
+        let exported = router
+            .call("export_web_book", &base_args, &ctx)
+            .expect("export bare array");
+        assert_eq!(exported.get("exported").and_then(Json::as_bool), Some(true));
+        assert_eq!(
+            exported.get("shell").and_then(Json::as_str),
+            Some("bare_array")
+        );
+        assert_eq!(exported.get("entry_count").and_then(Json::as_u64), Some(2));
+        let array_text = std::fs::read_to_string(dir.join("exports/web-book-array.json")).unwrap();
+        assert!(
+            array_text.trim_start().starts_with('['),
+            "默认外壳应为裸数组"
+        );
+        let array = world_core::json::parse_str(&array_text).unwrap();
+        let first = array.as_array().unwrap().first().unwrap();
+        assert_eq!(first.get("group").and_then(Json::as_str), Some("场景/潮汐"));
+        assert_eq!(
+            first.get("content").and_then(Json::as_str),
+            Some("潮汐条目")
+        );
+        assert!(first.get("inclusion_group").is_none());
+        assert_eq!(
+            first.get("keys").and_then(Json::as_array).map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(first.get("aliases").and_then(Json::as_str), None);
+        assert_eq!(
+            first
+                .get("aliases")
+                .and_then(Json::as_array)
+                .and_then(|items| items.first())
+                .and_then(Json::as_str),
+            Some("涨潮")
+        );
+
+        let package_fields = Json::object(vec![
+            ("pre_text", Json::from("前情")),
+            ("post_text", Json::Null),
+            ("unknown", Json::from("忽略")),
+        ]);
+        let package_args = Json::object(vec![
+            ("lorebook", lorebook),
+            ("whole_package", Json::from(true)),
+            ("package_fields", package_fields),
+            ("out", Json::from("exports/web-book-package.json")),
+        ]);
+        let packaged = router
+            .call("export_web_book", &package_args, &ctx)
+            .expect("export package");
+        assert_eq!(
+            packaged.get("shell").and_then(Json::as_str),
+            Some("whole_package")
+        );
+        let package_text =
+            std::fs::read_to_string(dir.join("exports/web-book-package.json")).unwrap();
+        let package = world_core::json::parse_str(&package_text).unwrap();
+        assert_eq!(package.get("pre_text").and_then(Json::as_str), Some("前情"));
+        assert!(package.get("post_text").is_none());
+        assert!(package.get("unknown").is_none());
+        let items = package.get("world_book").and_then(Json::as_array).unwrap();
+        assert_eq!(
+            items[0].get("group").and_then(Json::as_str),
+            Some("场景/潮汐")
+        );
+
+        let over_args = Json::object(vec![
+            (
+                "lorebook",
+                world_core::json::parse_str(
+                    r#"{"entries":[{"id":"a","keys":["甲"],"content":"一"},{"id":"b","keys":["乙"],"content":"二"}]}"#,
+                )
+                .unwrap(),
+            ),
+            ("max_entries", Json::from(1u64)),
+            ("out", Json::from("exports/over-limit.json")),
+        ]);
+        let err = router
+            .call("export_web_book", &over_args, &ctx)
+            .expect_err("超限必须拒绝");
+        assert_eq!(err.code, "LIMIT_EXCEEDED");
+        assert!(err.message.contains("当前 2 条/2 字"));
+        assert!(err.message.contains("超限数量：条数 +1"));
+        assert!(
+            !dir.join("exports/over-limit.json").exists(),
+            "超限不得写出截断产物"
+        );
+
+        let audit = router.audit_log().read_all();
+        assert!(audit.iter().any(|entry| {
+            entry.get("action").and_then(Json::as_str) == Some("tool:export_web_book")
+                && entry.get("outcome").and_then(Json::as_str) == Some("ok")
+        }));
+        assert!(audit.iter().any(|entry| {
+            entry.get("action").and_then(Json::as_str) == Some("tool:export_web_book")
+                && entry.get("code").and_then(Json::as_str) == Some("LIMIT_EXCEEDED")
+        }));
+        crate::util::remove_dir_best_effort(&dir);
+    }
+
+    #[test]
+    fn export_web_book_from_pack_keeps_group_and_fields() {
+        let (router, dir) = web_platform_workspace("web-book-pack");
+        let ctx = RequestContext::new("test", "127.0.0.1", None);
+        let card = world_core::json::parse_str(
+            r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"导书测试","description":"d"}}"#,
+        )
+        .unwrap();
+        let book = world_core::json::parse_str(
+            r#"{"schema_version":1,"lore_id":"pack-book","scope":"world","entries":[
+              {"id":"g1","keys":["潮汐"],"content":"潮汐条目","priority":10,"group":"场景/潮汐","inclusion_group":"互斥甲"}
+            ]}"#,
+        )
+        .unwrap();
+        router
+            .call(
+                "create_pack",
+                &Json::object(vec![
+                    ("pack_id", Json::from("web-book-pack")),
+                    ("card", card),
+                    ("lorebooks", Json::Array(vec![book])),
+                ]),
+                &ctx,
+            )
+            .expect("create_pack");
+        let exported = router
+            .call(
+                "export_web_book",
+                &Json::object(vec![
+                    ("pack_id", Json::from("web-book-pack")),
+                    ("lore_id", Json::from("pack-book")),
+                    ("out", Json::from("exports/from-pack.json")),
+                ]),
+                &ctx,
+            )
+            .expect("export from pack");
+        let world_book = exported.get("world_book").and_then(Json::as_array).unwrap();
+        assert_eq!(
+            world_book[0].get("group").and_then(Json::as_str),
+            Some("场景/潮汐")
+        );
+        assert_eq!(
+            world_book[0].get("inclusion_group").and_then(Json::as_str),
+            Some("互斥甲")
+        );
+        assert_eq!(
+            world_book[0].get("content").and_then(Json::as_str),
+            Some("潮汐条目")
+        );
+        crate::util::remove_dir_best_effort(&dir);
+    }
+
+    #[test]
+    fn check_web_vars_validates_templates_switches_and_audits() {
+        let (router, dir) = web_platform_workspace("web-vars");
+        let ctx = RequestContext::new("test", "127.0.0.1", None);
+        let card = world_core::json::parse_str(
+            r#"{"model_config":{
+              "ai_variable_json":"{\"name\":\"阿岚\",\"tags\":[\"雨夜\"]}",
+              "ai_variable_template":"<p>{{name}}</p>{{#each tags}}{{this}}{{/each}}",
+              "ai_variable_prompt":"保持简短",
+              "extend":{"ai_variable_enabled":true}
+            }}"#,
+        )
+        .unwrap();
+        let checked = router
+            .call("check_web_vars", &Json::object(vec![("card", card)]), &ctx)
+            .expect("check card vars");
+        assert_eq!(checked.get("ok").and_then(Json::as_bool), Some(true));
+        assert_eq!(checked.get("valid").and_then(Json::as_bool), Some(true));
+        assert_eq!(checked.get("source").and_then(Json::as_str), Some("card"));
+        assert_eq!(
+            checked
+                .get("detection")
+                .and_then(|d| d.get("uses_panel"))
+                .and_then(Json::as_bool),
+            Some(true)
+        );
+        assert!(
+            checked
+                .get("model_config")
+                .and_then(|m| m.get("ai_variable_template"))
+                .and_then(Json::as_str)
+                .is_some()
+        );
+
+        let invalid = router.call(
+            "check_web_vars",
+            &Json::object(vec![
+                ("ai_variable_json", Json::from("{\"name\":\"阿岚\"}")),
+                ("ai_variable_template", Json::from("<p>{{missing}}</p>")),
+                ("enabled", Json::from(true)),
+            ]),
+            &ctx,
+        );
+        let err = invalid.expect_err("非法模板必须拦截");
+        assert_eq!(err.code, "VALIDATION");
+        assert!(err.message.contains("missing"));
+        assert!(err.message.contains("模板引用了骨架里没有的字段"));
+
+        let off = router
+            .call(
+                "check_web_vars",
+                &Json::object(vec![
+                    ("ai_variable_json", Json::from("{\"name\":\"阿岚\"}")),
+                    ("ai_variable_template", Json::from("<p>{{name}}</p>")),
+                    ("enabled", Json::from(false)),
+                ]),
+                &ctx,
+            )
+            .expect("switch off check");
+        assert!(
+            off.get("notices")
+                .and_then(Json::as_array)
+                .map(|items| !items.is_empty())
+                .unwrap_or(false)
+        );
+        assert!(
+            off.get("model_config")
+                .and_then(|m| m.get("ai_variable_template"))
+                .is_none(),
+            "开关关闭时不得写出模板"
+        );
+        assert_eq!(
+            off.get("detection")
+                .and_then(|d| d.get("enabled"))
+                .and_then(Json::as_bool),
+            Some(false)
+        );
+
+        let audit = router.audit_log().read_all();
+        assert!(audit.iter().any(|entry| {
+            entry.get("action").and_then(Json::as_str) == Some("tool:check_web_vars")
+                && entry.get("outcome").and_then(Json::as_str) == Some("ok")
+        }));
+        assert!(audit.iter().any(|entry| {
+            entry.get("action").and_then(Json::as_str) == Some("tool:check_web_vars")
+                && entry.get("code").and_then(Json::as_str) == Some("VALIDATION")
+        }));
+        crate::util::remove_dir_best_effort(&dir);
     }
 }

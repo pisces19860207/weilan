@@ -13,6 +13,7 @@
 
 pub mod base64;
 pub mod png;
+pub mod web_platform;
 
 pub use base64::{decode_base64, encode_base64};
 pub use png::{PngInfo, PngTextBlock, decode_text_block_json, find_text_block, parse_png};
