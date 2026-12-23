@@ -16,7 +16,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // 数据目录固定放在应用私有目录；SQLite 由 Rust 内核与 Android 系统 SQLite 薄桥共同维护。
         val root = File(filesDir, "weilan-data").absolutePath
-        val state = WeilanState(KernelClient(root))
+        val state = WeilanState(KernelClient(root), AndroidSecretStore(applicationContext))
         setContent {
             WeilanTheme {
                 WeilanApp(state)

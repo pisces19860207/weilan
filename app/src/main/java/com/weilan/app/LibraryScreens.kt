@@ -416,12 +416,38 @@ private fun CardEditor(
 
 // ------------------------------ 世界书 ------------------------------
 
+/** 展开世界书时每页渲染的条目数：千条级世界书（如 4K/10K）不能一次性全部 Compose。 */
+private const val LORE_ENTRY_PAGE = 30
+private const val LORE_PREVIEW_CHARS = 80
+
+/**
+ * 条目预览：只扫描正文前缀并压缩换行，避免对超大正文做全量 String.replace。
+ */
+internal fun lorePreview(content: String, maxChars: Int = LORE_PREVIEW_CHARS): String {
+    if (content.isEmpty()) return ""
+    val scan = minOf(content.length, maxChars * 3)
+    val sb = StringBuilder(maxChars + 8)
+    for (i in 0 until scan) {
+        val c = content[i]
+        if (c == '\n' || c == '\r' || c == '\t') {
+            if (sb.isNotEmpty() && sb[sb.length - 1] != ' ') sb.append(' ')
+        } else {
+            sb.append(c)
+        }
+        if (sb.length > maxChars) break
+    }
+    return sb.toString().trim()
+}
+
 @Composable
 private fun LorebookTab(state: WeilanState) {
     var expandedBook by remember { mutableStateOf<String?>(null) }
     var expandedEntry by remember { mutableStateOf<String?>(null) }
     var scopeFilter by remember { mutableStateOf("all") }
     var pendingDelete by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    // 随展开的书重置：每本书默认只渲染前 LORE_ENTRY_PAGE 条。
+    var entryLimit by remember(expandedBook) { mutableStateOf(LORE_ENTRY_PAGE) }
+    var entryQuery by remember(expandedBook) { mutableStateOf("") }
 
     if (state.loreBooks.isEmpty()) {
         WeilanCard(Modifier.fillMaxWidth()) {
@@ -514,10 +540,34 @@ private fun LorebookTab(state: WeilanState) {
                                 }
                             }
                         }
-                        if (entries.isEmpty()) {
-                            Notice("这本世界书暂无条目。")
+                        WeilanField(
+                            value = entryQuery,
+                            onChange = { entryQuery = it },
+                            label = "",
+                            singleLine = true,
+                            placeholder = "筛选条目（标题 / 关键词 / 别名）",
+                        )
+                        val filteredEntries = remember(entries, entryQuery) {
+                            val q = entryQuery.trim().lowercase()
+                            if (q.isEmpty()) entries else entries.filter { e ->
+                                val keys = uiStrings(e, "keys") + uiStrings(e, "aliases")
+                                (e.str("title") ?: "").lowercase().contains(q) ||
+                                    (e.str("comment") ?: "").lowercase().contains(q) ||
+                                    keys.any { it.lowercase().contains(q) }
+                            }
                         }
-                        entries.forEachIndexed { index, entry ->
+                        // 刚新增/正在编辑的条目如果排在分页之外，自动把分页扩到它所在的位置。
+                        val expandedIndex = if (entryQuery.isBlank()) {
+                            entries.indexOfFirst { "$bookKey|${it.str("id") ?: ""}" == expandedEntry }
+                        } else {
+                            -1
+                        }
+                        val shownLimit = if (expandedIndex >= 0) maxOf(entryLimit, expandedIndex + 1) else entryLimit
+                        val shownEntries = filteredEntries.take(shownLimit)
+                        if (filteredEntries.isEmpty()) {
+                            Notice(if (entryQuery.isBlank()) "这本世界书暂无条目。" else "没有匹配「${entryQuery.trim()}」的条目。")
+                        }
+                        shownEntries.forEachIndexed { index, entry ->
                             val entryId = entry.str("id") ?: ""
                             val entryKey = "$bookKey|$entryId"
                             val entryOpen = expandedEntry == entryKey
@@ -531,6 +581,7 @@ private fun LorebookTab(state: WeilanState) {
                                 ?: entry.str("comment")?.ifBlank { null }
                                 ?: "条目 ${index + 1}"
                             val content = entry.str("content").orEmpty()
+                            val preview = lorePreview(content)
                             val priority = entry.long("priority") ?: 0L
                             val probability = entry.num("probability")?.let { "${(it * 100).roundToInt()}%" } ?: "100%"
                             val summary = buildString {
@@ -589,9 +640,9 @@ private fun LorebookTab(state: WeilanState) {
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.padding(top = 2.dp),
                                         )
-                                        if (content.isNotBlank()) {
+                                        if (preview.isNotEmpty()) {
                                             Text(
-                                                content.replace('\n', ' '), fontSize = 11.sp, color = Muted,
+                                                preview, fontSize = 11.sp, color = Muted,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(top = 3.dp),
                                             )
@@ -600,6 +651,12 @@ private fun LorebookTab(state: WeilanState) {
                                     Spacer(Modifier.width(6.dp))
                                     MetaChip(if (enabled) "启用" else "停用", active = enabled, warn = !enabled)
                                 }
+                            }
+                        }
+                        if (filteredEntries.size > shownEntries.size) {
+                            val remaining = filteredEntries.size - shownEntries.size
+                            SmallButton("再显示 ${minOf(LORE_ENTRY_PAGE, remaining)} 条（已显示 ${shownEntries.size}/${filteredEntries.size}）") {
+                                entryLimit = shownEntries.size + LORE_ENTRY_PAGE
                             }
                         }
                     }

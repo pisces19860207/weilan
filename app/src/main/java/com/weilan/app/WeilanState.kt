@@ -3,7 +3,7 @@
 // 微澜（Weilan / ZG Kernel）第一方代码
 // 本文件：App 唯一业务状态与动作入口（WeilanState），把界面操作翻译成微澜内核 FFI 调用与模型 HTTP 请求。
 // 口径：状态只由微澜内核的返回值刷新；候选未提交前不写世界状态，提交后下一回合生效；界面不自行判定世界书条目。
-// 依赖边界：只调用 KernelClient（world-ffi）与 HttpTransport（OpenAI 兼容连接）；不直接读写 SQLite 或文件系统。
+// 依赖边界：只调用 KernelClient（world-ffi）、HttpTransport（多协议模型连接）与 SecretStore（API 密钥加密落盘）；不直接读写 SQLite 或文件系统。
 package com.weilan.app
 
 import android.os.Handler
@@ -38,6 +38,7 @@ data class TransportProfile(
     val maxOutputTokens: Int,
     val secretRef: String,
     val temperature: Double?,
+    val protocol: String = LlmProtocol.OPENAI_CHAT,
 )
 
 /** 单草稿最多 5 个候选（与 world-narrate::MAX_VARIANTS_PER_DRAFT 同口径）。 */
@@ -68,7 +69,10 @@ fun personaAgeOf(record: J.O): Long? {
         ?: root.long("age")
 }
 
-class WeilanState(val client: KernelClient) {
+class WeilanState(
+    val client: KernelClient,
+    private val secretStore: SecretStore = InMemorySecretStore(),
+) {
     private val main = Handler(Looper.getMainLooper())
     private val cancelFlag = AtomicBoolean(false)
 
@@ -110,12 +114,21 @@ class WeilanState(val client: KernelClient) {
     var promptSlotsText by mutableStateOf("")
     var authorNoteDepth by mutableStateOf("2")
     var apiKeyInput by mutableStateOf("")
-    val secrets = mutableMapOf<String, String>() // 仅进程内存，不落盘、不进备份
+    /** 已保存密钥的引用名列表（供界面展示与删除）；真实密钥只放在 secrets 与加密的 SecretStore 里。 */
+    var secretRefs by mutableStateOf<List<String>>(emptyList()); private set
+    val secrets = mutableMapOf<String, String>() // 全局密钥缓存；真实来源是 SecretStore（AndroidKeyStore 加密落盘）
 
     var profileTestResult by mutableStateOf(""); private set
     var lastExportName by mutableStateOf(""); private set
     var lastExportContent by mutableStateOf(""); private set
     var lastImportReport by mutableStateOf(""); private set
+
+    init {
+        // 启动即载入本机加密保存的密钥：跨重启、跨游戏、跨会话一直有效，直到用户主动更换或删除。
+        val loaded = runCatching { secretStore.load() }.getOrDefault(emptyMap())
+        secrets.putAll(loaded)
+        secretRefs = secrets.keys.sorted()
+    }
 
     val sessionId: String? get() = currentSessionId
     val epoch: Long get() = sessionMeta?.long("epoch") ?: 1L
@@ -474,6 +487,7 @@ class WeilanState(val client: KernelClient) {
             maxOutputTokens = (chosen.long("max_output_tokens") ?: 1024L).toInt(),
             secretRef = chosen.str("secret_ref") ?: "",
             temperature = chosen.num("temperature"),
+            protocol = LlmProtocol.normalize(chosen.str("protocol")),
         )
     }
 
@@ -589,7 +603,7 @@ class WeilanState(val client: KernelClient) {
         if (baseError != null) { ui { error = baseError; retryDraftId = did; statusText = "连接配置错误" }; return }
         val key = secrets[profile.secretRef] ?: ""
         if (profile.apiBase.startsWith("https://") && key.isBlank()) {
-            ui { error = "未在本次进程内存中提供 API 密钥（不会落盘），请到「设置 → 模型连接」填写"; retryDraftId = did; statusText = "缺少密钥" }
+            ui { error = "尚未保存 API 密钥，请到「设置 → 模型连接」填写并保存（保存后长期有效）"; retryDraftId = did; statusText = "缺少密钥" }
             return
         }
         cancelFlag.set(false)
@@ -602,6 +616,7 @@ class WeilanState(val client: KernelClient) {
             maxTokens = profile.maxOutputTokens.coerceIn(64, 8192),
             temperature = profile.temperature,
             isCancelled = { cancelFlag.get() },
+            protocol = profile.protocol,
         )
         if (!result.ok) {
             ui { error = "${result.message}（${result.errorCode}）"; retryDraftId = did; statusText = "生成失败，状态未变" }
@@ -903,7 +918,7 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
         }
     }
 
-    fun saveConnection(id: String, name: String, apiBase: String, model: String, ctx: Int, maxOut: Int, secretRef: String, tempText: String, bindToSession: Boolean) {
+    fun saveConnection(id: String, name: String, apiBase: String, model: String, ctx: Int, maxOut: Int, secretRef: String, tempText: String, bindToSession: Boolean, protocol: String = LlmProtocol.OPENAI_CHAT) {
         val baseError = LlmHttp.validateBase(apiBase)
         if (baseError != null) { error = baseError; return }
         if (id.isBlank()) { error = "请填写档案 ID"; return }
@@ -913,18 +928,19 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
                 "profile_id" to jStr(id.trim()), "name" to jStr(name.ifBlank { id }),
                 "api_base" to jStr(apiBase.trim()), "model" to jStr(model.trim()),
                 "context_window" to jLong(ctx.toLong()),
+                "protocol" to jStr(LlmProtocol.normalize(protocol)),
             )
             if (maxOut > 0) fields["max_output_tokens"] = jLong(maxOut.toLong())
             if (secretRef.isNotBlank()) fields["secret_ref"] = jStr(secretRef.trim())
             tempText.trim().toDoubleOrNull()?.let { fields["temperature"] = J.N(it) }
-            // 只提交 profile（无明文 api_key/password），密钥只留在进程内存 secrets。
+            // 只提交 profile（无明文 api_key/password）；真实密钥由 SecretStore 单独加密落盘。
             client.call("upsert_connection_profile", jObj("profile" to J.O(fields)))
             if (bindToSession) {
                 val sid = currentSessionId ?: throw IllegalStateException("请先打开一段故事")
                 client.call("set_session_profile", jObj("session_id" to jStr(sid), "profile_id" to jStr(id.trim())))
             }
             val list = (client.call("list_connection_profiles", jObj()) as J.O).listOfObj("profiles")
-            ui { connections = list; info = "连接档案已保存（密钥未写入存储）" }
+            ui { connections = list; info = "连接档案已保存（密钥由本机安全存储单独管理）" }
         }
     }
 
@@ -934,21 +950,47 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
         ui { connections = list; info = "连接档案已删除" }
     }
 
-    fun setMemorySecret(secretRef: String, key: String) {
-        if (secretRef.isBlank() || key.isBlank()) { error = "请填写密钥引用名与密钥"; return }
-        secrets[secretRef.trim()] = key.trim()
+    /** 保存或更换某个 secret_ref 的 API 密钥：加密落盘，重启/换游戏/换会话都有效。 */
+    fun saveSecret(secretRef: String, key: String) {
+        val ref = secretRef.trim()
+        val value = key.trim()
+        if (ref.isBlank() || value.isBlank()) { error = "请填写密钥引用名与密钥"; return }
+        val saved = runCatching { secretStore.put(ref, value) }
+        if (saved.isFailure) {
+            error = "保存密钥失败：${saved.exceptionOrNull()?.message ?: "本机安全存储不可用"}"
+            return
+        }
+        secrets[ref] = value
+        secretRefs = secrets.keys.sorted()
         apiKeyInput = ""
-        info = "密钥已仅保存在当前进程内存（重启即失效）"
+        clearMessage()
+        info = "密钥已加密保存到本机（重启、换游戏、换会话都有效，直到你更换或删除）"
     }
 
-    fun testConnection(apiBase: String, model: String, secretRef: String) {
+    /** 删除某个 secret_ref 的已保存密钥；已绑定的连接档案会提示缺少密钥。 */
+    fun deleteSecret(secretRef: String) {
+        val ref = secretRef.trim()
+        if (ref.isBlank()) return
+        val removed = runCatching { secretStore.remove(ref) }
+        if (removed.isFailure) {
+            error = "删除密钥失败：${removed.exceptionOrNull()?.message ?: "本机安全存储不可用"}"
+            return
+        }
+        secrets.remove(ref)
+        secretRefs = secrets.keys.sorted()
+        clearMessage()
+        info = "已删除密钥引用「$ref」"
+    }
+
+    fun testConnection(apiBase: String, model: String, secretRef: String, protocol: String = LlmProtocol.OPENAI_CHAT) {
         clearMessage()
         profileTestResult = "测试中…"
+        val proto = LlmProtocol.normalize(protocol)
         Thread {
             val key = secrets[secretRef.trim()] ?: ""
-            val res = LlmHttp.postChat(apiBase, key, model, listOf("user" to "回复 pong"), maxTokens = 16, timeoutMs = 20_000)
+            val res = LlmHttp.postChat(apiBase, key, model, listOf("user" to "回复 pong"), maxTokens = 16, timeoutMs = 20_000, protocol = proto)
             ui {
-                profileTestResult = if (res.ok) "连接成功：${res.text.take(40)}" else "失败：${res.message}（${res.errorCode}）"
+                profileTestResult = if (res.ok) "连接成功（${LlmProtocol.label(proto)}）：${res.text.take(40)}" else "失败（${LlmProtocol.label(proto)}）：${res.message}（${res.errorCode}）"
             }
         }.start()
     }
