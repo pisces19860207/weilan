@@ -299,6 +299,113 @@ pub fn apply_ops_to_state(
                     after,
                 });
             }
+            Target::GarmentField {
+                entity_id,
+                garment_id,
+                field,
+            } => {
+                if !next.entities.contains_key(entity_id) {
+                    return Err(PatchError::validation(
+                        "REFERENCE_NOT_FOUND",
+                        format!("实体不存在：{entity_id}"),
+                    ));
+                }
+                let Some(entity) = next.entities.get_mut(entity_id) else {
+                    return Err(PatchError::validation("REFERENCE_NOT_FOUND", "实体不存在"));
+                };
+                let Json::Object(entity_map) = entity else {
+                    return Err(PatchError::validation("INVALID_OP", "实体记录不是对象"));
+                };
+                let garments = entity_map
+                    .entry("garments".to_string())
+                    .or_insert_with(|| Json::Object(BTreeMap::new()));
+                let Json::Object(garments_map) = garments else {
+                    return Err(PatchError::validation("INVALID_OP", "garments 不是对象"));
+                };
+                let Some(record) = garments_map.get(garment_id).cloned() else {
+                    return Err(PatchError::validation(
+                        "REFERENCE_NOT_FOUND",
+                        format!("衣物不存在：{garment_id}"),
+                    ));
+                };
+                if op.op == EffectOp::Remove {
+                    return Err(PatchError::validation(
+                        "GARMENT_FIELD_REQUIRED",
+                        "衣物字段不能删除，只能改值（衣物不会凭空消失）",
+                    ));
+                }
+                let before_state = world_core::GarmentState::from_json(&record)
+                    .map_err(|err| PatchError::validation(err.code, err.message))?;
+                let mut after_state = before_state.clone();
+                match field.as_str() {
+                    "worn_by" => {
+                        after_state.worn_by = op.value.as_str().unwrap_or_default().to_string();
+                    }
+                    "slot" => {
+                        after_state.slot = op
+                            .value
+                            .as_str()
+                            .and_then(world_core::GarmentSlot::parse)
+                            .ok_or_else(|| {
+                                PatchError::validation("TYPE_MISMATCH", "slot 枚举非法")
+                            })?;
+                    }
+                    "position" => {
+                        after_state.position = op
+                            .value
+                            .as_str()
+                            .and_then(world_core::GarmentPosition::parse)
+                            .ok_or_else(|| {
+                                PatchError::validation("TYPE_MISMATCH", "position 枚举非法")
+                            })?;
+                    }
+                    "open_state" => {
+                        after_state.open_state = op
+                            .value
+                            .as_str()
+                            .and_then(world_core::OpenState::parse)
+                            .ok_or_else(|| {
+                                PatchError::validation("TYPE_MISMATCH", "open_state 枚举非法")
+                            })?;
+                    }
+                    "covered" => {
+                        after_state.covered = op.value.as_bool().ok_or_else(|| {
+                            PatchError::validation("TYPE_MISMATCH", "covered 需要布尔值")
+                        })?;
+                    }
+                    "strain" => {
+                        let raw = op.value.as_i64().ok_or_else(|| {
+                            PatchError::validation("TYPE_MISMATCH", "strain 需要整数")
+                        })?;
+                        if !(0..=3).contains(&raw) {
+                            return Err(PatchError::validation(
+                                "OUT_OF_RANGE",
+                                "strain 必须在 0..=3 档",
+                            ));
+                        }
+                        after_state.strain = raw as u8;
+                    }
+                    other => {
+                        return Err(PatchError::validation(
+                            "UNKNOWN_PATH",
+                            format!("未注册的衣物字段：{other}"),
+                        ));
+                    }
+                }
+                world_core::validate_transition(Some(&before_state), &after_state)
+                    .map_err(|err| PatchError::validation(err.code, err.message))?;
+                let Some(Json::Object(record_map)) = garments_map.get_mut(garment_id) else {
+                    return Err(PatchError::validation("INVALID_OP", "衣物记录不是对象"));
+                };
+                let before = record_map.get(field).cloned();
+                record_map.insert(field.clone(), op.value.clone());
+                diff.push(DiffEntry {
+                    op: op.op.as_str().to_string(),
+                    path: op.path.clone(),
+                    before,
+                    after: Some(op.value.clone()),
+                });
+            }
         }
     }
     next.rev = base_rev + 1;
