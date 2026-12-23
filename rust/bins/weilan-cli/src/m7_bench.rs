@@ -1118,7 +1118,17 @@ fn cmd_bench_neuron(args: &[String]) -> i32 {
 /// 只读压测：不读写 `WorldState`，只推进 `BodyReflex`，用于确认 64 神经元挂载开销
 /// 相对一帧预算可忽略，并给出快照字节数（设计稿 §11.67 要求 1–2 KB 内）。
 fn cmd_bench_body(args: &[String]) -> i32 {
-    let parsed = match Args::parse(args, &["steps", "rounds", "input"]) {
+    let parsed = match Args::parse(
+        args,
+        &[
+            "steps",
+            "rounds",
+            "input",
+            "threshold",
+            "refractory",
+            "inhibit",
+        ],
+    ) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("bench-body 参数错误：{e}");
@@ -1146,7 +1156,17 @@ fn cmd_bench_body(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let params = world_sim::BodyParams::default();
+    // M3.2-S3 / M7-PERF-11 ③：扫参用，默认取 BodyParams::default()，只覆盖显式传入的项。
+    let mut params = world_sim::BodyParams::default();
+    if let Ok(v) = parsed.usize_or("threshold", params.threshold_mv as usize) {
+        params.threshold_mv = v as i64;
+    }
+    if let Ok(v) = parsed.usize_or("refractory", params.refractory_ticks as usize) {
+        params.refractory_ticks = v as u64;
+    }
+    if let Ok(v) = parsed.usize_or("inhibit", params.inhibit_permille as usize) {
+        params.inhibit_permille = v as i64;
+    }
     let input = vec![input_level as i32; world_sim::BODY_CHANNELS.len()];
     let mut samples = Vec::new();
     let mut snapshot_bytes = 0usize;
