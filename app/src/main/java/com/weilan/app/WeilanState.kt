@@ -53,6 +53,21 @@ fun appendVariantWithinLimit(current: List<J.O>, added: J.O): List<J.O> =
 /** 恢复草稿/会话时同样按上限截断。 */
 fun restoreVariantsWithinLimit(restored: List<J.O>): List<J.O> = restored.take(MAX_VARIANTS_PER_DRAFT)
 
+/** 新建人物的 persona_id：留空自动生成（FFI upsert_persona 要求非空，空串会 MISSING_FIELD）。 */
+fun resolvePersonaId(id: String, nowMillis: Long = System.currentTimeMillis()): String =
+    id.trim().ifBlank { "p_" + nowMillis.toString(36) }
+
+/** 人物列表项（PersonaRecord：{persona_id, name, persona:{…}}）里嵌的 Persona 根 JSON；编辑与保存都按 Persona 根对象来。 */
+fun personaDraftJson(record: J.O): String = (record.obj("persona") ?: record).json()
+
+/** 人物列表显示的年龄：取 persona.card.identity.age（缺失返回 null）。 */
+fun personaAgeOf(record: J.O): Long? {
+    val root = record.obj("persona") ?: record
+    return root.obj("card")?.obj("identity")?.long("age")
+        ?: root.obj("card")?.long("age")
+        ?: root.long("age")
+}
+
 class WeilanState(val client: KernelClient) {
     private val main = Handler(Looper.getMainLooper())
     private val cancelFlag = AtomicBoolean(false)
@@ -830,7 +845,7 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
     }
 
     fun createPersonaMinimal(id: String, name: String, age: Int) = runBg {
-        client.call("upsert_persona", jObj("persona_id" to jStr(id), "name" to jStr(name), "age" to jInt(age)))
+        client.call("upsert_persona", jObj("persona_id" to jStr(resolvePersonaId(id)), "name" to jStr(name), "age" to jInt(age)))
         val list = (client.call("list_personas", jObj()) as J.O).listOfObj("personas")
         ui { personas = list; info = "Persona 已保存" }
     }
