@@ -598,6 +598,119 @@ mod engine_tests {
     }
 
     #[test]
+    fn s3b_player_physiology_seeded_and_readouts_move_after_catch_up() {
+        let root = temp_root("s3bb");
+        let mut engine = Engine::open(&root).unwrap();
+        let world_json = r#"{
+          "schema_version":1,
+          "type":"world",
+          "world_id":"harbor-m7",
+          "name":"雾港",
+          "mode":"fictional",
+          "ruleset":{"module_id":"harbor","params":{"scale":"1:48"}},
+          "initial_state":{"time":"初春·清晨","location":"南岸滩涂","weather":"薄雾转晴"},
+          "tick_config":{"tick_unit":"1 world minute","background_every_n_ticks":1,"focus_radius":2},
+          "system_entities":[{"system_id":"sys-harbor","name":"码头行会","rules":{"mode":"daily_check"},"system_rules":[{"rule_id":"dock-tick","title":"码头潮汐","event_type":"settlement","settlement":"tick","trigger":{"kind":"time","every_minutes":1,"start_minute":0},"effects":[{"var":"points","op":"add","value":1}],"reward_label":"潮汐 +1","max_triggers":3,"priority":10}]}]
+        }"#;
+        let card_id = import_stored(&mut engine, world_json.as_bytes());
+        call(
+            &mut engine,
+            "create_world",
+            &format!(r#"{{"world_id":"w-m7","title":"雾港","card_id":"{card_id}"}}"#),
+        );
+        call(&mut engine, "open_world", r#"{"session_id":"w-m7"}"#);
+
+        // 1) 新世界即种入玩家生理档案（S3b 之前 entities 为空，读数恒为环境基线）。
+        let player = call(
+            &mut engine,
+            "get_entity_profile",
+            r#"{"session_id":"w-m7","entity_id":"player"}"#,
+        );
+        assert!(
+            player
+                .get("dynamic_state")
+                .and_then(|d| d.get("physiology"))
+                .map(world_core::Json::is_object)
+                .unwrap_or(false),
+            "新建世界应种入玩家生理档案：{player:?}"
+        );
+
+        // 2) 补算前切片没有读数（还没跑过 tick）。
+        let before = call(&mut engine, "get_state_slice", r#"{"session_id":"w-m7"}"#);
+        assert_eq!(
+            before.get("body"),
+            Some(&world_core::Json::Null),
+            "未推进前切片不带读数"
+        );
+
+        // 3) 离线补算 60 分钟 → 生理档案被世界模型推进，读数离开环境基线并随切片下发。
+        call(
+            &mut engine,
+            "catch_up",
+            r#"{"session_id":"w-m7","epoch":1,"elapsed_minutes":60}"#,
+        );
+        let after = call(&mut engine, "get_state_slice", r#"{"session_id":"w-m7"}"#);
+        let body = after.get("body").expect("切片应带体感读数");
+        let num = |key: &str| {
+            body.get(key)
+                .and_then(world_core::Json::as_i64)
+                .unwrap_or(0)
+        };
+        assert!(num("heat") > 5, "热感应离开环境基线 5：{body:?}");
+        assert!(num("recovery") >= 20, "恢复读数应由精力通道驱动：{body:?}");
+        assert!(num("reflex") >= 5, "反射读数应由呼吸通道驱动：{body:?}");
+        let text = after
+            .get("text")
+            .and_then(world_core::Json::as_str)
+            .unwrap_or("");
+        assert!(text.contains("body："), "文字切片应带读数行：{text}");
+
+        // 4) 生理档案在 WorldState 里（世界真值，由 world-rules::physiology 推进），
+        //    但体感读数不进 WorldState（只读派生量）。
+        let mut save = world_store::SaveStore::open(&root, "s_w-m7").unwrap();
+        let rec = save.load_state().unwrap().expect("世界状态");
+        assert!(
+            rec.state
+                .entities
+                .get("player")
+                .and_then(|e| e.get("dynamic_state"))
+                .and_then(|d| d.get("physiology"))
+                .map(world_core::Json::is_object)
+                .unwrap_or(false),
+            "世界真值应保留被推进后的玩家生理档案"
+        );
+        let state_text = rec.state.to_json().to_json_string();
+        assert!(
+            !state_text.contains("body_readout"),
+            "体感读数不得写入世界真值"
+        );
+
+        // 5) 旧会话（S3b 之前创建、entities 没有 player）在 catch_up 时回填生理档案。
+        let mut legacy = rec.state.clone();
+        legacy.entities.remove("player");
+        save.save_state(&legacy).unwrap();
+        call(
+            &mut engine,
+            "catch_up",
+            r#"{"session_id":"w-m7","epoch":1,"elapsed_minutes":1}"#,
+        );
+        let backfilled = call(
+            &mut engine,
+            "get_entity_profile",
+            r#"{"session_id":"w-m7","entity_id":"player"}"#,
+        );
+        assert!(
+            backfilled
+                .get("dynamic_state")
+                .and_then(|d| d.get("physiology"))
+                .map(world_core::Json::is_object)
+                .unwrap_or(false),
+            "旧会话补算时应回填玩家生理档案：{backfilled:?}"
+        );
+        remove_dir_best_effort(&root);
+    }
+
+    #[test]
     fn m7_variant_cap_and_auto_summary_after_commit() {
         let root = temp_root("m7-narrate");
         let mut engine = Engine::open(&root).unwrap();
