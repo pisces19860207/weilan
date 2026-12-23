@@ -7,7 +7,10 @@
 #![forbid(unsafe_code)]
 
 use crate::error::{RuleError, codes};
-use crate::science::{self, Activity, PhysiologyInputs, PhysiologyState, ScienceReadout};
+use crate::science::{
+    self, Activity, EVAPORATION_DEFAULT_HUMIDITY_PCT, EVAPORATION_DEFAULT_WIND_MPS_X10,
+    PhysiologyInputs, PhysiologyState, ScienceReadout,
+};
 use std::collections::BTreeMap;
 use world_core::{Json, WorldState};
 
@@ -22,6 +25,11 @@ pub struct PhysiologyUpdateContext {
     pub sleeping: bool,
     /// 按实体给出的亲密刺激输入（世界模型事件输入，不由 LLM 直接改状态）。
     pub intimate_stimuli: BTreeMap<String, i32>,
+    /// 按实体给出的液体预算注入（G3；世界模型信号/事件输入，不由 LLM 直接写状态）。
+    pub fluid_inputs: BTreeMap<String, i32>,
+    /// 蒸发结算环境输入（G3）：湿度 % 与风速 0.1 m/s；中性默认 50% / 无风。
+    pub humidity_pct: u32,
+    pub wind_mps_x10: i64,
 }
 
 impl Default for PhysiologyUpdateContext {
@@ -33,6 +41,9 @@ impl Default for PhysiologyUpdateContext {
             player_location: None,
             sleeping: false,
             intimate_stimuli: BTreeMap::new(),
+            fluid_inputs: BTreeMap::new(),
+            humidity_pct: EVAPORATION_DEFAULT_HUMIDITY_PCT,
+            wind_mps_x10: EVAPORATION_DEFAULT_WIND_MPS_X10,
         }
     }
 }
@@ -122,12 +133,26 @@ pub fn update_physiology(
                 format!("实体 {entity_id} 的 dynamic_state.physiology 字段非法"),
             ));
         };
+        // G6：读角色实体的可选 `species_profile`（缺省中性）；设定优先、不纠正不评判。
+        let species = world_core::SpeciesProfile::from_entity(entity);
         let inputs = PhysiologyInputs {
             dt_minutes: ctx.dt_minutes,
             activity: ctx.activity,
             ambient_temp_c_x10: ctx.ambient_temp_c_x10,
             sleeping: ctx.sleeping,
             intimate_stimulus: ctx.intimate_stimuli.get(&entity_id).copied().unwrap_or(0),
+            fluid_delta: ctx.fluid_inputs.get(&entity_id).copied().unwrap_or(0),
+            humidity_pct: ctx.humidity_pct,
+            wind_mps_x10: ctx.wind_mps_x10,
+            species_cycle_days: species.as_ref().map(|p| p.cycle_days).unwrap_or(0),
+            species_estrus: species
+                .as_ref()
+                .map(|p| p.is_estrus_active())
+                .unwrap_or(false),
+            species_reflex_flags: species
+                .as_ref()
+                .map(|p| p.reflex_flags.clone())
+                .unwrap_or_default(),
             ..PhysiologyInputs::default()
         };
         let stepped = science::step_physiology(&before, &inputs);

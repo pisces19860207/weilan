@@ -154,6 +154,23 @@ fn event_summary(event: &Json) -> String {
     truncate_chars(kind, EVENT_SUMMARY_CHARS)
 }
 
+/// 事件时效（M3.2-S6 · G8）：事件可带 `ttl_minutes`（≥0），起点取 `at_minutes`（缺则 `clock_minutes`）；
+/// 当 `clock_minutes > 起点 + ttl_minutes` 即过期（过期当 tick 仍有效）。无 ttl 或无起点 → 永不过期（不臆造）。
+/// 只做只读判定，不删除 events 原文。
+pub fn event_expired(event: &Json, clock_minutes: u64) -> bool {
+    let Some(ttl) = event.get("ttl_minutes").and_then(Json::as_u64) else {
+        return false;
+    };
+    let start = event
+        .get("at_minutes")
+        .and_then(Json::as_u64)
+        .or_else(|| event.get("clock_minutes").and_then(Json::as_u64));
+    match start {
+        Some(start) => clock_minutes > start.saturating_add(ttl),
+        None => false,
+    }
+}
+
 fn event_key(event: &Json) -> Option<String> {
     event
         .get("dedupe_key")
@@ -315,6 +332,10 @@ impl TurnDelta {
             }
             let kind = event.get("kind").and_then(Json::as_str).unwrap_or("");
             if is_bookkeeping_kind(kind) || !event_visible(event) {
+                continue;
+            }
+            // G8：过期事件不进 events 行（原文仍在 world.events，不改不删）。
+            if event_expired(event, after_state.clock_minutes) {
                 continue;
             }
             let Some(key) = event_key(event) else {
@@ -588,7 +609,53 @@ pub fn scene_line(state: &WorldState) -> Option<String> {
             .join(",");
         text.push_str(&format!(" ids={ids}"));
     }
+    // G8：同时读世界变量 scene_anchor（`variables.world.scene_anchor`，兼容 `variables.scene_anchor`）。
+    // 只有 scene_anchor 没有 scene 时仍不输出（上方 `?` 已提前返回）。
+    if let Some(anchor) = scene_anchor_text(state) {
+        text.push_str(&format!(" anchor={anchor}"));
+    }
     Some(text)
+}
+
+/// 场景锚点紧凑文本（有界）：字符串 ≤32 字符；对象按 material/light/acoustics 固定顺序、每值 ≤16 字符。
+fn scene_anchor_text(state: &WorldState) -> Option<String> {
+    let raw = state
+        .variables
+        .get("scene_anchor")
+        .or_else(|| {
+            state
+                .variables
+                .get("world")
+                .and_then(|world| world.get("scene_anchor"))
+        })
+        .filter(|v| !matches!(v, Json::Null))?;
+    match raw {
+        Json::String(s) => {
+            let s = s.trim();
+            if s.is_empty() {
+                None
+            } else {
+                Some(truncate_chars(s, 32))
+            }
+        }
+        Json::Object(map) => {
+            let mut parts: Vec<String> = Vec::new();
+            for key in ["material", "light", "acoustics"] {
+                if let Some(value) = map.get(key).and_then(Json::as_str) {
+                    let value = value.trim();
+                    if !value.is_empty() {
+                        parts.push(format!("{key}:{}", truncate_chars(value, 16)));
+                    }
+                }
+            }
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join(","))
+            }
+        }
+        _ => None,
+    }
 }
 
 fn parse_point(value: &Json) -> Option<crate::science::Point2> {

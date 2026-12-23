@@ -16,6 +16,7 @@ pub mod json;
 pub mod records;
 pub mod rng;
 pub mod sha256;
+pub mod species;
 pub mod state;
 pub mod topology;
 
@@ -31,6 +32,7 @@ pub use records::{
 };
 pub use rng::{ChaCha8, WorldRng};
 pub use sha256::{Sha256, sha256, sha256_hex};
+pub use species::{NEUTRAL_ESTRUS_PHASES, SPECIES_PROFILE_KEY, SpeciesProfile};
 pub use state::{Snapshot, WorldEngine, WorldState, now_iso8601};
 pub use topology::{
     ANCHOR_ORDER, BodyTopologyParams, CurvatureDir, PIERCING_SITES, TipShape, anchor_before,

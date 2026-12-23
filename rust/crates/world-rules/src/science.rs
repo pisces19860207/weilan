@@ -782,6 +782,11 @@ pub const POST_ORGASM_RECOVERY_MAX: i32 = 100;
 pub const ENERGY_MAX: i32 = 100;
 pub const SLEEP_DEBT_MAX: i32 = 100;
 pub const DISCOMFORT_MAX: i32 = 100;
+/// M3.2-S6（G3 液体预算）：0..=100 的液体/湿润预算标量；0 = 中性未设定/已干。
+pub const FLUID_BUDGET_MAX: i32 = 100;
+/// 蒸发结算的默认湿度（%）与风速（0.1 m/s）：中性室内基线（50% / 无风），供 `evaporation_rate_permille` 使用。
+pub const EVAPORATION_DEFAULT_HUMIDITY_PCT: u32 = 50;
+pub const EVAPORATION_DEFAULT_WIND_MPS_X10: i64 = 0;
 
 /// 活动强度档位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -837,6 +842,8 @@ pub struct PhysiologyState {
     pub sleep_debt: i32,
     pub urinary_discomfort: i32,
     pub genital_discomfort: i32,
+    /// 液体预算 0..=100（M3.2-S6 · G3）：默认 0 中性；每 tick 按 `evaporation_rate_permille` 比例蒸发，注入只来自世界模型信号。
+    pub fluid_budget: i32,
     pub extra: BTreeMap<String, Json>,
 }
 
@@ -861,6 +868,7 @@ impl Default for PhysiologyState {
             sleep_debt: 10,
             urinary_discomfort: 0,
             genital_discomfort: 0,
+            fluid_budget: 0,
             extra: BTreeMap::new(),
         }
     }
@@ -942,6 +950,13 @@ impl PhysiologyState {
                 DISCOMFORT_MAX,
                 &mut clamped,
             ),
+            fluid_budget: clamp_i32(
+                "fluid_budget",
+                self.fluid_budget,
+                0,
+                FLUID_BUDGET_MAX,
+                &mut clamped,
+            ),
             extra: self.extra.clone(),
         };
         (st, clamped)
@@ -997,6 +1012,10 @@ impl PhysiologyState {
             "genital_discomfort".to_string(),
             Json::from(i64::from(self.genital_discomfort)),
         );
+        obj.insert(
+            "fluid_budget".to_string(),
+            Json::from(i64::from(self.fluid_budget)),
+        );
         Json::Object(obj)
     }
 
@@ -1025,6 +1044,7 @@ impl PhysiologyState {
                 "sleep_debt" => state.sleep_debt = int?,
                 "urinary_discomfort" => state.urinary_discomfort = int?,
                 "genital_discomfort" => state.genital_discomfort = int?,
+                "fluid_budget" => state.fluid_budget = int?,
                 _ => {
                     extra.insert(key.clone(), val.clone());
                 }
@@ -1051,6 +1071,15 @@ pub struct PhysiologyInputs {
     pub intimate_stimulus: i32,
     pub urinary_discomfort_delta: i32,
     pub genital_discomfort_delta: i32,
+    /// 液体预算注入（世界模型信号/事件给出，不由 LLM 直接写；有界 0..=100）。
+    pub fluid_delta: i32,
+    /// 蒸发结算的环境输入（湿度 %、风速 0.1 m/s），中性值见 `EVAPORATION_DEFAULT_*`。
+    pub humidity_pct: u32,
+    pub wind_mps_x10: i64,
+    /// 物种/发情设定（G6）：缺省为未设定/中性；设定优先，不做现实基线校验。
+    pub species_cycle_days: u32,
+    pub species_estrus: bool,
+    pub species_reflex_flags: Vec<String>,
 }
 
 impl Default for PhysiologyInputs {
@@ -1067,6 +1096,12 @@ impl Default for PhysiologyInputs {
             intimate_stimulus: 0,
             urinary_discomfort_delta: 0,
             genital_discomfort_delta: 0,
+            fluid_delta: 0,
+            humidity_pct: EVAPORATION_DEFAULT_HUMIDITY_PCT,
+            wind_mps_x10: EVAPORATION_DEFAULT_WIND_MPS_X10,
+            species_cycle_days: 0,
+            species_estrus: false,
+            species_reflex_flags: Vec::new(),
         }
     }
 }
@@ -1153,7 +1188,14 @@ pub fn step_physiology(current: &PhysiologyState, inputs: &PhysiologyInputs) -> 
     // M2.1 亲密生理（确定性有界计时器）：刺激来自世界模型输入，非 LLM 直接改状态。
     let stimulus = inputs.intimate_stimulus.clamp(0, 100);
     let refractory_next = (current.refractory_minutes - dt).max(0);
-    let mut arousal_raw = i64::from(current.arousal) + i64::from(stimulus) / 2 - dt / 5;
+    // G6：发情期设定只加一个确定性的小基线偏置（设定优先、不评判）；未设定/中性为 0。
+    let estrus_bias = if inputs.species_estrus {
+        (dt / 10).max(1)
+    } else {
+        0
+    };
+    let mut arousal_raw =
+        i64::from(current.arousal) + i64::from(stimulus) / 2 + estrus_bias - dt / 5;
     let mut erection_raw = i64::from(current.erection);
     let mut orgasm = false;
     if refractory_next > 0 {
@@ -1205,6 +1247,24 @@ pub fn step_physiology(current: &PhysiologyState, inputs: &PhysiologyInputs) -> 
     let genital_v = (current.genital_discomfort + inputs.genital_discomfort_delta
         - i32::try_from(dt / 10).unwrap_or(0))
     .clamp(0, DISCOMFORT_MAX);
+    // G3 液体预算与蒸发：先叠加世界模型注入（0..=100 有界），再按既有 `evaporation_rate_permille`
+    // （温度/湿度/风速）比例扣减；有预算时至少扣 1（保证单调衰减到 0、不饱和、不负数）。
+    let fluid_injected = current
+        .fluid_budget
+        .saturating_add(inputs.fluid_delta)
+        .clamp(0, FLUID_BUDGET_MAX);
+    let evap_rate = evaporation_rate_permille(
+        inputs.ambient_temp_c_x10,
+        inputs.humidity_pct,
+        inputs.wind_mps_x10,
+    )
+    .clamp(0, 1000);
+    let fluid_v = if fluid_injected > 0 && evap_rate > 0 {
+        let cut = (i64::from(fluid_injected) * evap_rate / 1000).max(1);
+        (i64::from(fluid_injected) - cut).clamp(0, i64::from(FLUID_BUDGET_MAX)) as i32
+    } else {
+        fluid_injected
+    };
 
     let next = PhysiologyState {
         fatigue: fatigue_v,
@@ -1225,6 +1285,7 @@ pub fn step_physiology(current: &PhysiologyState, inputs: &PhysiologyInputs) -> 
         sleep_debt: sleep_debt_v,
         urinary_discomfort: urinary_v,
         genital_discomfort: genital_v,
+        fluid_budget: fluid_v,
         extra: current.extra.clone(),
     };
     let (state, clamped_fields) = next.clamped();
@@ -1273,6 +1334,16 @@ pub fn step_physiology(current: &PhysiologyState, inputs: &PhysiologyInputs) -> 
             Json::from(i64::from(state.energy)),
         )
         .with_range(0.0, 100.0, clamped_fields.iter().any(|f| f == "energy")),
+        ScienceReadout::new(
+            "science.physiology.fluid_budget",
+            "0-100",
+            Json::from(i64::from(state.fluid_budget)),
+        )
+        .with_range(
+            0.0,
+            f64::from(FLUID_BUDGET_MAX),
+            clamped_fields.iter().any(|f| f == "fluid_budget"),
+        ),
     ];
     PhysiologyOutcome {
         state,
