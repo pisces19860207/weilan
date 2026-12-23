@@ -228,7 +228,9 @@ fn lore_gate_for_save(
         .flatten()
         .map(|sim| sim.body_readout.to_json())
         .unwrap_or_else(|| Json::object(vec![]));
-    Some(world_rules::gate_candidate(&rec.state, "player", &body, text))
+    Some(world_rules::gate_candidate(
+        &rec.state, "player", &body, text,
+    ))
 }
 
 /// 冲突回执：稳定错误码 `LORE_CONFLICT` + 冲突码列表 + 每条冲突说明（可重试，不落库）。

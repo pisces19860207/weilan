@@ -109,16 +109,6 @@ fn has(report: &LoreGateReport, code: &str) -> bool {
     true
 }
 
-fn none_of(report: &LoreGateReport, codes: &[&str]) {
-    for code in codes {
-        assert!(
-            !report.has_code(code),
-            "不应出现 {code}，实际：{:?}",
-            report.codes()
-        );
-    }
-}
-
 /// 04-玩法 #11：半脱卡膝 → 候选写「裤子已脱到脚踝」被拦。
 #[test]
 fn half_off_knee_blocks_ankles_claim() {

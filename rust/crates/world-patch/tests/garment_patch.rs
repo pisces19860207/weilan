@@ -250,7 +250,7 @@ fn stepwise_transfer_chain_accepts_adjacent_steps() {
         ),
     ];
     for (path, value) in steps {
-        let (next, diff) =
+        let (next, _diff) =
             apply_ops_to_state(&state, state.rev, &ops(vec![(path, value)]), &registry)
                 .unwrap_or_else(|err| panic!("{path} 应合法：{err}"));
         state = next;

@@ -151,9 +151,7 @@ fn erection_of(entity: &Json) -> i64 {
         .unwrap_or(0)
 }
 
-fn on_body_lower<'a>(
-    garments: &'a BTreeMap<String, GarmentState>,
-) -> Option<(&'a String, &'a GarmentState)> {
+fn on_body_lower(garments: &BTreeMap<String, GarmentState>) -> Option<(&String, &GarmentState)> {
     garments
         .iter()
         .find(|(_, s)| s.slot.is_lower_like() && s.position.is_on_body())
@@ -203,20 +201,20 @@ fn check_garment_text(
 
     // 04-玩法 #9 / #12：只开裤缝/拉链时裤腰保持原位；不能写裤腰下移；疲软掏出不能写全勃。
     if mentions(text, &FLY) && mentions(text, &EXTRACT) {
-        if text.contains("裤腰") || text.contains("裤头") {
-            if mentions(
+        if (text.contains("裤腰") || text.contains("裤头"))
+            && mentions(
                 text,
                 &[
                     "下拉", "下移", "滑落", "滑下", "褪到", "拉到", "扯到", "垂到", "到了",
                 ],
-            ) {
-                out.push(conflict(
-                    "garment.fly_claims_waist_down",
-                    "04-玩法#9",
-                    "只开裤缝/拉链掏出时裤腰保持原位，候选却写裤腰下拉/下移",
-                    "裤腰不动的写法：裤缝/拉链开口处掏出，不说裤腰移位",
-                ));
-            }
+            )
+        {
+            out.push(conflict(
+                "garment.fly_claims_waist_down",
+                "04-玩法#9",
+                "只开裤缝/拉链掏出时裤腰保持原位，候选却写裤腰下拉/下移",
+                "裤腰不动的写法：裤缝/拉链开口处掏出，不说裤腰移位",
+            ));
         }
         if erection < 30
             && mentions(
