@@ -161,8 +161,8 @@ python tools\check_ledger.py
 - 触发：push `v*` tag；**只有用户明确确认发版后才打 tag**。
 - `ci` job：`uses: ./.github/workflows/ci.yml`，先跑全套 CI 门禁（纪律、许可、Rust、Android Debug 构建与产物门禁），不绿不发布。
 - `validate` job：要求 tag 提交在 `origin/main` 历史内；跑 `check_release.py --selftest` 与 `--tag vX.Y.Z`，核对 tag / `versionName` / `CHANGELOG`。
-- `build` job：用 GitHub Secrets 注入 release keystore（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），构建 `:app:assembleRelease`；再跑 `apksigner verify`、16KB 对齐、APK 许可随包门禁，产出 `weilan-vX.Y.Z-arm64-v8a.apk` + `SHA256SUMS`，用 `gh release create` 创建 release（已存在则拒绝覆盖）。
-- 当前状态（2026-12-23）：工作流与门禁已就位；**v0.1.0 未打 tag、未发版**，等真机收尾与用户确认。
+- `build` job：用与主仓同名的 GitHub Secrets 注入共享 release keystore（`RELEASE_KEYSTORE_B64`、`RELEASE_KEYSTORE_PASSWORD`、`RELEASE_KEY_ALIAS`），先用 `keytool` 校验证书 SHA-256 = `B93169F2…86EC2`，再通过 `ZHENGDAO_KEYSTORE_*` 环境变量构建 `:app:assembleRelease`；随后跑 `apksigner verify`（`--verbose` + `--print-certs` 校验产物证书指纹）、16KB 对齐、APK 许可随包门禁，产出 `weilan-vX.Y.Z-arm64-v8a.apk` + `SHA256SUMS`，用 `gh release create` 创建 release（已存在则拒绝覆盖）。
+- 当前状态（2026-12-23 收口）：工作流与门禁已就位；**v0.1.0 已发布**（tag 指向 `e964986`，Release 工作流成功，产物签名与主仓、终端仓同一把 release key）；发布签名、Secrets 命名与指纹门禁已和主仓对齐，详见 [`发布流程.md`](发布流程.md)。
 
 ## 依赖版本（核对日期：2026-12-21）
 

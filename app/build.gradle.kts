@@ -40,6 +40,25 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    signingConfigs {
+        // 正式签名：与主仓、终端仓同一把 release 钥匙（不同 applicationId 可以共用）。
+        // CI 用环境变量；本机回退到 ~/.zhengdao-keys/zhengdao-release.jks。密码不写进仓库。
+        create("release") {
+            val home = System.getProperty("user.home")
+            storeFile = file(
+                System.getenv("ZHENGDAO_KEYSTORE_FILE")
+                    ?: "$home/.zhengdao-keys/zhengdao-release.jks",
+            )
+            storePassword = System.getenv("ZHENGDAO_KEYSTORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("ZHENGDAO_KEY_ALIAS") ?: "zhengdao"
+            keyPassword = System.getenv("ZHENGDAO_KEY_PASSWORD") ?: ""
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
     buildFeatures {
         compose = true
     }
