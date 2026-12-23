@@ -70,5 +70,6 @@ pub use system::{
     settle_system_with_bias,
 };
 pub use turn_delta::{
-    SLICE_BUDGET_CHARS, TurnDelta, append_feedback_slice, relationship_line, scene_line,
+    SLICE_BUDGET_CHARS, TurnDelta, append_feedback_slice, event_expired, relationship_line,
+    scene_line,
 };

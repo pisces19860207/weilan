@@ -133,6 +133,8 @@ pub fn update_physiology(
                 format!("实体 {entity_id} 的 dynamic_state.physiology 字段非法"),
             ));
         };
+        // G6：读角色实体的可选 `species_profile`（缺省中性）；设定优先、不纠正不评判。
+        let species = world_core::SpeciesProfile::from_entity(entity);
         let inputs = PhysiologyInputs {
             dt_minutes: ctx.dt_minutes,
             activity: ctx.activity,
@@ -142,6 +144,15 @@ pub fn update_physiology(
             fluid_delta: ctx.fluid_inputs.get(&entity_id).copied().unwrap_or(0),
             humidity_pct: ctx.humidity_pct,
             wind_mps_x10: ctx.wind_mps_x10,
+            species_cycle_days: species.as_ref().map(|p| p.cycle_days).unwrap_or(0),
+            species_estrus: species
+                .as_ref()
+                .map(|p| p.is_estrus_active())
+                .unwrap_or(false),
+            species_reflex_flags: species
+                .as_ref()
+                .map(|p| p.reflex_flags.clone())
+                .unwrap_or_default(),
             ..PhysiologyInputs::default()
         };
         let stepped = science::step_physiology(&before, &inputs);

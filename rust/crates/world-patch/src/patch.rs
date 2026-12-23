@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 use crate::error::PatchError;
-use crate::registry::{Target, VariableRegistry};
+use crate::registry::{RELATIONSHIP_QUALITY_FIELDS, Target, VariableRegistry};
 use std::collections::BTreeMap;
 use world_core::records::{EffectOp, WorldEffect};
 use world_core::{Json, WorldState, now_iso8601};
@@ -160,6 +160,31 @@ pub struct PatchPreview {
     pub effects: Vec<WorldEffect>,
 }
 
+/// 单字段写入（add/replace/remove）；返回 (before, after)。关系顶层与 quality 子对象共用。
+fn write_field_value(
+    map: &mut BTreeMap<String, Json>,
+    field: &str,
+    op: &WorldEffect,
+) -> Result<(Option<Json>, Option<Json>), PatchError> {
+    let before = map.get(field).cloned();
+    let after = match op.op {
+        EffectOp::Remove => {
+            if map.remove(field).is_none() {
+                return Err(PatchError::validation(
+                    "INVALID_REMOVE",
+                    format!("remove 目标不存在：{field}"),
+                ));
+            }
+            None
+        }
+        EffectOp::Add | EffectOp::Replace => {
+            map.insert(field.to_string(), op.value.clone());
+            Some(op.value.clone())
+        }
+    };
+    Ok((before, after))
+}
+
 /// 核心校验+应用器：把 ops 应用到 state 的克隆上；任何非法即整体拒绝。
 pub fn apply_ops_to_state(
     state: &WorldState,
@@ -276,21 +301,21 @@ pub fn apply_ops_to_state(
                 let Json::Object(map) = rel else {
                     return Err(PatchError::validation("INVALID_OP", "关系记录不是对象"));
                 };
-                let before = map.get(field).cloned();
-                let after = match op.op {
-                    EffectOp::Remove => {
-                        if map.remove(field).is_none() {
-                            return Err(PatchError::validation(
-                                "INVALID_REMOVE",
-                                format!("remove 目标不存在：{field}"),
-                            ));
-                        }
-                        None
-                    }
-                    EffectOp::Add | EffectOp::Replace => {
-                        map.insert(field.clone(), op.value.clone());
-                        Some(op.value.clone())
-                    }
+                // M3.2-S6（G7）：五变量落在 `relationships.<key>.quality.<field>`（与 RelationshipTrack /
+                // S5 turn_delta 读取口径一致）；stage/label 仍在关系顶层。
+                let (before, after) = if RELATIONSHIP_QUALITY_FIELDS.contains(&field.as_str()) {
+                    let quality = map
+                        .entry("quality".to_string())
+                        .or_insert_with(|| Json::Object(BTreeMap::new()));
+                    let Json::Object(qmap) = quality else {
+                        return Err(PatchError::validation(
+                            "TYPE_MISMATCH",
+                            "关系 quality 不是对象",
+                        ));
+                    };
+                    write_field_value(qmap, field, op)?
+                } else {
+                    write_field_value(map, field, op)?
                 };
                 diff.push(DiffEntry {
                     op: op.op.as_str().to_string(),

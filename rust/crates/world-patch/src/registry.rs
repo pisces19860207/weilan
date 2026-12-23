@@ -43,6 +43,11 @@ pub const PROTECTED_WORLD_KEYS: [&str; 8] = [
 /// 关系阶段合法值（设计稿 0..6 / X / 4p）。
 pub const STAGES: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "X", "4p"];
 
+/// 关系质量五变量（M3.2-S6 · G7）：整型 0..=100；字段名与 S5 `turn_delta` 读取的
+/// `relationships.<key>.quality.{trust,intimacy,power_gap,dependence,conflict}` 完全一致。
+pub const RELATIONSHIP_QUALITY_FIELDS: [&str; 5] =
+    ["trust", "intimacy", "power_gap", "dependence", "conflict"];
+
 /// 值类型与范围约束。
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValueKind {
@@ -62,7 +67,16 @@ pub enum ValueKind {
     StringEnum(Vec<String>),
     /// 关系阶段：整数 0..=6 或 `"0".."6"/"X"/"4p"`。
     Stage,
+    /// 场景锚点（M3.2-S6 · G8）：字符串 ≤120 字符，或对象（仅 material/light/acoustics 三键，
+    /// 每个值是非空字符串 ≤48 字符）。
+    SceneAnchor,
 }
+
+/// 场景锚点对象允许的键（材质 / 光线 / 声学），顺序固定。
+pub const SCENE_ANCHOR_KEYS: [&str; 3] = ["material", "light", "acoustics"];
+/// 场景锚点字符串上限与单键值上限。
+pub const SCENE_ANCHOR_MAX_CHARS: usize = 120;
+pub const SCENE_ANCHOR_VALUE_MAX_CHARS: usize = 48;
 
 impl ValueKind {
     pub fn validate(&self, value: &Json) -> Result<(), PatchError> {
@@ -114,6 +128,71 @@ impl ValueKind {
                     Err(PatchError::validation("OUT_OF_RANGE", "值不在允许的枚举内"))
                 }
                 _ => Err(PatchError::validation("TYPE_MISMATCH", "需要枚举字符串")),
+            },
+            Self::SceneAnchor => match value {
+                Json::String(s) => {
+                    if s.trim().is_empty() {
+                        return Err(PatchError::validation("TYPE_MISMATCH", "场景锚点不能为空"));
+                    }
+                    if s.chars().count() > SCENE_ANCHOR_MAX_CHARS {
+                        return Err(PatchError::validation(
+                            "OUT_OF_RANGE",
+                            format!("场景锚点字符串长度超过上限 {SCENE_ANCHOR_MAX_CHARS}"),
+                        ));
+                    }
+                    Ok(())
+                }
+                Json::Object(map) => {
+                    if map.is_empty() {
+                        return Err(PatchError::validation(
+                            "OUT_OF_RANGE",
+                            "场景锚点对象不能为空",
+                        ));
+                    }
+                    if map.len() > SCENE_ANCHOR_KEYS.len() {
+                        return Err(PatchError::validation(
+                            "OUT_OF_RANGE",
+                            format!("场景锚点最多 {} 个键", SCENE_ANCHOR_KEYS.len()),
+                        ));
+                    }
+                    for (key, val) in map {
+                        if !SCENE_ANCHOR_KEYS.contains(&key.as_str()) {
+                            return Err(PatchError::validation(
+                                "UNKNOWN_PATH",
+                                format!("场景锚点只支持 material/light/acoustics：{key}"),
+                            ));
+                        }
+                        match val {
+                            Json::String(s) => {
+                                if s.trim().is_empty() {
+                                    return Err(PatchError::validation(
+                                        "TYPE_MISMATCH",
+                                        format!("场景锚点 {key} 不能为空"),
+                                    ));
+                                }
+                                if s.chars().count() > SCENE_ANCHOR_VALUE_MAX_CHARS {
+                                    return Err(PatchError::validation(
+                                        "OUT_OF_RANGE",
+                                        format!(
+                                            "场景锚点 {key} 超过上限 {SCENE_ANCHOR_VALUE_MAX_CHARS} 字符"
+                                        ),
+                                    ));
+                                }
+                            }
+                            _ => {
+                                return Err(PatchError::validation(
+                                    "TYPE_MISMATCH",
+                                    format!("场景锚点 {key} 需要字符串"),
+                                ));
+                            }
+                        }
+                    }
+                    Ok(())
+                }
+                _ => Err(PatchError::validation(
+                    "TYPE_MISMATCH",
+                    "场景锚点需要字符串或对象",
+                )),
             },
             Self::Stage => match value {
                 Json::String(s) if STAGES.contains(&s.as_str()) => Ok(()),
@@ -218,6 +297,8 @@ impl VariableRegistry {
                 max: 10.0,
             },
         );
+        // M3.2-S6（G8）：场景锚点（材质/光线/声学）结构化只读锚点，经现有 register_world_var 机制可写。
+        registry.register_world_var("scene_anchor", ValueKind::SceneAnchor);
         for field in ["location", "health", "mood", "status"] {
             registry.register_entity_field(
                 field,
@@ -235,6 +316,10 @@ impl VariableRegistry {
                 allow_empty: true,
             },
         );
+        // M3.2-S6（G7）：关系质量五变量白名单（整型 0..=100，落在 relationships.<key>.quality 下）。
+        for field in RELATIONSHIP_QUALITY_FIELDS {
+            registry.register_relationship_field(field, ValueKind::Integer { min: 0, max: 100 });
+        }
         // M3.2-S4：衣物状态机字段（只注册 position/open_state/covered/strain/worn_by/slot）。
         registry.register_garment_field(
             "worn_by",
@@ -530,6 +615,67 @@ mod tests {
                 .expect_err("多段")
                 .code(),
             "UNKNOWN_PATH"
+        );
+    }
+
+    #[test]
+    fn relationship_quality_five_fields_are_whitelisted_and_bounded() {
+        let registry = VariableRegistry::default_m4();
+        for field in RELATIONSHIP_QUALITY_FIELDS {
+            let path = format!("/relationships/player->npc/{field}");
+            let (target, kind) = registry.classify(&path).expect("五变量已注册");
+            assert!(
+                matches!(target, Target::RelationshipField { .. }),
+                "{field}"
+            );
+            assert_eq!(kind, ValueKind::Integer { min: 0, max: 100 }, "{field}");
+            assert!(kind.validate(&Json::from(0i64)).is_ok());
+            assert!(kind.validate(&Json::from(100i64)).is_ok());
+            assert_eq!(
+                kind.validate(&Json::from(101i64)).expect_err("越界").code(),
+                "OUT_OF_RANGE"
+            );
+            assert_eq!(
+                kind.validate(&Json::from(-1i64)).expect_err("负数").code(),
+                "OUT_OF_RANGE"
+            );
+            assert_eq!(
+                kind.validate(&Json::from("50")).expect_err("类型错").code(),
+                "TYPE_MISMATCH"
+            );
+        }
+        // 整表 / 整关系替换仍拒；未注册字段拒。
+        assert_eq!(
+            registry
+                .classify("/relationships/player->npc")
+                .expect_err("整关系替换")
+                .code(),
+            "PROTECTED_PATH"
+        );
+        assert_eq!(
+            registry
+                .classify("/relationships/player->npc/quality")
+                .expect_err("quality 整表替换")
+                .code(),
+            "UNKNOWN_PATH"
+        );
+        assert_eq!(
+            registry
+                .classify("/relationships/player->npc/love")
+                .expect_err("未注册字段")
+                .code(),
+            "UNKNOWN_PATH"
+        );
+        // 既有 stage/label 仍在。
+        assert!(
+            registry
+                .classify("/relationships/player->npc/stage")
+                .is_ok()
+        );
+        assert!(
+            registry
+                .classify("/relationships/player->npc/label")
+                .is_ok()
         );
     }
 

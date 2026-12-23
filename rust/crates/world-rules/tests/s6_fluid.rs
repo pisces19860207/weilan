@@ -51,11 +51,9 @@ fn g3_fluid_budget_evaporates_monotonically_to_zero() {
     let old = PhysiologyState::from_json(&Json::object(vec![("fatigue", Json::from(20i64))]))
         .expect("旧生理 JSON 可读");
     assert_eq!(old.fluid_budget, 0, "缺键按中性 0 读");
-    let clamped = PhysiologyState::from_json(&Json::object(vec![(
-        "fluid_budget",
-        Json::from(-5i64),
-    )]))
-    .expect("越界值夹紧");
+    let clamped =
+        PhysiologyState::from_json(&Json::object(vec![("fluid_budget", Json::from(-5i64))]))
+            .expect("越界值夹紧");
     assert_eq!(clamped.fluid_budget, 0);
     // to_json/from_json 同步。
     let with_fluid = PhysiologyState {
