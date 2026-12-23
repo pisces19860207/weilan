@@ -929,6 +929,165 @@ mod engine_tests {
         );
         remove_dir_best_effort(&root);
     }
+
+    /// M3.2-S5：commit_turn / catch_up 落 before/after 真实快照 → `sim_state.last_delta`；
+    /// Δ 与反馈切片只读（不进 world_state、不进 content_hash），同快照重算逐字一致。
+    #[test]
+    fn s5_turn_delta_recorded_and_feedback_slice_is_read_only() {
+        let root = temp_root("s5delta");
+        let mut engine = Engine::open(&root).unwrap();
+        let world_json = r#"{
+          "schema_version":1,
+          "type":"world",
+          "world_id":"harbor-s5",
+          "name":"雾港",
+          "mode":"fictional",
+          "ruleset":{"module_id":"harbor","params":{"scale":"1:48"}},
+          "initial_state":{"time":"初春·清晨","location":"南岸滩涂","weather":"薄雾转晴"},
+          "tick_config":{"tick_unit":"1 world minute","background_every_n_ticks":1,"focus_radius":2},
+          "system_entities":[{"system_id":"sys-harbor","name":"码头行会","rules":{"mode":"daily_check"},"system_rules":[{"rule_id":"dock-tick","title":"码头潮汐","event_type":"settlement","settlement":"tick","trigger":{"kind":"time","every_minutes":1,"start_minute":0},"effects":[{"var":"points","op":"add","value":1}],"reward_label":"潮汐 +1","max_triggers":3,"priority":10}]}]
+        }"#;
+        let card_id = import_stored(&mut engine, world_json.as_bytes());
+        call(
+            &mut engine,
+            "create_world",
+            &format!(r#"{{"world_id":"w-s5","title":"雾港","card_id":"{card_id}"}}"#),
+        );
+        call(&mut engine, "open_world", r#"{"session_id":"w-s5"}"#);
+        let save = world_store::SaveStore::open(&root, "s_w-s5").unwrap();
+        assert!(
+            world_sim::load_sim_state(&save).unwrap().is_none(),
+            "尚未补算/提交前没有 sim_state"
+        );
+
+        // 1) 离线补算 10 分钟：before/after 快照对比 → 写入 last_delta（4 类键，只读派生量）。
+        call(
+            &mut engine,
+            "catch_up",
+            r#"{"session_id":"w-s5","epoch":1,"elapsed_minutes":10}"#,
+        );
+        let sim_after_catch = world_sim::load_sim_state(&save)
+            .unwrap()
+            .expect("补算后应有 sim_state");
+        let delta1 = sim_after_catch
+            .last_delta
+            .clone()
+            .expect("补算后应有 last_delta");
+        for key in ["body", "garments", "relationships", "events"] {
+            assert!(
+                delta1
+                    .get(key)
+                    .and_then(world_core::Json::as_array)
+                    .is_some(),
+                "Δ 缺键 {key}：{delta1:?}"
+            );
+        }
+        let state_before_gen = save
+            .load_state()
+            .unwrap()
+            .expect("世界状态")
+            .state
+            .canonical_json();
+        let sim_before_gen = sim_after_catch.to_json().to_json_string();
+
+        // 2) generate_variant 只读：前后世界状态与 sim_state JSON 逐字不变；候选文本无变化也不写 Δ。
+        let draft = call(
+            &mut engine,
+            "begin_turn",
+            r#"{"session_id":"w-s5","epoch":1,"player_input":"四处看看"}"#,
+        );
+        let draft_id = draft
+            .get("draft_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        let variant = call(
+            &mut engine,
+            "generate_variant",
+            &format!(
+                r#"{{"session_id":"w-s5","epoch":1,"draft_id":"{draft_id}","raw_response":"海风很轻。"}}"#
+            ),
+        );
+        let variant_id = variant
+            .get("variant_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            save.load_state()
+                .unwrap()
+                .expect("世界状态")
+                .state
+                .canonical_json(),
+            state_before_gen,
+            "generate_variant 不得改世界状态"
+        );
+        assert_eq!(
+            world_sim::load_sim_state(&save)
+                .unwrap()
+                .unwrap()
+                .to_json()
+                .to_json_string(),
+            sim_before_gen,
+            "generate_variant 不得改 sim_state"
+        );
+        let content_hash_before = save.load_state().unwrap().unwrap().state.content_hash();
+        assert!(
+            !state_before_gen.contains("last_delta"),
+            "Δ 不进世界状态/content_hash"
+        );
+
+        // 3) commit_turn：落库前后快照重算的 Δ 与存档 last_delta 逐字一致（FFI 集成金样）。
+        let before_state = save.load_state().unwrap().unwrap().state;
+        let before_body = world_sim::load_sim_state(&save)
+            .unwrap()
+            .unwrap()
+            .body_readout
+            .to_json();
+        call(
+            &mut engine,
+            "commit_turn",
+            &format!(
+                r#"{{"session_id":"w-s5","epoch":1,"draft_id":"{draft_id}","variant_id":"{variant_id}"}}"#
+            ),
+        );
+        let after_state = save.load_state().unwrap().unwrap().state;
+        assert!(
+            after_state.content_hash() != content_hash_before,
+            "commit_turn 正常推进世界状态（rev/tick/生理等）"
+        );
+        assert!(
+            !after_state
+                .to_json()
+                .to_json_string()
+                .contains("last_delta"),
+            "Δ 只进 sim_state，不进世界状态 content_hash"
+        );
+        let sim_after_commit = world_sim::load_sim_state(&save).unwrap().unwrap();
+        let stored = sim_after_commit
+            .last_delta
+            .clone()
+            .expect("commit 后应有 last_delta");
+        let expected = world_rules::turn_delta::TurnDelta::compute(
+            &before_state,
+            &before_body,
+            &after_state,
+            &sim_after_commit.body_readout.to_json(),
+        )
+        .to_json();
+        assert_eq!(
+            stored.to_json_string(),
+            expected.to_json_string(),
+            "同快照重算 Δ 必须逐字一致"
+        );
+        // 记账类事件（commit_turn/apply_patch）不进 events 行。
+        assert!(
+            !stored.to_json_string().contains("commit_turn"),
+            "commit_turn 属记账事件，不应进 Δ events：{stored:?}"
+        );
+        drop(save);
+        remove_dir_best_effort(&root);
+    }
 }
 
 #[cfg(test)]
