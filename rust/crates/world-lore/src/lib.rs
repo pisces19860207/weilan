@@ -10,6 +10,7 @@
 //! - 概率用 `world_rng(seed + turn_id + lore_id/entry_id)` 确定性掷骰；
 //! - Sticky / Cooldown / Delay 映射到计数窗口（只由已提交消息推进，见 `LoreState`）；
 //! - `position` / `depth` 忽略并保留在映射记录/导入报告中；不执行任何脚本或变量宏。
+//! - `group` 仅作界面展示分组保存，不参与检索、递归、概率与包含组；运行期互斥组只认 `inclusion_group`。
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -211,6 +212,8 @@ pub struct LoreEntry {
     pub priority: i64,
     pub content: String,
     pub namespace: Option<String>,
+    /// 界面展示分组（仅展示/编辑/导入映射；不参与运行期逻辑）。
+    pub group: Option<String>,
     pub recursion: Option<Recursion>,
     pub timed: Option<Timed>,
     pub inclusion_group: Option<String>,
@@ -291,6 +294,9 @@ fn entry_to_json(entry: &LoreEntry) -> Json {
     map.insert("content".to_string(), Json::from(entry.content.clone()));
     if let Some(namespace) = &entry.namespace {
         map.insert("namespace".to_string(), Json::from(namespace.clone()));
+    }
+    if let Some(group) = &entry.group {
+        map.insert("group".to_string(), Json::from(group.clone()));
     }
     if let Some(recursion) = &entry.recursion {
         map.insert(
@@ -466,6 +472,21 @@ pub fn parse_lorebook(value: &Json) -> Result<LoreBook, Vec<String>> {
                 None
             }
         };
+        let group = match obj.get("group") {
+            None | Some(Json::Null) => None,
+            Some(Json::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }
+            Some(_) => {
+                errors.push(format!("{prefix}.group 必须是字符串或 null"));
+                None
+            }
+        };
         let recursion = match obj.get("recursion") {
             None => None,
             Some(value) => parse_recursion(value, &prefix, &mut errors),
@@ -528,6 +549,7 @@ pub fn parse_lorebook(value: &Json) -> Result<LoreBook, Vec<String>> {
             "priority",
             "content",
             "namespace",
+            "group",
             "recursion",
             "timed",
             "inclusion_group",
@@ -552,6 +574,7 @@ pub fn parse_lorebook(value: &Json) -> Result<LoreBook, Vec<String>> {
             priority,
             content,
             namespace,
+            group,
             recursion,
             timed,
             inclusion_group,
@@ -1494,6 +1517,46 @@ mod tests {
         assert_eq!(entry.probability, Some(0.65));
         let roundtrip = parse_lorebook(&parsed.to_json()).expect("归一化回读");
         assert_eq!(roundtrip, parsed);
+    }
+
+    #[test]
+    fn display_group_roundtrips_but_never_affects_query() {
+        let without = book(
+            r#"{"lore_id":"lore-group-a","scope":"world","entries":[
+              {"id":"a","keys":["潮汐"],"content":"同一正文","priority":10}
+            ]}"#,
+        );
+        let with_group = book(
+            r#"{"lore_id":"lore-group-a","scope":"world","entries":[
+              {"id":"a","keys":["潮汐"],"content":"同一正文","priority":10,"group":"场景/潮汐"}
+            ]}"#,
+        );
+        assert_eq!(with_group.entries[0].group.as_deref(), Some("场景/潮汐"));
+        let roundtrip = parse_lorebook(&with_group.to_json()).expect("归一化回读");
+        assert_eq!(roundtrip, with_group);
+        let query = LoreQuery {
+            text: "潮汐".to_string(),
+            seed: "seed".to_string(),
+            turn_id: "turn-1".to_string(),
+            ..LoreQuery::default()
+        };
+        let a = query_lore(
+            &[LoreSource {
+                card_id: "card".to_string(),
+                book: without,
+            }],
+            &query,
+            None,
+        );
+        let b = query_lore(
+            &[LoreSource {
+                card_id: "card".to_string(),
+                book: with_group,
+            }],
+            &query,
+            None,
+        );
+        assert_eq!(a, b, "展示分组不得影响 query_lore 匹配、排序或输出");
     }
 
     #[test]

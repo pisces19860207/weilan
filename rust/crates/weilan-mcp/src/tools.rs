@@ -2367,6 +2367,97 @@ mod repair_tests {
     }
 
     #[test]
+    fn lore_group_survives_pack_and_does_not_affect_query_lore() {
+        let dir = crate::util::scratch_dir(&format!(
+            "weilan-mcp-lore-group-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let ws = Workspace::open(&dir).expect("workspace");
+        let router = ToolRouter::new(ws);
+        let ctx = RequestContext::new("test", "127.0.0.1", None);
+        let card = world_core::json::parse_str(
+            r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"分组测试","description":"d"}}"#,
+        )
+        .unwrap();
+        let book = world_core::json::parse_str(
+            r#"{"schema_version":1,"lore_id":"lore-group","scope":"world","entries":[
+              {"id":"g1","keys":["潮汐"],"content":"同展示分组甲","priority":10,"group":"场景/潮汐"},
+              {"id":"g2","keys":["潮汐"],"content":"同展示分组乙","priority":10,"group":"场景/潮汐"},
+              {"id":"plain","keys":["潮汐"],"content":"未分组条目","priority":10}
+            ]}"#,
+        )
+        .unwrap();
+        let create_args = Json::object(vec![
+            ("pack_id", Json::from("lore-group-pack")),
+            ("card", card),
+            ("lorebooks", Json::Array(vec![book])),
+        ]);
+        router
+            .call("create_pack", &create_args, &ctx)
+            .expect("create_pack");
+        let pack_args = Json::object(vec![("pack_id", Json::from("lore-group-pack"))]);
+        let got = router.call("get_pack", &pack_args, &ctx).expect("get_pack");
+        let entries = got
+            .get("pack")
+            .and_then(|p| p.get("lorebooks"))
+            .and_then(Json::as_array)
+            .and_then(|books| books.first())
+            .and_then(|b| b.get("entries"))
+            .and_then(Json::as_array)
+            .expect("保存的世界书条目");
+        assert_eq!(
+            entries[0].get("group").and_then(Json::as_str),
+            Some("场景/潮汐"),
+            "create_pack 必须保留展示分组"
+        );
+        assert!(
+            entries[0].get("inclusion_group").is_none(),
+            "group 不得写入 inclusion_group"
+        );
+        assert!(entries[2].get("group").is_none(), "未分组保持缺失");
+
+        let lint = router
+            .call("lint_worldbook", &pack_args, &ctx)
+            .expect("lint_worldbook");
+        assert!(
+            !lint
+                .get("issues")
+                .and_then(Json::as_array)
+                .map(|items| items
+                    .iter()
+                    .any(|i| i.get("severity").and_then(Json::as_str) == Some("error")))
+                .unwrap_or(false),
+            "带展示分组的世界书不应产生 lint error：{lint:?}"
+        );
+
+        let query_args = Json::object(vec![
+            ("pack_id", Json::from("lore-group-pack")),
+            ("text", Json::from("潮汐")),
+        ]);
+        let queried = router
+            .call("query_lore", &query_args, &ctx)
+            .expect("query_lore");
+        let hit_ids: Vec<&str> = queried
+            .get("hits")
+            .and_then(Json::as_array)
+            .expect("hits")
+            .iter()
+            .filter_map(|h| h.get("entry_id").and_then(Json::as_str))
+            .collect();
+        assert_eq!(
+            hit_ids.len(),
+            3,
+            "同展示分组的条目仍应全部可命中：{hit_ids:?}"
+        );
+        assert!(hit_ids.contains(&"g1") && hit_ids.contains(&"g2") && hit_ids.contains(&"plain"));
+        crate::util::remove_dir_best_effort(&dir);
+    }
+
+    #[test]
     fn warnings_become_actionable_repair_suggestions() {
         let card = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"修复样本","description":"d","extensions":{"tavern_helper":{"scripts":["x"]}}}}"#;
         let pkg = world_card::import_package(card.as_bytes()).unwrap();

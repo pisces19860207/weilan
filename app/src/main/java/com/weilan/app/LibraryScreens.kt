@@ -24,14 +24,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +49,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
+/** 离开世界书页签前的守卫：父级在切换页签时调用，由世界书页先处理未保存的条目编辑。 */
+private fun interface LoreLeaveGuard {
+    fun run(action: () -> Unit)
+}
+
 /** 库的四个分段：角色卡、世界书、提示词、人物都在同一页完成高频微调。 */
 @Composable
 internal fun LibraryScreen(state: WeilanState, onStarted: () -> Unit) {
@@ -56,16 +65,70 @@ internal fun LibraryScreen(state: WeilanState, onStarted: () -> Unit) {
         }
     }
     var section by remember { mutableStateOf("cards") }
+    var leaveLoreGuard by remember { mutableStateOf<LoreLeaveGuard?>(null) }
     LaunchedEffect(Unit) {
         if (state.loreBooks.isEmpty()) state.refreshLorebooks()
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+    val onSectionSelected: (String) -> Unit = { target ->
+        if (target != section) {
+            val guard = if (section == "lore") leaveLoreGuard else null
+            if (guard != null) {
+                guard.run { section = target }
+            } else {
+                section = target
+            }
+        }
+    }
+
+    if (section == "lore") {
+        // 世界书页签自己持有 LazyColumn，不能套在 verticalScroll 里，否则无法懒加载。
+        LorebookTab(
+            state = state,
+            header = {
+                LibraryTopHeader(state, section, onSectionSelected) {
+                    if (!state.busy) picker.launch(arrayOf("*/*"))
+                }
+            },
+            footer = { ImportReportFooter(state) },
+            onRegisterLeaveGuard = { leaveLoreGuard = it },
+        )
+    } else {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+            LibraryTopHeader(state, section, onSectionSelected) {
+                if (!state.busy) picker.launch(arrayOf("*/*"))
+            }
+            when (section) {
+                "cards" -> {
+                    Text(
+                        "点开卡片可改所有字段，保存并收起；「卸载并彻底删除」等于不想玩了，会连同该卡的存档一起删除。",
+                        style = WeilanType.Caption, lineHeight = 17.sp,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                    CardLibraryTab(state, onOpenLore = { section = "lore" }, onStarted = onStarted)
+                }
+                "prompt" -> PromptTab(state)
+                else -> PersonasTab(state)
+            }
+            ImportReportFooter(state)
+        }
+    }
+}
+
+@Composable
+private fun LibraryTopHeader(
+    state: WeilanState,
+    section: String,
+    onSectionSelected: (String) -> Unit,
+    onImport: () -> Unit,
+) {
+    Column {
         Spacer(Modifier.height(8.dp))
         SegmentedTabs(
             listOf("cards" to "角色卡", "lore" to "世界书", "prompt" to "提示词", "personas" to "人物"),
             section,
-        ) { section = it }
+            onSectionSelected,
+        )
         Spacer(Modifier.height(10.dp))
         if (section == "cards" || section == "lore") {
             Row(
@@ -73,38 +136,22 @@ internal fun LibraryScreen(state: WeilanState, onStarted: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SmallButton("＋ 导入卡 / 世界书", enabled = !state.busy) { picker.launch(arrayOf("*/*")) }
+                SmallButton("＋ 导入卡 / 世界书", enabled = !state.busy, onClick = onImport)
                 Text("V2/V3 JSON · PNG 角色卡", style = WeilanType.Caption, modifier = Modifier.weight(1f))
             }
         }
-        when (section) {
-            "cards" -> {
-                Text(
-                    "点开卡片可改所有字段，保存并收起；「卸载并彻底删除」等于不想玩了，会连同该卡的存档一起删除。",
-                    style = WeilanType.Caption, lineHeight = 17.sp,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-                CardLibraryTab(state, onOpenLore = { section = "lore" }, onStarted = onStarted)
-            }
-            "lore" -> {
-                Text(
-                    "条目由微澜按策略筛选后带入，不是整本塞给模型；保存后下一回合生效，不改写已发生事实。",
-                    style = WeilanType.Caption, lineHeight = 17.sp,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-                LorebookTab(state)
-            }
-            "prompt" -> PromptTab(state)
-            else -> PersonasTab(state)
-        }
-        if (state.lastImportReport.isNotBlank()) {
-            SectionTitle("最近导入 / 清理报告")
-            WeilanCard(containerColor = SurfaceMuted) {
-                Text(state.lastImportReport, Modifier.padding(12.dp), fontSize = 12.sp, lineHeight = 18.sp, color = InkSoft)
-            }
-        }
-        Spacer(Modifier.height(28.dp))
     }
+}
+
+@Composable
+private fun ImportReportFooter(state: WeilanState) {
+    if (state.lastImportReport.isNotBlank()) {
+        SectionTitle("最近导入 / 清理报告")
+        WeilanCard(containerColor = SurfaceMuted) {
+            Text(state.lastImportReport, Modifier.padding(12.dp), fontSize = 12.sp, lineHeight = 18.sp, color = InkSoft)
+        }
+    }
+    Spacer(Modifier.height(28.dp))
 }
 
 // ------------------------------ 角色卡 / 世界卡 ------------------------------
@@ -416,9 +463,11 @@ private fun CardEditor(
 
 // ------------------------------ 世界书 ------------------------------
 
-/** 展开世界书时每页渲染的条目数：千条级世界书（如 4K/10K）不能一次性全部 Compose。 */
-private const val LORE_ENTRY_PAGE = 30
+/** 展开世界书时每组每页渲染的条目数：千条级世界书（如 4K/10K）不能一次性全部 Compose。 */
+private const val LORE_ENTRY_PAGE = 20
 private const val LORE_PREVIEW_CHARS = 80
+private const val LORE_UNGROUPED_ID = ""
+private const val LORE_UNGROUPED_LABEL = "未分组"
 
 /**
  * 条目预览：只扫描正文前缀并压缩换行，避免对超大正文做全量 String.replace。
@@ -439,252 +488,648 @@ internal fun lorePreview(content: String, maxChars: Int = LORE_PREVIEW_CHARS): S
     return sb.toString().trim()
 }
 
+internal data class LoreGroupUi(
+    val id: String,
+    val label: String,
+    val entries: List<J.O>,
+    val enabledCount: Int,
+)
+
+internal data class LoreBookUi(
+    val entries: List<J.O>,
+    val enabledCount: Int,
+    val displayName: String,
+    val groups: List<LoreGroupUi>,
+)
+
+private fun loreEntryEnabled(entry: J.O): Boolean = entry.obj("conditions")?.bool("enabled") != false
+
+/** 纯函数：把一本世界书按展示分组 group 折叠成界面缓存模型；空/缺失 group 归入「未分组」。 */
+internal fun buildLoreBookUi(book: J.O): LoreBookUi {
+    val entries = book.listOfObj("entries")
+    val grouped = LinkedHashMap<String, MutableList<J.O>>()
+    entries.forEach { entry ->
+        val groupId = entry.str("group")?.trim().orEmpty()
+        grouped.getOrPut(groupId) { mutableListOf() }.add(entry)
+    }
+    val groups = grouped.map { (id, list) ->
+        LoreGroupUi(
+            id = id,
+            label = if (id == LORE_UNGROUPED_ID) LORE_UNGROUPED_LABEL else id,
+            entries = list,
+            enabledCount = list.count(::loreEntryEnabled),
+        )
+    }
+    val displayName = book.str("name")?.ifBlank { null }
+        ?: book.str("card_name")?.ifBlank { null }
+        ?: book.str("card_id")?.ifBlank { null }
+        ?: "未命名"
+    return LoreBookUi(
+        entries = entries,
+        enabledCount = entries.count(::loreEntryEnabled),
+        displayName = displayName,
+        groups = groups,
+    )
+}
+
+/** 按书缓存派生模型：书对象结构相等（内容没变）时复用同一份读取结果与分组计数。 */
+internal class LoreBookUiCache {
+    private val data = HashMap<String, Pair<J.O, LoreBookUi>>()
+
+    fun get(bookKey: String, book: J.O): LoreBookUi {
+        val hit = data[bookKey]
+        if (hit != null && hit.first == book) return hit.second
+        val built = buildLoreBookUi(book)
+        data[bookKey] = book to built
+        return built
+    }
+}
+
+/** 按分组缓存搜索过滤结果：条目列表身份与搜索词都没变时复用同一份结果。 */
+internal class LoreGroupFilterCache {
+    private data class Hit(val entries: List<J.O>, val query: String, val result: List<J.O>)
+
+    private val data = HashMap<String, Hit>()
+
+    fun filter(cacheKey: String, entries: List<J.O>, query: String): List<J.O> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return entries
+        val hit = data[cacheKey]
+        if (hit != null && hit.entries === entries && hit.query == q) return hit.result
+        val result = entries.filter { e ->
+            val keys = uiStrings(e, "keys") + uiStrings(e, "aliases")
+            (e.str("title") ?: "").lowercase().contains(q) ||
+                (e.str("comment") ?: "").lowercase().contains(q) ||
+                keys.any { it.lowercase().contains(q) }
+        }
+        data[cacheKey] = Hit(entries, q, result)
+        return result
+    }
+}
+
+private data class LoreEditing(
+    val cardId: String,
+    val loreId: String,
+    val entryId: String,
+    val key: String,
+    val draft: LoreEntryDraft,
+)
+
+internal data class LoreDraftSnapshot(
+    val title: String,
+    val comment: String,
+    val group: String,
+    val keysText: String,
+    val aliasesText: String,
+    val secondaryText: String,
+    val logic: String,
+    val content: String,
+    val priority: String,
+    val probability: String,
+    val enabled: Boolean,
+    val constant: Boolean,
+    val recursionOn: Boolean,
+    val recursionHops: String,
+    val sticky: String,
+    val cooldown: String,
+    val delay: String,
+    val inclusionGroup: String,
+)
+
+/**
+ * 世界书条目编辑草稿：校验与保存 patch 只有这一份实现。
+ * 手动保存、切换分组/书/页签前的自动保存都走同一套 validate() + buildPatch()。
+ */
+internal class LoreEntryDraft(entry: J.O) {
+    private val conditions = entry.obj("conditions")
+    private val recursion = entry.obj("recursion")
+    private val timed = entry.obj("timed")
+    val entryId: String = entry.str("id") ?: ""
+    val legacyPosition: String = entry.str("position").orEmpty()
+    val legacyDepth: String = entry.long("depth")?.toString().orEmpty()
+    val legacyRegexKeys: Boolean = entry.bool("regex_keys") == true
+
+    var title by mutableStateOf(entry.str("title") ?: "")
+    var comment by mutableStateOf(entry.str("comment") ?: "")
+    var group by mutableStateOf(entry.str("group")?.trim().orEmpty())
+    var keysText by mutableStateOf(uiStrings(entry, "keys").joinToString("，"))
+    var aliasesText by mutableStateOf(uiStrings(entry, "aliases").joinToString("，"))
+    var secondaryText by mutableStateOf(uiStrings(entry, "keysecondary").joinToString("，"))
+    var logic by mutableStateOf(entry.str("logic") ?: "AND_ANY")
+    var content by mutableStateOf(entry.str("content").orEmpty())
+    var priority by mutableStateOf((entry.long("priority") ?: 0L).toString())
+    var probability by mutableStateOf(
+        entry.num("probability")?.let { (it * 100).roundToInt().toString() } ?: "",
+    )
+    var enabled by mutableStateOf(conditions?.bool("enabled") != false)
+    var constant by mutableStateOf(conditions?.bool("constant") == true)
+    var recursionOn by mutableStateOf(recursion?.bool("enabled") == true)
+    var recursionHops by mutableStateOf((recursion?.long("max_hops") ?: 1L).toString())
+    var sticky by mutableStateOf((timed?.long("sticky") ?: 0L).toString())
+    var cooldown by mutableStateOf((timed?.long("cooldown") ?: 0L).toString())
+    var delay by mutableStateOf((timed?.long("delay") ?: 0L).toString())
+    var inclusionGroup by mutableStateOf(entry.str("inclusion_group") ?: "")
+    var localError by mutableStateOf<String?>(null)
+    var saving by mutableStateOf(false)
+    var showMore by mutableStateOf(false)
+
+    private val initial = snapshot()
+
+    fun snapshot(): LoreDraftSnapshot = LoreDraftSnapshot(
+        title = title,
+        comment = comment,
+        group = group,
+        keysText = keysText,
+        aliasesText = aliasesText,
+        secondaryText = secondaryText,
+        logic = logic,
+        content = content,
+        priority = priority,
+        probability = probability,
+        enabled = enabled,
+        constant = constant,
+        recursionOn = recursionOn,
+        recursionHops = recursionHops,
+        sticky = sticky,
+        cooldown = cooldown,
+        delay = delay,
+        inclusionGroup = inclusionGroup,
+    )
+
+    fun isDirty(): Boolean = snapshot() != initial
+
+    fun validate(): String? {
+        val priorityNumber = priority.trim().toIntOrNull()
+        if (priorityNumber == null || priorityNumber !in -1000..1000) {
+            return "优先级请填写 -1000–1000 的整数"
+        }
+        val probabilityText = probability.trim()
+        val probabilityNumber = if (probabilityText.isEmpty()) null else probabilityText.toIntOrNull()
+        if (probabilityText.isNotEmpty() && (probabilityNumber == null || probabilityNumber !in 0..100)) {
+            return "触发概率请填写 0–100 的整数，或留空"
+        }
+        val hops = recursionHops.trim().toIntOrNull()
+        if (recursionOn && (hops == null || hops !in 0..2)) {
+            return "递归最多跳数请填写 0–2 的整数"
+        }
+        val stickyNumber = sticky.trim().toLongOrNull()
+        val cooldownNumber = cooldown.trim().toLongOrNull()
+        val delayNumber = delay.trim().toLongOrNull()
+        if (listOf(stickyNumber, cooldownNumber, delayNumber).any { it != null && it < 0 }) {
+            return "Sticky / Cooldown / Delay 需为非负整数"
+        }
+        val keys = splitTags(keysText)
+        val aliases = splitTags(aliasesText)
+        if (enabled && !constant && keys.isEmpty() && aliases.isEmpty()) {
+            return "启用且非常驻时，至少填写一个关键词或别名"
+        }
+        if (content.isBlank()) return "条目正文不能为空"
+        return null
+    }
+
+    fun buildPatch(): J.O {
+        val priorityNumber = priority.trim().toIntOrNull() ?: 0
+        val probabilityText = probability.trim()
+        val probabilityNumber = if (probabilityText.isEmpty()) null else probabilityText.toIntOrNull()
+        val hops = recursionHops.trim().toIntOrNull() ?: 1
+        val stickyNumber = sticky.trim().toLongOrNull() ?: 0L
+        val cooldownNumber = cooldown.trim().toLongOrNull() ?: 0L
+        val delayNumber = delay.trim().toLongOrNull() ?: 0L
+        val keys = splitTags(keysText)
+        val aliases = splitTags(aliasesText)
+        val secondary = splitTags(secondaryText)
+        val timedObj = if (listOf(stickyNumber, cooldownNumber, delayNumber).any { it > 0L }) {
+            jObj(
+                "sticky" to jLong(stickyNumber),
+                "cooldown" to jLong(cooldownNumber),
+                "delay" to jLong(delayNumber),
+            )
+        } else J.Null
+        return jObj(
+            "title" to jStr(title.trim()),
+            "comment" to jStr(comment.trim()),
+            "group" to jStr(group.trim()),
+            "keys" to J.A(keys.map { jStr(it) }),
+            "aliases" to J.A(aliases.map { jStr(it) }),
+            "keysecondary" to J.A(secondary.map { jStr(it) }),
+            "logic" to jStr(logic),
+            "content" to jStr(content.trim()),
+            "priority" to jLong(priorityNumber.toLong()),
+            "probability" to if (probabilityNumber == null) J.Null else J.N(probabilityNumber / 100.0),
+            "enabled" to jBool(enabled),
+            "constant" to jBool(constant),
+            "recursion" to if (recursionOn) jObj("enabled" to jBool(true), "max_hops" to jLong(hops.toLong())) else J.Null,
+            "timed" to timedObj,
+            "inclusion_group" to jStr(inclusionGroup.trim()),
+        )
+    }
+}
+
 @Composable
-private fun LorebookTab(state: WeilanState) {
+private fun LorebookTab(
+    state: WeilanState,
+    header: @Composable () -> Unit,
+    footer: @Composable () -> Unit,
+    onRegisterLeaveGuard: (LoreLeaveGuard?) -> Unit,
+) {
     var expandedBook by remember { mutableStateOf<String?>(null) }
+    var expandedGroup by remember { mutableStateOf<String?>(null) }
     var expandedEntry by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<LoreEditing?>(null) }
     var scopeFilter by remember { mutableStateOf("all") }
     var pendingDelete by remember { mutableStateOf<Triple<String, String, String>?>(null) }
-    // 随展开的书重置：每本书默认只渲染前 LORE_ENTRY_PAGE 条。
-    var entryLimit by remember(expandedBook) { mutableStateOf(LORE_ENTRY_PAGE) }
     var entryQuery by remember(expandedBook) { mutableStateOf("") }
+    var groupLimits by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    val bookCache = remember { LoreBookUiCache() }
+    val filterCache = remember { LoreGroupFilterCache() }
 
-    if (state.loreBooks.isEmpty()) {
-        WeilanCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(18.dp)) {
-                Text("还没有世界书", style = WeilanType.RoleName)
-                Text(
-                    "导入带 character_book 的角色卡，或导入独立世界书 JSON 后，这里会按书列出条目。点开任意一条即可改关键词、别名、正文、递归、时效、优先级与概率，也能新增或删除条目。",
-                    style = WeilanType.Body, modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-        }
-        return
-    }
-
-    Notice(
-        "世界书不是状态表。状态由微澜维护；条目按策略筛选后带入，不是整本塞给模型。可增删改。",
-        tone = "teal",
-    )
     var loreScanText by remember(state.loreScanMessages) { mutableStateOf(state.loreScanMessages) }
     var loreBudgetText by remember(state.loreBudgetChars) { mutableStateOf(state.loreBudgetChars) }
-    Spacer(Modifier.height(8.dp))
-    WeilanCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("世界书检索设置（全局）", style = WeilanType.CaptionStrong, color = Ink)
-            Text(
-                "扫描深度：生成候选时用最近多少条消息做关键词召回；单轮注入预算：带入世界的字符上限。",
-                style = WeilanType.Meta, modifier = Modifier.padding(top = 3.dp),
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WeilanField(loreScanText, { loreScanText = it }, "扫描深度（1–20）", Modifier.weight(1f), singleLine = true)
-                WeilanField(loreBudgetText, { loreBudgetText = it }, "单轮预算字符（64–8000）", Modifier.weight(1f), singleLine = true)
-            }
-            Spacer(Modifier.height(8.dp))
-            SmallButton("保存世界书设置", enabled = !state.busy) {
-                state.saveLoreSettings(state.promptProfile?.str("profile_id")?.ifBlank { "default" } ?: "default", loreScanText, loreBudgetText)
-            }
+
+    /** 切换前处理当前条目：没改动直接放行；有改动先校验并等待真实保存结果，成功后才执行 action。 */
+    fun requestTransition(action: () -> Unit) {
+        val current = editing
+        val draft = current?.draft
+        if (current == null || draft == null) {
+            action()
+            return
         }
+        if (draft.saving) return
+        if (!draft.isDirty()) {
+            editing = null
+            expandedEntry = null
+            action()
+            return
+        }
+        val validation = draft.validate()
+        if (validation != null) {
+            draft.localError = validation
+            return
+        }
+        draft.localError = null
+        draft.saving = true
+        state.saveLoreEntry(
+            current.cardId,
+            current.loreId,
+            current.entryId,
+            draft.buildPatch(),
+            onResult = { failure ->
+                draft.saving = false
+                if (failure != null) {
+                    draft.localError = "保存失败：$failure"
+                } else {
+                    editing = null
+                    expandedEntry = null
+                    action()
+                }
+            },
+        )
     }
-    Spacer(Modifier.height(8.dp))
-    PillTabs(
-        listOf(
-            "all" to "全部",
-            "character" to "随卡",
-            "session" to "本段故事",
-            "global" to "全局",
-            "persona" to "人物",
-        ),
-        scopeFilter,
-    ) { scopeFilter = it }
-    val visibleBooks = state.loreBooks.filter { book ->
-        scopeFilter == "all" || (book.str("scope") ?: "character") == scopeFilter
+
+    val latestRequest = rememberUpdatedState<((() -> Unit) -> Unit)>({ action -> requestTransition(action) })
+    val latestRegister = rememberUpdatedState(onRegisterLeaveGuard)
+    DisposableEffect(Unit) {
+        latestRegister.value(LoreLeaveGuard { action -> latestRequest.value(action) })
+        onDispose { latestRegister.value(null) }
     }
-    if (visibleBooks.isEmpty()) {
-        Notice("这个作用域下还没有世界书。")
-    }
-    visibleBooks.forEach { book ->
-        val cardId = book.str("card_id") ?: ""
-        val loreId = book.str("lore_id") ?: ""
-        val bookKey = "$cardId|$loreId"
-        val entries = book.listOfObj("entries")
-        val open = expandedBook == bookKey
-        val cardName = book.str("name")?.ifBlank { null } ?: book.str("card_name")?.ifBlank { null } ?: book.str("card_id")?.ifBlank { null } ?: "未命名"
-        val enabledCount = entries.count { it.obj("conditions")?.bool("enabled") != false }
-        WeilanCard(
-            Modifier.fillMaxWidth().padding(vertical = 5.dp),
-            borderColor = if (open) Color(0xFFB8CFC7) else Line,
-        ) {
-            Column {
-                Row(
-                    Modifier.fillMaxWidth().clickable {
-                        expandedBook = if (open) null else bookKey
-                        expandedEntry = null
-                    }.padding(13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Sand),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("书", fontFamily = WeilanSerif, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink) }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(cardName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        item(key = "library-header") { header() }
+        item(key = "lore-intro") {
+            Text(
+                "条目由微澜按策略筛选后带入，不是整本塞给模型；保存后下一回合生效，不改写已发生事实。",
+                style = WeilanType.Caption, lineHeight = 17.sp,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        if (state.loreBooks.isEmpty()) {
+            item(key = "lore-empty") {
+                WeilanCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp)) {
+                        Text("还没有世界书", style = WeilanType.RoleName)
                         Text(
-                            "${loreScopeLabel(book.str("scope"))} · ${entries.size} 个条目 · 启用 $enabledCount 个 · 点开微调",
-                            style = WeilanType.Meta, modifier = Modifier.padding(top = 3.dp),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            "导入带 character_book 的角色卡，或导入独立世界书 JSON 后，这里会按书列出条目。点开任意一条即可改关键词、别名、正文、递归、时效、优先级与概率，也能新增或删除条目。",
+                            style = WeilanType.Body, modifier = Modifier.padding(top = 6.dp),
                         )
                     }
-                    MetaChip(if (open) "收起" else "展开", active = open)
                 }
-                if (open) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("条目", style = WeilanType.CaptionStrong, modifier = Modifier.weight(1f))
-                            SmallButton("＋ 添加条目", enabled = !state.busy) {
-                                val newId = "entry_${System.currentTimeMillis().toString(36)}"
-                                state.createLoreEntry(
-                                    cardId, loreId,
-                                    jObj(
-                                        "id" to jStr(newId),
-                                        "title" to jStr("新条目"),
-                                        "keys" to J.A(emptyList()),
-                                        "content" to jStr("（在这里写下微澜需要记住的设定，保存后下一回合生效）"),
-                                        "priority" to jLong(0),
-                                    ),
-                                ) {
-                                    expandedBook = bookKey
-                                    expandedEntry = "$bookKey|$newId"
-                                }
+            }
+        } else {
+            item(key = "lore-notice") {
+                Notice(
+                    "世界书不是状态表。状态由微澜维护；条目按策略筛选后带入，不是整本塞给模型。可增删改。",
+                    tone = "teal",
+                )
+            }
+            item(key = "lore-settings") {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    WeilanCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("世界书检索设置（全局）", style = WeilanType.CaptionStrong, color = Ink)
+                            Text(
+                                "扫描深度：生成候选时用最近多少条消息做关键词召回；单轮注入预算：带入世界的字符上限。",
+                                style = WeilanType.Meta, modifier = Modifier.padding(top = 3.dp),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WeilanField(loreScanText, { loreScanText = it }, "扫描深度（1–20）", Modifier.weight(1f), singleLine = true)
+                                WeilanField(loreBudgetText, { loreBudgetText = it }, "单轮预算字符（64–8000）", Modifier.weight(1f), singleLine = true)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            SmallButton("保存世界书设置", enabled = !state.busy) {
+                                state.saveLoreSettings(state.promptProfile?.str("profile_id")?.ifBlank { "default" } ?: "default", loreScanText, loreBudgetText)
                             }
                         }
-                        WeilanField(
-                            value = entryQuery,
-                            onChange = { entryQuery = it },
-                            label = "",
-                            singleLine = true,
-                            placeholder = "筛选条目（标题 / 关键词 / 别名）",
-                        )
-                        val filteredEntries = remember(entries, entryQuery) {
-                            val q = entryQuery.trim().lowercase()
-                            if (q.isEmpty()) entries else entries.filter { e ->
-                                val keys = uiStrings(e, "keys") + uiStrings(e, "aliases")
-                                (e.str("title") ?: "").lowercase().contains(q) ||
-                                    (e.str("comment") ?: "").lowercase().contains(q) ||
-                                    keys.any { it.lowercase().contains(q) }
-                            }
-                        }
-                        // 刚新增/正在编辑的条目如果排在分页之外，自动把分页扩到它所在的位置。
-                        val expandedIndex = if (entryQuery.isBlank()) {
-                            entries.indexOfFirst { "$bookKey|${it.str("id") ?: ""}" == expandedEntry }
-                        } else {
-                            -1
-                        }
-                        val shownLimit = if (expandedIndex >= 0) maxOf(entryLimit, expandedIndex + 1) else entryLimit
-                        val shownEntries = filteredEntries.take(shownLimit)
-                        if (filteredEntries.isEmpty()) {
-                            Notice(if (entryQuery.isBlank()) "这本世界书暂无条目。" else "没有匹配「${entryQuery.trim()}」的条目。")
-                        }
-                        shownEntries.forEachIndexed { index, entry ->
-                            val entryId = entry.str("id") ?: ""
-                            val entryKey = "$bookKey|$entryId"
-                            val entryOpen = expandedEntry == entryKey
-                            val conditions = entry.obj("conditions")
-                            val enabled = conditions?.bool("enabled") != false
-                            val constant = conditions?.bool("constant") == true
-                            val timed = entry.obj("timed")
-                            val recursion = entry.obj("recursion")
-                            val keys = uiStrings(entry, "keys") + uiStrings(entry, "aliases")
-                            val title = entry.str("title")?.ifBlank { null }
-                                ?: entry.str("comment")?.ifBlank { null }
-                                ?: "条目 ${index + 1}"
-                            val content = entry.str("content").orEmpty()
-                            val preview = lorePreview(content)
-                            val priority = entry.long("priority") ?: 0L
-                            val probability = entry.num("probability")?.let { "${(it * 100).roundToInt()}%" } ?: "100%"
-                            val summary = buildString {
-                                append(if (!enabled) "禁用" else if (constant) "固定带入" else "关键词命中")
-                                append(" · 优先级 $priority · 概率 $probability")
-                                if (recursion?.bool("enabled") == true) append(" · 递归")
-                                if (timed != null) append(" · 时效")
-                            }
-                            if (entryOpen) {
-                                val shape = RoundedCornerShape(14.dp)
-                                Column(
-                                    Modifier.fillMaxWidth().clip(shape).background(Paper)
-                                        .border(1.dp, Color(0xFFB8CFC7), shape),
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth().clickable { expandedEntry = null }.padding(11.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(summary, style = WeilanType.Meta, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Text(
-                                            "删除", color = Clay, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.clickable { pendingDelete = Triple(cardId, loreId, entryId) }.padding(7.dp),
-                                        )
-                                        MetaChip(if (enabled) "启用" else "停用", active = enabled, warn = !enabled)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            item(key = "lore-scope") {
+                PillTabs(
+                    listOf(
+                        "all" to "全部",
+                        "character" to "随卡",
+                        "session" to "本段故事",
+                        "global" to "全局",
+                        "persona" to "人物",
+                    ),
+                    scopeFilter,
+                ) { target -> requestTransition { scopeFilter = target } }
+            }
+            val visibleBooks = state.loreBooks.filter { book ->
+                scopeFilter == "all" || (book.str("scope") ?: "character") == scopeFilter
+            }
+            if (visibleBooks.isEmpty()) {
+                item(key = "lore-empty-scope") { Notice("这个作用域下还没有世界书。") }
+            }
+            visibleBooks.forEach { book ->
+                val cardId = book.str("card_id") ?: ""
+                val loreId = book.str("lore_id") ?: ""
+                val bookKey = "$cardId|$loreId"
+                val bookUi = bookCache.get(bookKey, book)
+                val open = expandedBook == bookKey
+                item(key = "book|$bookKey") {
+                    WeilanCard(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        borderColor = if (open) Color(0xFFB8CFC7) else Line,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                requestTransition {
+                                    if (open) {
+                                        expandedBook = null
+                                        expandedGroup = null
+                                    } else {
+                                        expandedBook = bookKey
+                                        expandedGroup = null
+                                        groupLimits = emptyMap()
                                     }
-                                    Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
-                                    LoreEntryEditor(
-                                        state = state,
-                                        cardId = cardId,
-                                        loreId = loreId,
-                                        entry = entry,
-                                        onClose = { expandedEntry = null },
-                                        onDelete = { pendingDelete = Triple(cardId, loreId, entryId) },
-                                    )
                                 }
-                            } else {
-                                val shape = RoundedCornerShape(12.dp)
+                            }.padding(13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Sand),
+                                contentAlignment = Alignment.Center,
+                            ) { Text("书", fontFamily = WeilanSerif, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink) }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(bookUi.displayName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${loreScopeLabel(book.str("scope"))} · ${bookUi.entries.size} 个条目 · 启用 ${bookUi.enabledCount} 个 · 点开微调",
+                                    style = WeilanType.Meta, modifier = Modifier.padding(top = 3.dp),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            MetaChip(if (open) "收起" else "展开", active = open)
+                        }
+                    }
+                }
+                if (!open) return@forEach
+
+                item(key = "toolbar|$bookKey") {
+                    WeilanCard(Modifier.fillMaxWidth().padding(vertical = 3.dp), containerColor = SurfaceMuted) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("条目", style = WeilanType.CaptionStrong, modifier = Modifier.weight(1f))
+                                SmallButton("＋ 添加条目", enabled = !state.busy) {
+                                    if (!state.busy) {
+                                        requestTransition {
+                                            val newId = "entry_${System.currentTimeMillis().toString(36)}"
+                                            val newEntry = jObj(
+                                                "id" to jStr(newId),
+                                                "title" to jStr("新条目"),
+                                                "keys" to J.A(emptyList()),
+                                                "content" to jStr("（在这里写下微澜需要记住的设定，保存后下一回合生效）"),
+                                                "priority" to jLong(0),
+                                            )
+                                            state.createLoreEntry(cardId, loreId, newEntry) {
+                                                val newKey = "$bookKey|$LORE_UNGROUPED_ID|$newId"
+                                                expandedBook = bookKey
+                                                expandedGroup = "$bookKey|$LORE_UNGROUPED_ID"
+                                                expandedEntry = newKey
+                                                editing = LoreEditing(cardId, loreId, newId, newKey, LoreEntryDraft(newEntry))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            WeilanField(
+                                value = entryQuery,
+                                onChange = { entryQuery = it },
+                                label = "",
+                                singleLine = true,
+                                placeholder = "筛选条目（标题 / 关键词 / 别名）",
+                            )
+                        }
+                    }
+                }
+
+                val searching = entryQuery.isNotBlank()
+                if (!searching && bookUi.entries.isEmpty()) {
+                    item(key = "no-entry|$bookKey") { Notice("这本世界书暂无条目。") }
+                }
+                var totalMatches = 0
+                bookUi.groups.forEach { group ->
+                    val filtered = filterCache.filter("$bookKey|${group.id}", group.entries, entryQuery)
+                    if (searching && filtered.isEmpty()) return@forEach
+                    if (searching) totalMatches += filtered.size
+                    val groupKey = "$bookKey|${group.id}"
+                    val groupOpen = searching || expandedGroup == groupKey
+                    item(key = "group|$bookKey|${group.id}") {
+                        WeilanCard(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            containerColor = if (groupOpen) Paper else SurfaceMuted,
+                            borderColor = if (groupOpen) Color(0xFFB8CFC7) else LineSoft,
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable(enabled = !searching) {
+                                    requestTransition {
+                                        expandedGroup = if (expandedGroup == groupKey) null else groupKey
+                                    }
+                                }.padding(horizontal = 11.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        group.label,
+                                        fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Ink,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val countText = buildString {
+                                        append("${group.entries.size} 条 · 启用 ${group.enabledCount} 条")
+                                        if (searching) append(" · 匹配 ${filtered.size} 条")
+                                    }
+                                    Text(countText, style = WeilanType.Meta, modifier = Modifier.padding(top = 2.dp))
+                                }
+                                MetaChip(
+                                    when {
+                                        searching -> "匹配 ${filtered.size}"
+                                        groupOpen -> "收起"
+                                        else -> "展开"
+                                    },
+                                    active = groupOpen,
+                                )
+                            }
+                        }
+                    }
+                    if (!groupOpen) return@forEach
+
+                    val limitKey = "$bookKey|${group.id}|${entryQuery.trim().lowercase()}"
+                    val storedLimit = groupLimits[limitKey] ?: LORE_ENTRY_PAGE
+                    // 刚新增/正在编辑的条目如果排在分页之外，只自动扩到它所在的位置，其余仍手动分页。
+                    val expandedIndex = if (!searching) {
+                        filtered.indexOfFirst { "$bookKey|${group.id}|${it.str("id") ?: ""}" == expandedEntry }
+                    } else {
+                        -1
+                    }
+                    val shownLimit = if (expandedIndex >= 0) maxOf(storedLimit, expandedIndex + 1) else storedLimit
+                    val shownEntries = filtered.take(shownLimit)
+                    itemsIndexed(
+                        items = shownEntries,
+                        key = { _, entry -> "$bookKey|${group.id}|${entry.str("id") ?: ""}" },
+                    ) { index, entry ->
+                        val entryId = entry.str("id") ?: ""
+                        val entryKey = "$bookKey|${group.id}|$entryId"
+                        val editingNow = editing
+                        val entryOpen = expandedEntry == entryKey && editingNow?.key == entryKey
+                        val conditions = entry.obj("conditions")
+                        val enabled = conditions?.bool("enabled") != false
+                        val constant = conditions?.bool("constant") == true
+                        val timed = entry.obj("timed")
+                        val recursion = entry.obj("recursion")
+                        val keys = uiStrings(entry, "keys") + uiStrings(entry, "aliases")
+                        val title = entry.str("title")?.ifBlank { null }
+                            ?: entry.str("comment")?.ifBlank { null }
+                            ?: "条目 ${index + 1}"
+                        val content = entry.str("content").orEmpty()
+                        val preview = lorePreview(content)
+                        val priority = entry.long("priority") ?: 0L
+                        val probability = entry.num("probability")?.let { "${(it * 100).roundToInt()}%" } ?: "100%"
+                        val summary = buildString {
+                            append(if (!enabled) "禁用" else if (constant) "固定带入" else "关键词命中")
+                            append(" · 优先级 $priority · 概率 $probability")
+                            if (recursion?.bool("enabled") == true) append(" · 递归")
+                            if (timed != null) append(" · 时效")
+                        }
+                        if (entryOpen) {
+                            val shape = RoundedCornerShape(14.dp)
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(shape).background(Paper)
+                                    .border(1.dp, Color(0xFFB8CFC7), shape),
+                            ) {
                                 Row(
-                                    Modifier.fillMaxWidth().clip(shape).background(Surface)
-                                        .border(1.dp, LineSoft, shape)
-                                        .clickable { expandedEntry = entryKey }
-                                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                                    Modifier.fillMaxWidth().clickable {
+                                        requestTransition {
+                                            editing = null
+                                            expandedEntry = null
+                                        }
+                                    }.padding(11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        val sub = listOfNotNull(
-                                            if (!enabled) "禁用" else if (constant) "固定带入" else "关键词命中",
-                                            if (keys.isNotEmpty()) "「${keys.take(3).joinToString("」「")}」" else null,
-                                        ).joinToString(" · ")
-                                        Text(
-                                            sub, style = WeilanType.Meta,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(top = 2.dp),
-                                        )
-                                        if (preview.isNotEmpty()) {
-                                            Text(
-                                                preview, fontSize = 11.sp, color = Muted,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(top = 3.dp),
-                                            )
-                                        }
+                                        Text(summary, style = WeilanType.Meta, modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "删除", color = Clay, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable { pendingDelete = Triple(cardId, loreId, entryId) }.padding(7.dp),
+                                    )
                                     MetaChip(if (enabled) "启用" else "停用", active = enabled, warn = !enabled)
                                 }
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
+                                LoreEntryEditor(
+                                    state = state,
+                                    editing = editingNow!!,
+                                    onClose = {
+                                        editing = null
+                                        expandedEntry = null
+                                    },
+                                    onDelete = { pendingDelete = Triple(cardId, loreId, entryId) },
+                                )
+                            }
+                        } else {
+                            val shape = RoundedCornerShape(12.dp)
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(shape).background(Surface)
+                                    .border(1.dp, LineSoft, shape)
+                                    .clickable {
+                                        requestTransition {
+                                            val draft = LoreEntryDraft(entry)
+                                            val key = "$bookKey|${group.id}|$entryId"
+                                            expandedEntry = key
+                                            editing = LoreEditing(cardId, loreId, entryId, key, draft)
+                                        }
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val sub = listOfNotNull(
+                                        if (!enabled) "禁用" else if (constant) "固定带入" else "关键词命中",
+                                        if (keys.isNotEmpty()) "「${keys.take(3).joinToString("」「")}」" else null,
+                                    ).joinToString(" · ")
+                                    Text(
+                                        sub, style = WeilanType.Meta,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                    if (preview.isNotEmpty()) {
+                                        Text(
+                                            preview, fontSize = 11.sp, color = Muted,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 3.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                MetaChip(if (enabled) "启用" else "停用", active = enabled, warn = !enabled)
                             }
                         }
-                        if (filteredEntries.size > shownEntries.size) {
-                            val remaining = filteredEntries.size - shownEntries.size
-                            SmallButton("再显示 ${minOf(LORE_ENTRY_PAGE, remaining)} 条（已显示 ${shownEntries.size}/${filteredEntries.size}）") {
-                                entryLimit = shownEntries.size + LORE_ENTRY_PAGE
+                    }
+                    if (filtered.size > shownEntries.size) {
+                        val remaining = filtered.size - shownEntries.size
+                        item(key = "more|$bookKey|${group.id}") {
+                            Column(Modifier.padding(vertical = 4.dp)) {
+                                SmallButton("再显示 ${minOf(LORE_ENTRY_PAGE, remaining)} 条（已显示 ${shownEntries.size}/${filtered.size}）") {
+                                    groupLimits = groupLimits + (limitKey to shownEntries.size + LORE_ENTRY_PAGE)
+                                }
                             }
                         }
                     }
                 }
+                if (searching && totalMatches == 0) {
+                    item(key = "no-match|$bookKey") {
+                        Notice("没有匹配「${entryQuery.trim()}」的条目。")
+                    }
+                }
             }
         }
+        item(key = "library-footer") { footer() }
     }
+
     pendingDelete?.let { (cid, lid, eid) ->
         ConfirmDialog(
             title = "删除这条世界书条目？",
@@ -693,6 +1138,7 @@ private fun LorebookTab(state: WeilanState) {
             destructive = true,
             onConfirm = {
                 pendingDelete = null
+                editing = null
                 expandedEntry = null
                 state.deleteLoreEntry(cid, lid, eid)
             },
@@ -704,51 +1150,29 @@ private fun LorebookTab(state: WeilanState) {
 @Composable
 private fun LoreEntryEditor(
     state: WeilanState,
-    cardId: String,
-    loreId: String,
-    entry: J.O,
+    editing: LoreEditing,
     onClose: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val entryId = entry.str("id") ?: ""
-    val conditions = entry.obj("conditions")
-    val recursion = entry.obj("recursion")
-    val timed = entry.obj("timed")
-    var title by remember(entry) { mutableStateOf(entry.str("title") ?: "") }
-    var comment by remember(entry) { mutableStateOf(entry.str("comment") ?: "") }
-    var keysText by remember(entry) { mutableStateOf(uiStrings(entry, "keys").joinToString("，")) }
-    var aliasesText by remember(entry) { mutableStateOf(uiStrings(entry, "aliases").joinToString("，")) }
-    var secondaryText by remember(entry) { mutableStateOf(uiStrings(entry, "keysecondary").joinToString("，")) }
-    var logic by remember(entry) { mutableStateOf(entry.str("logic") ?: "AND_ANY") }
-    var content by remember(entry) { mutableStateOf(entry.str("content").orEmpty()) }
-    var priority by remember(entry) { mutableStateOf((entry.long("priority") ?: 0L).toString()) }
-    var probability by remember(entry) {
-        mutableStateOf(entry.num("probability")?.let { (it * 100).roundToInt().toString() } ?: "")
-    }
-    var enabled by remember(entry) { mutableStateOf(conditions?.bool("enabled") != false) }
-    var constant by remember(entry) { mutableStateOf(conditions?.bool("constant") == true) }
-    var recursionOn by remember(entry) { mutableStateOf(recursion?.bool("enabled") == true) }
-    var recursionHops by remember(entry) { mutableStateOf((recursion?.long("max_hops") ?: 1L).toString()) }
-    var sticky by remember(entry) { mutableStateOf((timed?.long("sticky") ?: 0L).toString()) }
-    var cooldown by remember(entry) { mutableStateOf((timed?.long("cooldown") ?: 0L).toString()) }
-    var delay by remember(entry) { mutableStateOf((timed?.long("delay") ?: 0L).toString()) }
-    var inclusionGroup by remember(entry) { mutableStateOf(entry.str("inclusion_group") ?: "") }
-    val legacyPosition = remember(entry) { entry.str("position").orEmpty() }
-    val legacyDepth = remember(entry) { entry.long("depth")?.toString().orEmpty() }
-    val legacyRegexKeys = remember(entry) { entry.bool("regex_keys") == true }
-    var localError by remember(entry) { mutableStateOf<String?>(null) }
-    var showMore by remember(entry) { mutableStateOf(false) }
-
+    val draft = editing.draft
     Column(Modifier.padding(12.dp)) {
         Text("编辑条目", style = WeilanType.UiTitleSmall, color = Teal)
-        Text("entry_id：$entryId", style = WeilanType.Meta, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
+        Text("entry_id：${editing.entryId}", style = WeilanType.Meta, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WeilanField(title, { title = it }, "标题", Modifier.weight(1f), singleLine = true, placeholder = "留空则显示条目编号")
-            WeilanField(comment, { comment = it }, "备注", Modifier.weight(1f), singleLine = true, placeholder = "可选")
+            WeilanField(draft.title, { draft.title = it }, "标题", Modifier.weight(1f), singleLine = true, placeholder = "留空则显示条目编号")
+            WeilanField(draft.comment, { draft.comment = it }, "备注", Modifier.weight(1f), singleLine = true, placeholder = "可选")
         }
         Spacer(Modifier.height(8.dp))
-        WeilanField(keysText, { keysText = it }, "触发关键词（逗号分隔）", singleLine = true, placeholder = "例如：微澜，墨滴，书页")
-        val keyPreview = splitTags(keysText)
+        WeilanField(
+            draft.group,
+            { draft.group = it },
+            "分组（仅展示，留空归入「未分组」）",
+            singleLine = true,
+            placeholder = "例如：场景 / 人物 / 规则",
+        )
+        Spacer(Modifier.height(8.dp))
+        WeilanField(draft.keysText, { draft.keysText = it }, "触发关键词（逗号分隔）", singleLine = true, placeholder = "例如：微澜，墨滴，书页")
+        val keyPreview = splitTags(draft.keysText)
         if (keyPreview.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState()),
@@ -765,22 +1189,22 @@ private fun LoreEntryEditor(
             }
         }
         Spacer(Modifier.height(8.dp))
-        WeilanField(content, { content = it }, "条目正文", minLines = 5, maxLines = 10)
+        WeilanField(draft.content, { draft.content = it }, "条目正文", minLines = 5, maxLines = 10)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WeilanField(priority, { priority = it }, "优先级", Modifier.weight(1f), singleLine = true, placeholder = "-1000–1000")
-            WeilanField(probability, { probability = it }, "触发概率 %", Modifier.weight(1f), singleLine = true, placeholder = "留空=100%")
+            WeilanField(draft.priority, { draft.priority = it }, "优先级", Modifier.weight(1f), singleLine = true, placeholder = "-1000–1000")
+            WeilanField(draft.probability, { draft.probability = it }, "触发概率 %", Modifier.weight(1f), singleLine = true, placeholder = "留空=100%")
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            SmallButton(if (enabled) "启用：开" else "启用：关", selected = enabled) { enabled = !enabled }
-            SmallButton(if (constant) "固定带入：开" else "固定带入：关", selected = constant) { constant = !constant }
+            SmallButton(if (draft.enabled) "启用：开" else "启用：关", selected = draft.enabled) { draft.enabled = !draft.enabled }
+            SmallButton(if (draft.constant) "固定带入：开" else "固定带入：关", selected = draft.constant) { draft.constant = !draft.constant }
         }
         Spacer(Modifier.height(8.dp))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Paper)
                 .border(1.dp, Line, RoundedCornerShape(11.dp))
-                .clickable { showMore = !showMore }
+                .clickable { draft.showMore = !draft.showMore }
                 .padding(horizontal = 9.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -789,117 +1213,75 @@ private fun LoreEntryEditor(
                 fontSize = 11.sp, color = InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(if (showMore) "收起" else "展开 ›", color = Teal, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (draft.showMore) "收起" else "展开 ›", color = Teal, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
-        if (showMore) {
+        if (draft.showMore) {
             Spacer(Modifier.height(8.dp))
-            WeilanField(aliasesText, { aliasesText = it }, "别名（逗号分隔）", singleLine = true)
+            WeilanField(draft.aliasesText, { draft.aliasesText = it }, "别名（逗号分隔）", singleLine = true)
             Spacer(Modifier.height(8.dp))
-            WeilanField(secondaryText, { secondaryText = it }, "次级词（逗号分隔，留空=不启用）", singleLine = true)
+            WeilanField(draft.secondaryText, { draft.secondaryText = it }, "次级词（逗号分隔，留空=不启用）", singleLine = true)
             Spacer(Modifier.height(6.dp))
             Text("次级词逻辑", style = WeilanType.Caption)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmallButton("任一命中（AND_ANY）", selected = logic == "AND_ANY") { logic = "AND_ANY" }
-                SmallButton("全部命中（AND_ALL）", selected = logic == "AND_ALL") { logic = "AND_ALL" }
-                SmallButton("全部未命中（NOT_ANY）", selected = logic == "NOT_ANY") { logic = "NOT_ANY" }
+                SmallButton("任一命中（AND_ANY）", selected = draft.logic == "AND_ANY") { draft.logic = "AND_ANY" }
+                SmallButton("全部命中（AND_ALL）", selected = draft.logic == "AND_ALL") { draft.logic = "AND_ALL" }
+                SmallButton("全部未命中（NOT_ANY）", selected = draft.logic == "NOT_ANY") { draft.logic = "NOT_ANY" }
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WeilanField(inclusionGroup, { inclusionGroup = it }, "包含组", Modifier.weight(1f), singleLine = true, placeholder = "同组只取优先级最高")
+                WeilanField(draft.inclusionGroup, { draft.inclusionGroup = it }, "包含组", Modifier.weight(1f), singleLine = true, placeholder = "同组只取优先级最高")
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "插入位置：${legacyPosition.ifBlank { "默认" }} · 深度：${legacyDepth.ifBlank { "默认" }}（v1 不生效，兼容保留）",
+                "插入位置：${draft.legacyPosition.ifBlank { "默认" }} · 深度：${draft.legacyDepth.ifBlank { "默认" }}（v1 不生效，兼容保留）",
                 style = WeilanType.Meta, color = Muted,
             )
             Text(
-                "正则关键词：${if (legacyRegexKeys) "原条目标记为正则，v1 不支持，导入时记为忽略" else "v1 不支持（兼容保留）"}",
+                "正则关键词：${if (draft.legacyRegexKeys) "原条目标记为正则，v1 不支持，导入时记为忽略" else "v1 不支持（兼容保留）"}",
                 style = WeilanType.Meta, color = Muted, modifier = Modifier.padding(top = 2.dp),
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmallButton(if (recursionOn) "递归：开" else "递归：关", selected = recursionOn) { recursionOn = !recursionOn }
+                SmallButton(if (draft.recursionOn) "递归：开" else "递归：关", selected = draft.recursionOn) { draft.recursionOn = !draft.recursionOn }
             }
-            if (recursionOn) {
+            if (draft.recursionOn) {
                 Spacer(Modifier.height(8.dp))
-                WeilanField(recursionHops, { recursionHops = it }, "最多跳数（0–2）", Modifier.width(120.dp), singleLine = true)
+                WeilanField(draft.recursionHops, { draft.recursionHops = it }, "最多跳数（0–2）", Modifier.width(120.dp), singleLine = true)
             }
             Spacer(Modifier.height(8.dp))
             Text("时效窗口（按已提交消息数计；0 表示不限制）", style = WeilanType.Caption)
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                WeilanField(sticky, { sticky = it }, "Sticky", Modifier.weight(1f), singleLine = true)
-                WeilanField(cooldown, { cooldown = it }, "Cooldown", Modifier.weight(1f), singleLine = true)
-                WeilanField(delay, { delay = it }, "Delay", Modifier.weight(1f), singleLine = true)
+                WeilanField(draft.sticky, { draft.sticky = it }, "Sticky", Modifier.weight(1f), singleLine = true)
+                WeilanField(draft.cooldown, { draft.cooldown = it }, "Cooldown", Modifier.weight(1f), singleLine = true)
+                WeilanField(draft.delay, { draft.delay = it }, "Delay", Modifier.weight(1f), singleLine = true)
             }
         }
-        localError?.let {
+        draft.localError?.let {
             Text(it, color = ErrorInk, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             SecondaryButton("取消", modifier = Modifier.weight(1f), onClick = onClose)
-            PrimaryButton("保存并收起", enabled = !state.busy, modifier = Modifier.weight(1.5f), onClick = {
-                val priorityNumber = priority.trim().toIntOrNull()
-                if (priorityNumber == null || priorityNumber !in -1000..1000) {
-                    localError = "优先级请填写 -1000–1000 的整数"
+            PrimaryButton("保存并收起", enabled = !state.busy && !draft.saving, modifier = Modifier.weight(1.5f), onClick = {
+                val validation = draft.validate()
+                if (validation != null) {
+                    draft.localError = validation
                     return@PrimaryButton
                 }
-                val probabilityText = probability.trim()
-                val probabilityNumber = if (probabilityText.isEmpty()) null else probabilityText.toIntOrNull()
-                if (probabilityText.isNotEmpty() && (probabilityNumber == null || probabilityNumber !in 0..100)) {
-                    localError = "触发概率请填写 0–100 的整数，或留空"
-                    return@PrimaryButton
-                }
-                val hops = recursionHops.trim().toIntOrNull()
-                if (recursionOn && (hops == null || hops !in 0..2)) {
-                    localError = "递归最多跳数请填写 0–2 的整数"
-                    return@PrimaryButton
-                }
-                val stickyNumber = sticky.trim().toLongOrNull()
-                val cooldownNumber = cooldown.trim().toLongOrNull()
-                val delayNumber = delay.trim().toLongOrNull()
-                if (listOf(stickyNumber, cooldownNumber, delayNumber).any { it != null && it < 0 }) {
-                    localError = "Sticky / Cooldown / Delay 需为非负整数"
-                    return@PrimaryButton
-                }
-                val keys = splitTags(keysText)
-                val aliases = splitTags(aliasesText)
-                val secondary = splitTags(secondaryText)
-                if (enabled && !constant && keys.isEmpty() && aliases.isEmpty()) {
-                    localError = "启用且非常驻时，至少填写一个关键词或别名"
-                    return@PrimaryButton
-                }
-                if (content.isBlank()) {
-                    localError = "条目正文不能为空"
-                    return@PrimaryButton
-                }
-                localError = null
-                val timedObj = if (listOfNotNull(stickyNumber, cooldownNumber, delayNumber).any { it > 0L }) {
-                    jObj(
-                        "sticky" to jLong(stickyNumber ?: 0L),
-                        "cooldown" to jLong(cooldownNumber ?: 0L),
-                        "delay" to jLong(delayNumber ?: 0L),
-                    )
-                } else J.Null
-                val patch = jObj(
-                    "title" to jStr(title.trim()),
-                    "comment" to jStr(comment.trim()),
-                    "keys" to J.A(keys.map { jStr(it) }),
-                    "aliases" to J.A(aliases.map { jStr(it) }),
-                    "keysecondary" to J.A(secondary.map { jStr(it) }),
-                    "logic" to jStr(logic),
-                    "content" to jStr(content.trim()),
-                    "priority" to jLong(priorityNumber.toLong()),
-                    "probability" to if (probabilityNumber == null) J.Null else J.N(probabilityNumber / 100.0),
-                    "enabled" to jBool(enabled),
-                    "constant" to jBool(constant),
-                    "recursion" to if (recursionOn) jObj("enabled" to jBool(true), "max_hops" to jLong((hops ?: 1).toLong())) else J.Null,
-                    "timed" to timedObj,
-                    "inclusion_group" to jStr(inclusionGroup.trim()),
+                draft.localError = null
+                draft.saving = true
+                state.saveLoreEntry(
+                    editing.cardId,
+                    editing.loreId,
+                    editing.entryId,
+                    draft.buildPatch(),
+                    onResult = { failure ->
+                        draft.saving = false
+                        if (failure == null) onClose() else draft.localError = "保存失败：$failure"
+                    },
                 )
-                state.saveLoreEntry(cardId, loreId, entryId, patch) { onClose() }
             })
         }
         TextAction("删除此条目", color = Clay, modifier = Modifier.padding(top = 4.dp)) { onDelete() }

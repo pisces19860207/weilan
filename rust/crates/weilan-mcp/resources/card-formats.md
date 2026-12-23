@@ -34,6 +34,7 @@
 - `{{setvar}}` / `{{getvar}}` 等运行时变量宏：导入期剥离，写入报告。
 - 扩展脚本、STscript、任意 JS / CSS：识别后跳过，不执行。
 - World Info 递归/时效/概率/包含组：按 `world-lore` 的有界规则映射接管，不把关键词当脚本开关。
+- 展示分组：源条目 `group` 映射到标准 `group`（仅展示）；运行期互斥组只认 `inclusion_group`，两者严格分开（详见 `weilan://spec/lore-entry`）。
 
 ## 导入报告固定字段
 
