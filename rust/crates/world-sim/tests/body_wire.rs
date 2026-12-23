@@ -192,6 +192,70 @@ fn body_readout_never_enters_world_state_or_hash() {
 }
 
 #[test]
+fn default_physiology_advances_body_readouts_from_ambient_baseline() {
+    // 基线：没有玩家生理档案（S3b 之前的旧世界）→ 只有环境温度基线（热感 5），其余为 0。
+    let bare_json = read_json("world.json");
+    let mut bare = WorldState::from_json(&bare_json).expect("world.json");
+    bare.entities.remove("player");
+    let cfg = SimConfig::default();
+    let mut bare_sim = SimState::new(bare.world_id.clone(), &cfg);
+    for _ in 0..12 {
+        sim_tick(&mut bare, &mut bare_sim, &cfg, &SimTickInput::idle()).expect("bare tick");
+    }
+    // 读数受步长平滑（整数定点逐拍趋近），12 拍后热感已从 0 升向环境基线、但不超过基线。
+    assert!(
+        (1..=5).contains(&bare_sim.body_readout.heat),
+        "无生理档案时热感只由环境温度基线驱动：{:?}",
+        bare_sim.body_readout
+    );
+    assert_eq!(bare_sim.body_readout.recovery, 0);
+    assert_eq!(bare_sim.body_readout.reflex, 0);
+    assert_eq!(bare_sim.body_readout.touch, 0);
+
+    // 种入默认生理档案（与 world-ffi 的 create_world / catch_up 回填同一份）→
+    // 推进 60 tick 后读数离开基线：热感/恢复/反射都由生理标量驱动起来。
+    let mut world = WorldState::from_json(&bare_json).expect("world.json");
+    let player = Json::object(vec![
+        ("entity_id", Json::from("player")),
+        ("role_type", Json::from("player")),
+        ("identity", Json::object(vec![("name", Json::from("玩家"))])),
+        (
+            "dynamic_state",
+            Json::object(vec![
+                ("location", Json::from("码头")),
+                (
+                    "physiology",
+                    world_rules::PhysiologyState::default().to_json(),
+                ),
+            ]),
+        ),
+    ]);
+    world.entities.insert("player".to_string(), player);
+    let mut sim = SimState::new(world.world_id.clone(), &cfg);
+    for _ in 0..60 {
+        sim_tick(&mut world, &mut sim, &cfg, &SimTickInput::idle()).expect("tick");
+    }
+    assert!(
+        sim.body_readout.heat > bare_sim.body_readout.heat,
+        "种入生理档案后热感应高于环境基线：{:?}",
+        sim.body_readout
+    );
+    assert!(
+        sim.body_readout.recovery >= 20,
+        "精力通道应驱动恢复读数：{:?}",
+        sim.body_readout
+    );
+    assert!(
+        sim.body_readout.reflex >= 5,
+        "呼吸/疲劳通道应驱动反射读数：{:?}",
+        sim.body_readout
+    );
+    // 体感核仍然只读：读数不进 WorldState。
+    let world_text = world.to_json().to_json_string();
+    assert!(!world_text.contains("body_readout"));
+}
+
+#[test]
 fn same_seed_same_input_reproduces_body_readouts() {
     let (mut w1, mut s1, cfg) = setup(50, 60);
     let (mut w2, mut s2, _) = setup(50, 60);

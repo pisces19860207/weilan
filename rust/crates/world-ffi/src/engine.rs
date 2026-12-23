@@ -288,6 +288,46 @@ fn patch_err(err: world_patch::PatchError) -> FfiError {
     }
 }
 
+/// M3.2-S3b：给世界种入玩家实体与默认生理档案（`entities["player"].dynamic_state.physiology`）。
+///
+/// 口径：
+/// - 只在玩家实体缺失（新世界 / S3b 之前的旧会话回填）时种入，不覆盖已有 `player` 实体；
+/// - 生理档案取 `world_rules::PhysiologyState::default()`（普通成人基线），之后只由
+///   `sim_tick` → `world_rules::physiology::update_physiology` 推进；
+/// - LLM 写不进来：`world-patch` 注册表的实体字段白名单只有 `location/health/mood/status`，
+///   `physiology` 不在可写路径里（`world-rules/tests/body_slice.rs` 断言拒绝）。
+fn ensure_player_physiology(world: &mut WorldState) -> bool {
+    if world.entities.contains_key("player") {
+        return false;
+    }
+    let location = world
+        .variables
+        .get("world")
+        .and_then(|w| w.get("location"))
+        .and_then(Json::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or("起点")
+        .to_string();
+    let physiology = world_rules::PhysiologyState::default().to_json();
+    let entity = Json::object(vec![
+        ("entity_id", Json::from("player".to_string())),
+        ("role_type", Json::from("player".to_string())),
+        (
+            "identity",
+            Json::object(vec![("name", Json::from("玩家".to_string()))]),
+        ),
+        (
+            "dynamic_state",
+            Json::object(vec![
+                ("location", Json::from(location)),
+                ("physiology", physiology),
+            ]),
+        ),
+    ]);
+    world.entities.insert("player".to_string(), entity);
+    true
+}
+
 impl Engine {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, FfiError> {
         let root = root.as_ref().to_path_buf();
@@ -792,7 +832,7 @@ impl Engine {
                 ("card_kind", Json::from(card_kind.clone())),
             ]),
         );
-        let state = WorldState {
+        let mut state = WorldState {
             world_id: world_id.clone(),
             seed: seed.clone(),
             rev: 0,
@@ -804,6 +844,8 @@ impl Engine {
             events: Vec::new(),
             counters: BTreeMap::new(),
         };
+        // M3.2-S3b：新世界种入玩家生理档案（否则体感核没有 physiology 来源，读数恒为环境基线）。
+        ensure_player_physiology(&mut state);
         let state_hash = state.content_hash();
         let mut save = SaveStore::open(&self.root, &save_id).map_err(store_err)?;
         save.save_state(&state).map_err(store_err)?;
@@ -1346,6 +1388,8 @@ impl Engine {
             .map_err(store_err)?
             .ok_or_else(|| FfiError::NotFound("世界状态不存在".into()))?;
         let mut world = rec.state;
+        // M3.2-S3b：旧会话（S3b 之前创建）没有玩家实体时补种生理档案，随本次补算一起落盘。
+        ensure_player_physiology(&mut world);
         let mut sim = world_sim::load_sim_state(&save)
             .map_err(|e| verr(e.code(), e.message()))?
             .unwrap_or_else(|| {
