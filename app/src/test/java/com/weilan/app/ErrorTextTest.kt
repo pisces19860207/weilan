@@ -4,6 +4,7 @@
 // 本文件：错误提示映射单测（V02-FIX-01 LORE_CONFLICT 具体冲突码展示，且不回显路径/密钥）。
 package com.weilan.app
 
+import com.weilan.kernel.KernelException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -39,6 +40,19 @@ class ErrorTextTest {
         )
         assertTrue(ErrorText.loreConflict(null).contains("候选与当前世界状态冲突"))
         assertTrue(ErrorText.loreConflict("").contains("本次未落库"))
+    }
+
+    @Test fun kernelExceptionOverloadKeepsValidationCodeAndDetailCode() {
+        val e = KernelException(
+            code = "VALIDATION",
+            message = "输入校验失败，请检查后重试",
+            detailCode = "LORE_CONFLICT",
+            detailMessage = "候选与当前世界状态冲突，请重试（garment.fly_not_open）：裤装前襟尚未打开",
+        )
+        val text = ErrorText.friendly(e)
+        assertTrue(text.contains("裤装前襟尚未打开"))
+        assertTrue(text.contains("garment.fly_not_open"))
+        assertFalse(text.contains("输入校验失败，请检查后重试"))
     }
 
     @Test fun nonLoreConflictValidationStaysGeneric() {

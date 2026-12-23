@@ -339,7 +339,7 @@ internal fun WorldScreen(state: WeilanState, onGoLibrary: () -> Unit) {
                                 "conflict" to "冲突",
                             ).joinToString(" · ") { (k, label) -> "$label ${q?.long(k)?.toString() ?: "-"}" }
                             Text(
-                                "${r.str("relationship_id").orEmpty()} · ${r.str("stage").orEmpty().ifBlank { "未知阶段" }} · $quality",
+                                "${r.str("relationship_id").orEmpty()} · ${(r.str("stage") ?: r.long("stage")?.toString()).orEmpty().ifBlank { "未知阶段" }} · $quality",
                                 style = WeilanType.Meta, color = InkSoft,
                                 modifier = Modifier.padding(top = 2.dp),
                             )

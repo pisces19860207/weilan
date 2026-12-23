@@ -417,17 +417,16 @@ fn build_s6_observability(state: &WorldState, sim: Option<&world_sim::SimState>)
                 quality_obj.insert(field.to_string(), value);
             }
         }
+        let stage = rel
+            .get("stage")
+            .map(|v| match v {
+                Json::String(s) => s.clone(),
+                other => other.to_json_string(),
+            })
+            .unwrap_or_default();
         relationships.push(Json::object(vec![
             ("relationship_id", Json::from(key.clone())),
-            (
-                "stage",
-                Json::from(
-                    rel.get("stage")
-                        .and_then(Json::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                ),
-            ),
+            ("stage", Json::from(stage)),
             ("quality", Json::Object(quality_obj)),
         ]));
     }
@@ -2703,4 +2702,45 @@ fn collect_backup_files(root: &Path, dir: &Path, out: &mut Vec<Json>) -> Result<
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod v02_s6_tests {
+    use super::*;
+
+    #[test]
+    fn s6_observability_renders_integer_relationship_stage() {
+        let mut relationships = BTreeMap::new();
+        relationships.insert(
+            "player->npc".to_string(),
+            Json::object(vec![
+                ("from_id", Json::from("player")),
+                ("to_id", Json::from("npc")),
+                ("stage", Json::from(2i64)),
+                ("quality", Json::object(vec![("trust", Json::from(40i64))])),
+            ]),
+        );
+        let state = WorldState {
+            world_id: "w-s6".to_string(),
+            seed: "seed".to_string(),
+            rev: 1,
+            tick: 0,
+            clock_minutes: 0,
+            variables: BTreeMap::new(),
+            entities: BTreeMap::new(),
+            relationships,
+            events: Vec::new(),
+            counters: BTreeMap::new(),
+        };
+        let obs = build_s6_observability(&state, None);
+        let rels = obs
+            .get("relationships")
+            .and_then(Json::as_array)
+            .expect("relationships 数组");
+        assert_eq!(
+            rels[0].get("stage").and_then(Json::as_str),
+            Some("2"),
+            "整数阶段应转成可读字符串"
+        );
+    }
 }

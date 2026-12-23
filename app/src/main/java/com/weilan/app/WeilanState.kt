@@ -144,10 +144,7 @@ class WeilanState(
     private fun ui(block: () -> Unit) { main.post { block() } }
 
     private fun errText(e: Throwable): String = when (e) {
-        is KernelException -> {
-            val key = e.detailCode?.takeIf { e.code == "VALIDATION" && it.isNotEmpty() }
-            if (key != null) ErrorText.friendly(key, e.message ?: "内核调用失败", e.detailCode, e.detailMessage) else e.message ?: "内核调用失败"
-        }
+        is KernelException -> ErrorText.friendly(e)
         else -> e.message ?: "操作失败"
     }
 
@@ -1061,6 +1058,9 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
 
 /** 供纯 JVM 单测复用的错误提示映射（不依赖 Android 类）。 */
 object ErrorText {
+    fun friendly(error: KernelException): String =
+        friendly(error.code, error.message ?: "内核调用失败", error.detailCode, error.detailMessage)
+
     fun friendly(
         code: String,
         fallback: String = "操作失败",
