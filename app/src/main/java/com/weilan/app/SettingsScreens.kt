@@ -2,7 +2,7 @@
 // 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 // 微澜（Weilan / ZG Kernel）第一方代码
 // 本文件：设置页及其子页——模型连接、外观主题、备份恢复、系统与关于/许可。
-// 口径：设置不参与剧情；玩家配置集中在连接档案和进程内存密钥，主题兼容酒馆声明式主题包但不执行 CSS/JS。
+// 口径：设置不参与剧情；玩家配置集中在连接档案和本机加密保存的 API 密钥，主题兼容酒馆声明式主题包但不执行 CSS/JS。
 package com.weilan.app
 
 import android.net.Uri
@@ -71,7 +71,7 @@ private fun SettingsHome(state: WeilanState, onOpen: (String) -> Unit) {
                 title = conn?.str("name")?.ifBlank { null } ?: "还没有模型连接",
                 subtitle = if (conn != null) {
                     "${conn.str("api_base").orEmpty().take(28)} · ${conn.str("model").orEmpty()}"
-                } else "配置 OpenAI 兼容接口；密钥只存在本次进程内存",
+                } else "配置模型接口（Chat Completions / Responses / Messages）；API 密钥加密保存在本机",
                 trailing = { if (conn != null) MetaChip("已配置", active = true) else MetaChip("未配置", warn = true) },
                 onClick = { onOpen("connections") },
             )
@@ -262,14 +262,16 @@ private fun ConnectionsScreen(state: WeilanState, onBack: () -> Unit) {
     var maxOut by remember { mutableStateOf("1024") }
     var secretRef by remember { mutableStateOf("main") }
     var temp by remember { mutableStateOf("") }
+    var protocol by remember { mutableStateOf(LlmProtocol.OPENAI_CHAT) }
     var bind by remember { mutableStateOf(true) }
     var pendingDelete by remember { mutableStateOf<J.O?>(null) }
+    var pendingSecretDelete by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
-        SettingsSubHeader("模型连接", "密钥只通过 secret_ref 引用；真实密钥仅保存在本次进程内存里", onBack)
+        SettingsSubHeader("模型连接", "密钥按 secret_ref 加密保存在本机，重启/换游戏/换会话都有效，直到你主动更换或删除", onBack)
         WeilanCard(Modifier.fillMaxWidth(), containerColor = InfoBg, borderColor = Teal.copy(alpha = 0.28f)) {
             Text(
-                "云端接口要求 https，本地回环地址可用 http。保存后点「测试连接」确认模型可用；新连接会绑定到当前故事，只影响下一回合。",
+                "云端接口要求 https，本地回环地址可用 http。默认 OpenAI Chat Completions（兼容 DeepSeek、Kimi、通义、Gemini 兼容端等），也可切到 OpenAI Responses 或 Anthropic Messages 原生协议。保存后点「测试连接」确认模型可用；新连接会绑定到当前故事，只影响下一回合。",
                 Modifier.padding(13.dp), fontSize = 12.sp, color = InfoInk, lineHeight = 18.sp,
             )
         }
@@ -288,7 +290,7 @@ private fun ConnectionsScreen(state: WeilanState, onBack: () -> Unit) {
                         MetaChip("secret: ${p.str("secret_ref") ?: "无"}")
                     }
                     Text(
-                        "${p.str("api_base").orEmpty()} · model=${p.str("model").orEmpty()} · ctx=${p.long("context_window")} · max=${p.long("max_output_tokens")}",
+                        "${LlmProtocol.label(p.str("protocol"))} · ${p.str("api_base").orEmpty()} · model=${p.str("model").orEmpty()} · ctx=${p.long("context_window")} · max=${p.long("max_output_tokens")}",
                         fontSize = 12.sp, color = Muted, lineHeight = 17.sp, modifier = Modifier.padding(top = 5.dp),
                     )
                     Row(
@@ -304,8 +306,9 @@ private fun ConnectionsScreen(state: WeilanState, onBack: () -> Unit) {
                             maxOut = (p.long("max_output_tokens") ?: 1024L).toString()
                             secretRef = p.str("secret_ref") ?: ""
                             temp = p.num("temperature")?.toString() ?: ""
+                            protocol = LlmProtocol.normalize(p.str("protocol"))
                         }
-                        SmallButton("测试连接") { state.testConnection(p.str("api_base") ?: "", p.str("model") ?: "", p.str("secret_ref") ?: "") }
+                        SmallButton("测试连接") { state.testConnection(p.str("api_base") ?: "", p.str("model") ?: "", p.str("secret_ref") ?: "", LlmProtocol.normalize(p.str("protocol"))) }
                         SmallButton("删除", destructive = true) { pendingDelete = p }
                     }
                 }
@@ -320,7 +323,27 @@ private fun ConnectionsScreen(state: WeilanState, onBack: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         WeilanField(name, { name = it }, "显示名", singleLine = true)
         Spacer(Modifier.height(8.dp))
-        WeilanField(base, { base = it }, "api_base（云端必须 https；本地回环可 http）", singleLine = true)
+        Text("连接协议", style = WeilanType.Caption, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+        PillTabs(
+            listOf(
+                LlmProtocol.OPENAI_CHAT to "Chat Completions",
+                LlmProtocol.OPENAI_RESPONSES to "Responses",
+                LlmProtocol.ANTHROPIC_MESSAGES to "Messages",
+            ),
+            protocol,
+        ) { next ->
+            val knownDefaults = setOf("", "https://api.openai.com/v1", "https://api.anthropic.com/v1")
+            if (base.trim() in knownDefaults) {
+                base = if (next == LlmProtocol.ANTHROPIC_MESSAGES) "https://api.anthropic.com/v1" else "https://api.openai.com/v1"
+            }
+            protocol = next
+        }
+        Text(
+            "Chat Completions 兼容面最广（DeepSeek / Kimi / 通义 / Gemini 兼容端）；Responses 是 OpenAI 新接口；Messages 是 Claude 原生接口（api_base 填到 /v1）。",
+            style = WeilanType.Caption, lineHeight = 17.sp,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        WeilanField(base, { base = it }, "api_base（云端必须 https；本地回环可 http）", singleLine = true, placeholder = "https://api.openai.com/v1")
         Spacer(Modifier.height(8.dp))
         WeilanField(model, { model = it }, "model", singleLine = true, placeholder = "例如 deepseek-flash")
         Spacer(Modifier.height(8.dp))
@@ -336,7 +359,7 @@ private fun ConnectionsScreen(state: WeilanState, onBack: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             PrimaryButton("保存档案", enabled = !state.busy, modifier = Modifier.weight(1f), onClick = {
-                state.saveConnection(id, name, base, model, ctx.toIntOrNull() ?: 8192, maxOut.toIntOrNull() ?: 1024, secretRef, temp, bind)
+                state.saveConnection(id, name, base, model, ctx.toIntOrNull() ?: 8192, maxOut.toIntOrNull() ?: 1024, secretRef, temp, bind, protocol)
             })
             SmallButton("刷新") { state.refreshConnections() }
             SmallButton("清空表单") {
@@ -344,11 +367,11 @@ private fun ConnectionsScreen(state: WeilanState, onBack: () -> Unit) {
             }
         }
 
-        SectionTitle("本次进程内存密钥")
+        SectionTitle("API 密钥（全局 · 加密保存在本机）")
         WeilanCard(Modifier.fillMaxWidth(), containerColor = SurfaceMuted) {
             Column(Modifier.padding(13.dp)) {
                 Text(
-                    "密钥不落盘、不进备份、不进日志；App 进程结束后需要重新输入。下方填写的是「${secretRef.ifBlank { "secret_ref" }}」对应的真实密钥。",
+                    "密钥按「密钥引用名（secret_ref）」加密保存在本机，重启 App、换游戏、换会话都一直有效，直到你在这里更换或删除。密钥不进日志、不进导出备份；下方填写的是「${secretRef.ifBlank { "secret_ref" }}」对应的真实密钥。",
                     fontSize = 12.sp, color = Muted, lineHeight = 18.sp,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -357,20 +380,51 @@ private fun ConnectionsScreen(state: WeilanState, onBack: () -> Unit) {
                     onChange = { state.apiKeyInput = it },
                     label = "API 密钥",
                     singleLine = true,
-                    placeholder = "仅保存在本次进程内存",
+                    placeholder = "粘贴密钥（保存后长期有效）",
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PrimaryButton("仅保存到进程内存", onClick = { state.setMemorySecret(secretRef, state.apiKeyInput) })
+                    PrimaryButton("保存 / 更换密钥", onClick = { state.saveSecret(secretRef, state.apiKeyInput) })
                     SmallButton("清除输入") { state.apiKeyInput = "" }
                 }
-                Text(
-                    "已缓存引用：${state.secrets.keys.joinToString("、").ifEmpty { "无" }}",
-                    fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 8.dp),
-                )
+                val missingRefs = state.connections
+                    .mapNotNull { it.str("secret_ref")?.takeIf { r -> r.isNotBlank() } }
+                    .distinct()
+                    .filter { it !in state.secretRefs }
+                if (missingRefs.isNotEmpty()) {
+                    Text(
+                        "尚未保存密钥的引用：${missingRefs.joinToString("、")}",
+                        fontSize = 12.sp, color = Clay, modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                if (state.secretRefs.isEmpty()) {
+                    Text("已保存密钥：无", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))
+                } else {
+                    Text("已保存密钥的引用：", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 8.dp))
+                    state.secretRefs.forEach { ref ->
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("「$ref」", fontSize = 12.sp, color = Ink, modifier = Modifier.weight(1f))
+                            SmallButton("删除密钥", destructive = true) { pendingSecretDelete = ref }
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(28.dp))
+    }
+
+    pendingSecretDelete?.let { ref ->
+        ConfirmDialog(
+            title = "删除密钥「$ref」？",
+            message = "删除后，使用这个密钥引用的连接档案在重新填写密钥前无法调用模型；连接档案、故事、卡和世界书不受影响。",
+            confirmLabel = "删除密钥",
+            destructive = true,
+            onConfirm = {
+                pendingSecretDelete = null
+                state.deleteSecret(ref)
+            },
+            onDismiss = { pendingSecretDelete = null },
+        )
     }
 
     pendingDelete?.let { p ->

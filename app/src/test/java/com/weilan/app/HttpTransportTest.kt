@@ -69,4 +69,99 @@ class HttpTransportTest {
         }
         assertEquals("操作失败", ErrorText.friendly("UNKNOWN"))
     }
+
+    @Test fun endpointsFollowProtocolAndDefaultVersion() {
+        assertEquals("https://api.openai.com/v1/responses", LlmHttp.endpoint("https://api.openai.com", LlmProtocol.OPENAI_RESPONSES))
+        assertEquals("https://api.openai.com/v1/responses", LlmHttp.endpoint("https://api.openai.com/v1", LlmProtocol.OPENAI_RESPONSES))
+        assertEquals("https://api.openai.com/v1/responses", LlmHttp.endpoint("https://api.openai.com/v1/responses", LlmProtocol.OPENAI_RESPONSES))
+        assertEquals("https://api.anthropic.com/v1/messages", LlmHttp.endpoint("https://api.anthropic.com", LlmProtocol.ANTHROPIC_MESSAGES))
+        assertEquals("https://api.anthropic.com/v1/messages", LlmHttp.endpoint("https://api.anthropic.com/v1", LlmProtocol.ANTHROPIC_MESSAGES))
+        assertEquals("https://api.deepseek.com/chat/completions", LlmHttp.endpoint("https://api.deepseek.com", LlmProtocol.OPENAI_CHAT))
+        assertEquals("https://x/v1/messages", LlmHttp.endpoint("https://x/v1/chat/completions", LlmProtocol.ANTHROPIC_MESSAGES))
+    }
+
+    @Test fun responsesRequestUsesInstructionsAndInput() {
+        val body = LlmHttp.buildRequest(
+            "m", listOf("system" to "世界观", "user" to "你好"), 256, 0.7,
+            protocol = LlmProtocol.OPENAI_RESPONSES,
+        )
+        val root = JJson.parse(body) as J.O
+        assertEquals("m", root.str("model"))
+        assertEquals("世界观", root.str("instructions"))
+        assertEquals(256L, root.long("max_output_tokens"))
+        assertNull(root.get("messages"))
+        val input = root.arr("input")!!.v
+        assertEquals(1, input.size)
+        assertEquals("user", (input[0] as J.O).str("role"))
+        assertEquals("你好", (input[0] as J.O).str("content"))
+    }
+
+    @Test fun anthropicRequestMovesSystemAndAlternatesRoles() {
+        val body = LlmHttp.buildRequest(
+            "claude",
+            listOf("system" to "设定", "assistant" to "你好", "user" to "在吗", "user" to "补充"),
+            512, 1.6,
+            protocol = LlmProtocol.ANTHROPIC_MESSAGES,
+        )
+        val root = JJson.parse(body) as J.O
+        assertEquals("设定", root.str("system"))
+        assertEquals(512L, root.long("max_tokens"))
+        assertEquals(1.0, root.num("temperature")!!, 0.0001)
+        val msgs = root.arr("messages")!!.v.map { it as J.O }
+        assertEquals("user", msgs.first().str("role"))
+        assertEquals("user", msgs.last().str("role"))
+        assertEquals("在吗\n\n补充", msgs.last().str("content"))
+        assertTrue(msgs.none { it.str("role") == "system" })
+    }
+
+    @Test fun anthropicAcceptsOpenAiStyleMessages() {
+        val body = LlmHttp.buildRequest(
+            "claude",
+            listOf("system" to "设定", "user" to "继续"),
+            64, null,
+            protocol = LlmProtocol.ANTHROPIC_MESSAGES,
+        )
+        val root = JJson.parse(body) as J.O
+        val msgs = root.arr("messages")!!.v.map { it as J.O }
+        assertEquals(1, msgs.size)
+        assertEquals("user", msgs[0].str("role"))
+    }
+
+    @Test fun parsesResponsesOutput() {
+        val body = """{"status":"completed","output":[{"type":"reasoning","content":[]},{"type":"message","content":[{"type":"output_text","text":"微澜"},{"type":"output_text","text":"回复"}]}]}"""
+        val r = LlmHttp.parseContent(body, "application/json", LlmProtocol.OPENAI_RESPONSES)
+        assertTrue(r.ok)
+        assertEquals("微澜回复", r.text)
+        val direct = LlmHttp.parseContent("""{"output_text":"直接正文"}""", "application/json", LlmProtocol.OPENAI_RESPONSES)
+        assertTrue(direct.ok)
+        assertEquals("直接正文", direct.text)
+    }
+
+    @Test fun parsesResponsesSse() {
+        val body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"你\"}\n\n" +
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"好\"}\n\n" +
+            "data: {\"type\":\"response.completed\"}\n"
+        val r = LlmHttp.parseContent(body, "text/event-stream", LlmProtocol.OPENAI_RESPONSES)
+        assertTrue(r.ok)
+        assertEquals("你好", r.text)
+    }
+
+    @Test fun parsesAnthropicResponseAndSse() {
+        val json = """{"type":"message","content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"微澜"}]}"""
+        val a = LlmHttp.parseContent(json, "application/json", LlmProtocol.ANTHROPIC_MESSAGES)
+        assertTrue(a.ok)
+        assertEquals("微澜", a.text)
+        val sse = "event: content_block_delta\n" +
+            "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"你好\"}}\n\n"
+        val b = LlmHttp.parseContent(sse, "text/event-stream", LlmProtocol.ANTHROPIC_MESSAGES)
+        assertTrue(b.ok)
+        assertEquals("你好", b.text)
+    }
+
+    @Test fun protocolNormalizationDefaultsToChat() {
+        assertEquals(LlmProtocol.OPENAI_CHAT, LlmProtocol.normalize(null))
+        assertEquals(LlmProtocol.OPENAI_CHAT, LlmProtocol.normalize("vendor_unknown"))
+        assertEquals(LlmProtocol.OPENAI_RESPONSES, LlmProtocol.normalize("openai_responses"))
+        assertEquals(LlmProtocol.ANTHROPIC_MESSAGES, LlmProtocol.normalize("anthropic_messages"))
+    }
 }
