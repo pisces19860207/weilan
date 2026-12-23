@@ -1,3 +1,16 @@
+## 2026-12-23 · v0.2.0 发版前修补单 V02-FIX-01～09 收回（`feat/v02-fix-lore-closeout`，提交 `f25ec71` / `95f2875`）
+
+- **V02-FIX-01 · `LORE_CONFLICT` 具体提示**：`WeilanState.errText` 改用 `ErrorText.friendly(KernelException)`，保留 `VALIDATION + LORE_CONFLICT` 及门控子码（如 `garment.fly_not_open`）的具体中文原因并保持可重试；非 `LORE_CONFLICT` 的校验错误仍走通用提示。`ErrorTextTest` 增 4 条子码测试 + 1 条 overload 测试。真机（Honor PGT-AN10）：真实 DeepSeek 多次拒答或改写未稳定复现，改用可控 Mock LLM 复现并确认 UI 显示「候选与世界状态冲突：裤装前襟尚未打开，不能直接掏出（garment.fly_not_open）。本次未落库，可重试」，0 候选落库、`rev=483 / content_hash` 不变。
+- **V02-FIX-02 · 提示词统一走 Rust**：`WeilanState` 不再自拼 `cardPromptBlock` / `lorePromptBlock` / 输出协议，改为只调 FFI `preview_prompt` 并使用返回的 `messages`；输出契约与重试提醒只有 `world-narrate` 一份；`generate_variant` 关闭假重试，`partial` 允许提交、`failed` 拒绝提交。真机可控 Mock 候选带 `<world_effects>` 提交后 `rev=484`，世界页 S6 显示「最近 Δ：Δ relationships：player->npc trust 40→45」。
+- **V02-FIX-04 · Sticky / Cooldown 真实链路**：`query_lore_preview` / `generate_variant` 装载会话 `lore_sources` 与激活记录；`commit_turn` 成功时在同一事务内按已提交消息序号推进 `save_meta.lore_state`，草稿/Swipe/放弃不推进。FFI 集成测覆盖。
+- **V02-FIX-05 / 06 · 世界书编辑页口径收口**：选 B，v1 明确不支持 `regex_keys`——`regex_keys=true` 导入记 ignored 报告并从匹配跳过，编辑页删假开关只留只读提示，schema 同步描述；条目 `position`/`depth` 保留只读提示「v1 不生效，兼容保留」，不做可编辑输入；`aliases` 文案改回「别名」；折叠标题改「次级词 · 逻辑 · 包含组 · 时效」。补 `LoreEditorPolicyTest` 源级守卫，`world-lore` / `world-card` 补测试。
+- **V02-FIX-07 · 可配项与关键词逻辑**：提示词档案 `extra` 增 `lore_scan_messages`（1–20，默认 6）与 `lore_budget_chars`（64–8000，默认 1200），FFI 透传；世界书页新增全局检索设置卡；条目支持 `keysecondary` + `logic`（`AND_ALL`/`AND_ANY`/`NOT_ANY`，缺省 `AND_ANY`），schema 同步。
+- **V02-FIX-08 · 状态词只读召回**：`world-lore::state_recall_terms` 从 `WorldState` 只读抽取地点/场景锚点、实体 id/名称/别名、最近事件词（最多 64 词）参与世界书召回；不写回、不进 `content_hash`。
+- **V02-FIX-03 · S6 只读观察区**：`get_state_slice` 增 `s6_observability`（`fluid_budget`、玩家相关关系 stage + 五变量白名单、`scene_anchor`、`event_ttl`、`species_profiles`、`last_delta_line`），世界页只读展示，无编辑入口、不改可写路径；修复整数关系 stage 显示「未知阶段」并补单测。
+- **V02-FIX-09 · 命名核对**：非文档/CHANGELOG 全仓 `M7Lore` 0 条；真机界面显示 `weilan-lore`，历史实测读数不回改。
+- **测试与真机**：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --offline -- -D warnings` 通过；`cargo test --offline --workspace` **298 passed / 0 failed**；`weilan-cli validate-fixtures` PASS；Android `:app:compileDebugKotlin` / `:app:testDebugUnitTest`（39 tests / 0 failed）/ `:app:assembleDebug` 通过；全部 Python 门禁通过。真机存档测试前备份、测后恢复（`rev=483 / 9dba8a37…`、6 条消息）；测试密钥经 UI 删除，`weilan_secrets.xml` 为 `<map />`；截图归档 `docs/实机验收-2026-12-22/v02-fix*.png`。
+- **文档**：`docs/微澜-设计稿-v1.72.md` 增「V02-FIX 修补口径」与变更记录（v1.70/v1.71 原文未动）；`docs/设计稿索引.md` v1.72 转现行定稿并更新权威顺序；`docs/待做.md` V02-FIX-01～09 打勾；`docs/v0.2.0发布清单.md`、`docs/M3.2交付.md`、`docs/代码结构.md` 同步。`position`/`depth` 真执行本轮不做；**未打 tag、未改版本号、未发版**。
+
 ## 2026-12-23 · 模型连接与密钥持久化 + 世界书分页（`feat/conn-secret-lore-perf`）
 
 - **API 密钥全局持久落盘（`SecretStore.kt` / `WeilanState.kt` / `MainActivity.kt` / `SettingsScreens.kt`）**：由「仅进程内存」改为按 `secret_ref` 加密保存在本机——AndroidKeyStore 生成 AES-256-GCM 主密钥（密钥材料不出 Keystore），每次加密用独立 12 字节 IV，密文（IV + 密文/标签）Base64 存应用私有 `SharedPreferences("weilan_secrets")`；`commit()` 落盘成功才回报保存成功。跨重启 / 跨游戏 / 跨会话一直有效，直到用户在「设置 → 模型连接」更换或删除（新增「删除密钥」入口与确认弹窗、缺失密钥引用提示）。不写日志、不进导出备份（`allowBackup=false`，内核整包导出不读此文件）；连接档案仍只存 `secret_ref`。

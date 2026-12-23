@@ -43,6 +43,22 @@
               "type": "string"
             }
           },
+          "keysecondary": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "次级关键词；与 logic 联合裁决（V02-FIX-07）"
+          },
+          "logic": {
+            "type": "string",
+            "enum": [
+              "AND_ALL",
+              "AND_ANY",
+              "NOT_ANY"
+            ],
+            "description": "次级关键词逻辑；缺省 AND_ANY；NOT_ANY 为排除词"
+          },
           "conditions": {
             "type": "object"
           },
@@ -98,14 +114,17 @@
             "maximum": 1
           },
           "position": {
-            "type": "string"
+            "type": "string",
+            "description": "v1 不生效（兼容保留）；条目统一进 world_lore 槽"
           },
           "depth": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "v1 不生效（兼容保留）；仅 author_note 支持深度 0-4"
           },
           "regex_keys": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "v1 不支持正则关键词；true 会被忽略并记入导入报告，不按普通关键词匹配"
           }
         },
         "required": [

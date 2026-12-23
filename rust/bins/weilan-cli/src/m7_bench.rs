@@ -367,6 +367,7 @@ fn run_bench_lore(args: &[String]) -> Result<Json, String> {
             scan_messages,
             case_sensitive: false,
             message_index: q as i64,
+            state_terms: Vec::new(),
         };
         let start = Instant::now();
         let slice = query_lore(&sources, &query, None);

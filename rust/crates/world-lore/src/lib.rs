@@ -13,7 +13,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use world_core::{Json, WorldRng};
+use world_core::{Json, WorldRng, WorldState};
 
 /// 世界书默认递归上限（设计稿 §11.63.5）。
 pub const DEFAULT_MAX_HOPS: u8 = 2;
@@ -106,6 +106,16 @@ pub fn compat_mapping_report(lorebook: &Json) -> Vec<CompatNote> {
                 reason: "v1 条目 depth 忽略并记入导入报告；仅 author_note 支持深度 0-4".to_string(),
             });
         }
+        if entry.get("regex_keys").and_then(Json::as_bool) == Some(true) {
+            notes.push(CompatNote {
+                entry_id: entry_id.clone(),
+                field: "regex_keys".to_string(),
+                mapped_to: None,
+                ignored: true,
+                reason: "v1 不支持正则关键词；该条目不参与匹配，也不会被静默当作普通关键词"
+                    .to_string(),
+            });
+        }
     }
     notes
 }
@@ -158,12 +168,45 @@ pub struct Timed {
     pub delay: i64,
 }
 
+/// 次级关键词（`keysecondary`）的判定逻辑（P1 最简集合）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SecondaryLogic {
+    /// 全部次级词都命中。
+    AndAll,
+    /// 任一一次级词命中（默认）。
+    #[default]
+    AndAny,
+    /// 所有次级词都不得命中（排除词）。
+    NotAny,
+}
+
+impl SecondaryLogic {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AndAll => "AND_ALL",
+            Self::AndAny => "AND_ANY",
+            Self::NotAny => "NOT_ANY",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_uppercase().as_str() {
+            "AND_ALL" => Some(Self::AndAll),
+            "AND_ANY" => Some(Self::AndAny),
+            "NOT_ANY" => Some(Self::NotAny),
+            _ => None,
+        }
+    }
+}
+
 /// 归一化后的世界书条目。
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoreEntry {
     pub id: String,
     pub keys: Vec<String>,
     pub aliases: Vec<String>,
+    pub keysecondary: Vec<String>,
+    pub logic: SecondaryLogic,
     pub conditions: Json,
     pub priority: i64,
     pub content: String,
@@ -234,6 +277,15 @@ fn entry_to_json(entry: &LoreEntry) -> Json {
         "aliases".to_string(),
         Json::Array(entry.aliases.iter().cloned().map(Json::from).collect()),
     );
+    if !entry.keysecondary.is_empty() {
+        map.insert(
+            "keysecondary".to_string(),
+            Json::Array(entry.keysecondary.iter().cloned().map(Json::from).collect()),
+        );
+    }
+    if entry.logic != SecondaryLogic::default() {
+        map.insert("logic".to_string(), Json::from(entry.logic.as_str()));
+    }
     map.insert("conditions".to_string(), entry.conditions.clone());
     map.insert("priority".to_string(), Json::from(entry.priority));
     map.insert("content".to_string(), Json::from(entry.content.clone()));
@@ -353,6 +405,34 @@ pub fn parse_lorebook(value: &Json) -> Result<LoreBook, Vec<String>> {
                 }
             },
         };
+        let keysecondary = match obj.get("keysecondary") {
+            None => Vec::new(),
+            Some(value) => match parse_string_array(Some(value)) {
+                Ok(list) => list,
+                Err(err) => {
+                    errors.push(format!("{prefix}.keysecondary {err}"));
+                    Vec::new()
+                }
+            },
+        };
+        let logic = match obj.get("logic") {
+            None => SecondaryLogic::default(),
+            Some(Json::String(text)) => match SecondaryLogic::parse(text) {
+                Some(logic) => logic,
+                None => {
+                    errors.push(format!(
+                        "{prefix}.logic 必须是 AND_ALL|AND_ANY|NOT_ANY 之一"
+                    ));
+                    SecondaryLogic::default()
+                }
+            },
+            Some(_) => {
+                errors.push(format!(
+                    "{prefix}.logic 必须是 AND_ALL|AND_ANY|NOT_ANY 之一"
+                ));
+                SecondaryLogic::default()
+            }
+        };
         let conditions = match obj.get("conditions") {
             None => Json::object(Vec::new()),
             Some(value) if value.is_object() => value.clone(),
@@ -442,6 +522,8 @@ pub fn parse_lorebook(value: &Json) -> Result<LoreBook, Vec<String>> {
             "id",
             "keys",
             "aliases",
+            "keysecondary",
+            "logic",
             "conditions",
             "priority",
             "content",
@@ -464,6 +546,8 @@ pub fn parse_lorebook(value: &Json) -> Result<LoreBook, Vec<String>> {
             id,
             keys,
             aliases,
+            keysecondary,
+            logic,
             conditions,
             priority,
             content,
@@ -598,6 +682,8 @@ pub struct LoreQuery {
     pub budget_chars: usize,
     /// 已提交消息扫描窗口（默认 6，上限 20）。
     pub scan_messages: usize,
+    /// 世界模型状态词法召回词（地点/在场人物/事件标签/实体词）；只读，不进 content_hash。
+    pub state_terms: Vec<String>,
     pub case_sensitive: bool,
     /// 已提交消息计数（用于 Sticky/Cooldown/Delay 门控；草稿/Swipe 不推进）。
     pub message_index: i64,
@@ -614,6 +700,7 @@ impl Default for LoreQuery {
             max_hops: DEFAULT_MAX_HOPS,
             budget_chars: DEFAULT_BUDGET_CHARS,
             scan_messages: DEFAULT_SCAN_MESSAGES,
+            state_terms: Vec::new(),
             case_sensitive: false,
             message_index: 0,
         }
@@ -724,6 +811,91 @@ impl LoreState {
     }
 }
 
+fn push_recall_term(terms: &mut Vec<String>, seen: &mut BTreeSet<String>, raw: &str) {
+    if terms.len() >= 64 {
+        return;
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let clipped: String = trimmed.chars().take(64).collect();
+    if seen.insert(clipped.clone()) {
+        terms.push(clipped);
+    }
+}
+
+fn collect_recall_term(
+    value: &Json,
+    depth: usize,
+    terms: &mut Vec<String>,
+    seen: &mut BTreeSet<String>,
+) {
+    if terms.len() >= 64 || depth > 2 {
+        return;
+    }
+    match value {
+        Json::String(text) => push_recall_term(terms, seen, text),
+        Json::Array(items) => {
+            for item in items {
+                collect_recall_term(item, depth + 1, terms, seen);
+            }
+        }
+        Json::Object(map) => {
+            for (key, item) in map {
+                // 只收值；键名（如 location/material）不是世界名词，避免误触发。
+                let _ = key;
+                collect_recall_term(item, depth + 1, terms, seen);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// V02-FIX-08：把世界模型状态里**玩家可见/已结算**的地点、实体、事件词整理成只读召回词。
+///
+/// 只读取传入的 `WorldState`，不修改、不落库、不参与 `content_hash`。
+pub fn state_recall_terms(state: &WorldState) -> Vec<String> {
+    let mut terms = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for key in ["location", "scene_anchor", "scene"] {
+        if let Some(value) = state.variables.get(key) {
+            collect_recall_term(value, 0, &mut terms, &mut seen);
+        }
+    }
+    if let Some(world) = state.variables.get("world").and_then(Json::as_object) {
+        for key in ["location", "scene", "scene_anchor", "region", "place"] {
+            if let Some(value) = world.get(key) {
+                collect_recall_term(value, 0, &mut terms, &mut seen);
+            }
+        }
+    }
+
+    for (entity_id, entity) in state.entities.iter().take(64) {
+        push_recall_term(&mut terms, &mut seen, entity_id);
+        for key in ["name", "title"] {
+            if let Some(value) = entity.get(key) {
+                collect_recall_term(value, 0, &mut terms, &mut seen);
+            }
+        }
+        if let Some(aliases) = entity.get("aliases") {
+            collect_recall_term(aliases, 0, &mut terms, &mut seen);
+        }
+    }
+
+    for event in state.events.iter().rev().take(16) {
+        for key in ["title", "summary", "kind", "dedupe_key", "tags"] {
+            if let Some(value) = event.get(key) {
+                collect_recall_term(value, 0, &mut terms, &mut seen);
+            }
+        }
+    }
+
+    terms.truncate(64);
+    terms
+}
+
 #[derive(Debug, Clone)]
 struct Candidate {
     card_id: String,
@@ -752,6 +924,14 @@ pub fn query_lore(
     } else {
         query.text.to_lowercase()
     };
+    let state_raw = query.state_terms.join("\n");
+    let state_haystack = if query.case_sensitive {
+        state_raw.clone()
+    } else {
+        state_raw.to_lowercase()
+    };
+    let combined_text = format!("{}\n{}", query.text, state_raw);
+    let combined_haystack = format!("{haystack}\n{state_haystack}");
 
     let mut trace = Vec::new();
     let mut dropped = Vec::new();
@@ -810,6 +990,34 @@ pub fn query_lore(
             .copied()
     };
 
+    // 次级词逻辑：主关键词命中后再按 AND_ALL / AND_ANY / NOT_ANY 裁决。
+    let matches_secondary = |entry: &LoreEntry, text: &str, raw: &str| -> bool {
+        let mut total = 0usize;
+        let mut hit = 0usize;
+        for key in &entry.keysecondary {
+            if key.is_empty() {
+                continue;
+            }
+            total += 1;
+            let found = if query.case_sensitive {
+                text.contains(key.as_str())
+            } else {
+                raw.contains(key.to_lowercase().as_str())
+            };
+            if found {
+                hit += 1;
+            }
+        }
+        if total == 0 {
+            return true;
+        }
+        match entry.logic {
+            SecondaryLogic::AndAll => hit == total,
+            SecondaryLogic::AndAny => hit > 0,
+            SecondaryLogic::NotAny => hit == 0,
+        }
+    };
+
     // 等价于逐键 `key.is_empty()` / `text.contains(key)` / `raw.contains(&key.to_lowercase())`。
     let match_keys = |source_index: usize, entry_id: &str, text: &str, raw: &str| -> Vec<String> {
         let Some(pairs) = lowered_keys
@@ -854,17 +1062,44 @@ pub fn query_lore(
             });
             continue;
         }
-        let matched_keys = match_keys(*source_index, entry_id, &query.text, &haystack);
+        if entry.regex_keys {
+            dropped.push(LoreDrop {
+                card_id: card_id.clone(),
+                lore_id: source.book.lore_id.clone(),
+                entry_id: entry_id.clone(),
+                reason: "regex_keys_unsupported".to_string(),
+            });
+            continue;
+        }
+        let primary_keys = match_keys(*source_index, entry_id, &query.text, &haystack);
+        let state_keys = if state_haystack.is_empty() {
+            Vec::new()
+        } else {
+            match_keys(*source_index, entry_id, &state_raw, &state_haystack)
+        };
+        let state_only = state_keys
+            .iter()
+            .filter(|key| !primary_keys.contains(key))
+            .count() as u32;
+        let mut matched_keys = primary_keys.clone();
+        for key in &state_keys {
+            if !matched_keys.contains(key) {
+                matched_keys.push(key.clone());
+            }
+        }
         let constant = entry.is_constant();
         let window = state.and_then(|s| s.window(card_id, &source.book.lore_id, entry_id));
         let sticky_auto = window.is_some_and(|w| w.active_until >= query.message_index)
             && entry.timed.as_ref().is_some_and(|t| t.sticky > 0);
-        let relevance = matched_keys.len() as u32;
-        if constant || !matched_keys.is_empty() || sticky_auto {
+        let secondary_ok = matches_secondary(entry, &combined_text, &combined_haystack);
+        let relevance = primary_keys.len() as u32 * 2 + state_only;
+        if constant || sticky_auto || (!matched_keys.is_empty() && secondary_ok) {
             let reasoned = if constant {
                 "constant"
             } else if sticky_auto && matched_keys.is_empty() {
                 "timed_sticky"
+            } else if primary_keys.is_empty() && !state_keys.is_empty() {
+                "state"
             } else {
                 "keyword"
             };
@@ -938,7 +1173,7 @@ pub fn query_lore(
                 let Some(entry) = find_entry(*source_index, entry_id) else {
                     continue;
                 };
-                if entry.disabled() || entry.is_constant() {
+                if entry.disabled() || entry.is_constant() || entry.regex_keys {
                     continue;
                 }
                 let matched = match_keys(
@@ -947,7 +1182,9 @@ pub fn query_lore(
                     &parent.entry.content,
                     &parent_lower,
                 );
-                if matched.is_empty() {
+                if matched.is_empty()
+                    || !matches_secondary(entry, &parent.entry.content, &parent_lower)
+                {
                     continue;
                 }
                 trace.push(LoreTrace {
@@ -1498,5 +1735,160 @@ mod tests {
         let sticky = query_lore(&sources, &q2, Some(&state));
         assert_eq!(sticky.hits.len(), 1);
         assert!(sticky.hits[0].timed_active);
+    }
+
+    #[test]
+    fn v02_fix_05_regex_keys_is_ignored_and_never_matches() {
+        let raw = parse_str(
+            r#"{"lore_id":"lore-regex","scope":"world","entries":[
+              {"id":"rx","keys":["潮汐"],"regex_keys":true,"content":"正则条目"}
+            ]}"#,
+        )
+        .expect("json");
+        let notes = compat_mapping_report(&raw);
+        let note = notes
+            .iter()
+            .find(|n| n.field == "regex_keys" && n.ignored)
+            .expect("regex_keys=true 必须记入 ignored 导入报告");
+        assert!(note.mapped_to.is_none());
+        assert!(note.reason.contains("不支持"));
+
+        let parsed = parse_lorebook(&raw).expect("含 regex_keys 的条目仍可解析");
+        assert!(parsed.entries[0].regex_keys);
+        let sources = vec![LoreSource {
+            card_id: "card-rx".to_string(),
+            book: parsed,
+        }];
+        let query = LoreQuery {
+            text: "潮汐".to_string(),
+            seed: "seed".to_string(),
+            turn_id: "turn-1".to_string(),
+            ..LoreQuery::default()
+        };
+        let slice = query_lore(&sources, &query, None);
+        assert!(slice.hits.is_empty(), "regex_keys 条目不得按普通关键词命中");
+        assert!(
+            slice
+                .dropped
+                .iter()
+                .any(|d| d.entry_id == "rx" && d.reason == "regex_keys_unsupported"),
+            "必须留下 regex_keys_unsupported 丢弃记录"
+        );
+    }
+
+    #[test]
+    fn keysecondary_logic_variants_gate_after_primary_match() {
+        let make = |logic: &str, secondary: &str| {
+            book(&format!(
+                r#"{{"lore_id":"lore-sec","scope":"world","entries":[
+                  {{"id":"s1","keys":["潮汐"],"keysecondary":{secondary},"logic":"{logic}","content":"次级词条目"}}
+                ]}}"#
+            ))
+        };
+        let query = |text: &str| LoreQuery {
+            text: text.to_string(),
+            seed: "seed".to_string(),
+            turn_id: "turn-1".to_string(),
+            ..LoreQuery::default()
+        };
+        let run = |b: &LoreBook, text: &str| -> Vec<String> {
+            let sources = vec![LoreSource {
+                card_id: "card-sec".to_string(),
+                book: b.clone(),
+            }];
+            query_lore(&sources, &query(text), None)
+                .hits
+                .into_iter()
+                .map(|h| h.entry_id)
+                .collect()
+        };
+
+        let all = make("AND_ALL", r#"["灯塔","守夜人"]"#);
+        assert_eq!(run(&all, "潮汐 灯塔 守夜人"), vec!["s1"]);
+        assert!(run(&all, "潮汐 灯塔").is_empty());
+
+        let any = make("AND_ANY", r#"["灯塔","守夜人"]"#);
+        assert_eq!(run(&any, "潮汐 灯塔"), vec!["s1"]);
+        assert!(run(&any, "潮汐").is_empty());
+
+        let not = make("NOT_ANY", r#"["灯塔"]"#);
+        assert_eq!(run(&not, "潮汐"), vec!["s1"]);
+        assert!(run(&not, "潮汐 灯塔").is_empty());
+    }
+
+    #[test]
+    fn v02_fix_08_state_terms_recall_is_readonly() {
+        let mut variables = BTreeMap::new();
+        variables.insert("location".to_string(), Json::String("码头".to_string()));
+        variables.insert(
+            "scene_anchor".to_string(),
+            parse_str(r#"{"place":"旧灯塔"}"#).unwrap(),
+        );
+        let mut entities = BTreeMap::new();
+        entities.insert(
+            "npc-lin".to_string(),
+            parse_str(r#"{"name":"林晚","aliases":["阿晚"]}"#).unwrap(),
+        );
+        let events = vec![parse_str(r#"{"title":"潮汐预警","tags":["涨潮"]}"#).unwrap()];
+        let state = WorldState {
+            world_id: "w-state".to_string(),
+            seed: "seed".to_string(),
+            rev: 0,
+            tick: 0,
+            clock_minutes: 0,
+            variables,
+            entities,
+            relationships: BTreeMap::new(),
+            events,
+            counters: BTreeMap::new(),
+        };
+        let before_hash = state.content_hash();
+        let terms = state_recall_terms(&state);
+        assert_eq!(
+            state.content_hash(),
+            before_hash,
+            "状态词读取不得改动世界状态"
+        );
+        for expected in [
+            "码头",
+            "旧灯塔",
+            "npc-lin",
+            "林晚",
+            "阿晚",
+            "潮汐预警",
+            "涨潮",
+        ] {
+            assert!(
+                terms.iter().any(|t| t == expected),
+                "缺少状态召回词：{expected}（得到：{terms:?}）"
+            );
+        }
+        let b = book(
+            r#"{"lore_id":"lore-state","scope":"world","entries":[
+              {"id":"ev","keys":["潮汐预警"],"content":"预警条目"}
+            ]}"#,
+        );
+        let sources = vec![LoreSource {
+            card_id: "card-state".to_string(),
+            book: b,
+        }];
+        let query = LoreQuery {
+            text: "玩家环顾四周".to_string(),
+            seed: "seed".to_string(),
+            turn_id: "turn-1".to_string(),
+            state_terms: terms,
+            ..LoreQuery::default()
+        };
+        let slice = query_lore(&sources, &query, None);
+        assert_eq!(slice.hits.len(), 1);
+        assert_eq!(slice.hits[0].entry_id, "ev");
+        assert!(
+            slice
+                .trace
+                .iter()
+                .any(|t| t.entry_id == "ev" && t.reason == "state"),
+            "状态词命中应留下 state 轨迹"
+        );
+        assert_eq!(state.content_hash(), before_hash);
     }
 }

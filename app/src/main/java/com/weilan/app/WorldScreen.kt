@@ -298,6 +298,74 @@ internal fun WorldScreen(state: WeilanState, onGoLibrary: () -> Unit) {
                 MetaChip((v as? J.S)?.v ?: v.json(), active = true)
             }
         }
+
+        SectionTitle("S6 只读观察（调试）")
+        val s6 = view?.obj("s6_observability")
+        if (s6 == null) {
+            Notice("当前内核未返回 S6 只读观察字段。")
+        } else {
+            val fluidBudget = s6.long("fluid_budget")?.toString() ?: "未初始化"
+            val sceneAnchorJson = s6.v["scene_anchor"]
+            val sceneAnchorText = when (sceneAnchorJson) {
+                null, is J.Null -> "未设置"
+                is J.S -> sceneAnchorJson.v.ifBlank { "未设置" }
+                else -> sceneAnchorJson.json()
+            }
+            val eventTtl = s6.obj("event_ttl")
+            val species = s6.listOfObj("species_profiles")
+            val relS6 = s6.listOfObj("relationships")
+            val lastDelta = s6.str("last_delta_line")?.ifBlank { null }
+            WeilanCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("由微澜维护，只读；用于验收 S6 状态，不提供编辑入口。", style = WeilanType.Caption)
+                    Spacer(Modifier.height(6.dp))
+                    Text("液体预算：$fluidBudget", style = WeilanType.Meta)
+                    Text("场景锚点：$sceneAnchorText", style = WeilanType.Meta, modifier = Modifier.padding(top = 3.dp))
+                    Text(
+                        "事件 TTL：共 ${eventTtl?.long("total") ?: 0L} 条 · 带 TTL ${eventTtl?.long("with_ttl") ?: 0L} · 生效 ${eventTtl?.long("active") ?: 0L} · 过期 ${eventTtl?.long("expired") ?: 0L}",
+                        style = WeilanType.Meta, modifier = Modifier.padding(top = 3.dp),
+                    )
+                    Text("关系五变量：", style = WeilanType.Meta, modifier = Modifier.padding(top = 6.dp))
+                    if (relS6.isEmpty()) {
+                        Text("暂无与玩家的关系记录", style = WeilanType.Meta, color = Muted)
+                    } else {
+                        relS6.forEach { r ->
+                            val q = r.obj("quality")
+                            val quality = listOf(
+                                "trust" to "信任",
+                                "intimacy" to "亲密",
+                                "power_gap" to "权力差",
+                                "dependence" to "依赖",
+                                "conflict" to "冲突",
+                            ).joinToString(" · ") { (k, label) -> "$label ${q?.long(k)?.toString() ?: "-"}" }
+                            Text(
+                                "${r.str("relationship_id").orEmpty()} · ${(r.str("stage") ?: r.long("stage")?.toString()).orEmpty().ifBlank { "未知阶段" }} · $quality",
+                                style = WeilanType.Meta, color = InkSoft,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                    Text("物种档案：", style = WeilanType.Meta, modifier = Modifier.padding(top = 6.dp))
+                    if (species.isEmpty()) {
+                        Text("无", style = WeilanType.Meta, color = Muted)
+                    } else {
+                        species.forEach { sp ->
+                            val flags = (sp.get("reflex_flags") as? J.A)?.v?.mapNotNull { (it as? J.S)?.v }.orEmpty()
+                            Text(
+                                "${sp.str("entity_id").orEmpty()} · 周期 ${sp.long("cycle_days") ?: 0L} 天 · 发情相位 ${sp.str("estrus_phase").orEmpty().ifBlank { "-" }} · 反射 ${if (flags.isEmpty()) "无" else flags.joinToString("、")}",
+                                style = WeilanType.Meta, color = InkSoft,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        "最近 Δ：${lastDelta ?: "尚无"}",
+                        style = WeilanType.Meta, color = if (lastDelta == null) Muted else Teal,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }

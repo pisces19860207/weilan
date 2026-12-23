@@ -19,7 +19,12 @@ object NativeBridge {
     external fun nativeVersion(): String
 }
 
-class KernelException(val code: String, message: String, val detailCode: String? = null) : Exception(message)
+class KernelException(
+    val code: String,
+    message: String,
+    val detailCode: String? = null,
+    val detailMessage: String? = null,
+) : Exception(message)
 
 /** Kotlin 侧唯一内核入口；UI 不直连 SQLite，不保存第二份世界状态。 */
 class KernelClient(private val rootDir: String) {
@@ -32,7 +37,8 @@ class KernelClient(private val rootDir: String) {
         throw KernelException(
             err?.str("code") ?: "IO",
             err?.str("message") ?: "内核调用失败",
-            err?.str("detail_code")?.takeIf { it.isNotBlank() } ?: err?.str("detail_message")
+            err?.str("detail_code")?.takeIf { it.isNotBlank() },
+            err?.str("detail_message")?.takeIf { it.isNotBlank() },
         )
     }
 

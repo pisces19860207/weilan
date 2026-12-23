@@ -390,6 +390,122 @@ fn ensure_player_physiology(world: &mut WorldState) -> bool {
     true
 }
 
+/// V02-FIX-03：世界页最小只读可观察区（S6 四缺口 + 最近一次 Δ 行）。
+/// 只读世界状态/模拟派生量；不改任何可写路径，不暴露隐藏字段。
+fn build_s6_observability(state: &WorldState, sim: Option<&world_sim::SimState>) -> Json {
+    let physiology = world_sim::player_physiology(state);
+    let fluid_budget = physiology
+        .as_ref()
+        .and_then(|p| p.get("fluid_budget"))
+        .and_then(Json::as_i64);
+
+    let mut relationships = Vec::new();
+    for (key, rel) in &state.relationships {
+        let from = rel.get("from_id").and_then(Json::as_str).unwrap_or("");
+        let to = rel.get("to_id").and_then(Json::as_str).unwrap_or("");
+        if from != "player" && to != "player" {
+            continue;
+        }
+        let mut quality_obj = BTreeMap::new();
+        if let Some(quality) = rel.get("quality").and_then(Json::as_object) {
+            for field in ["trust", "intimacy", "power_gap", "dependence", "conflict"] {
+                let value = quality
+                    .get(field)
+                    .and_then(Json::as_i64)
+                    .map(Json::from)
+                    .unwrap_or(Json::Null);
+                quality_obj.insert(field.to_string(), value);
+            }
+        }
+        let stage = rel
+            .get("stage")
+            .map(|v| match v {
+                Json::String(s) => s.clone(),
+                other => other.to_json_string(),
+            })
+            .unwrap_or_default();
+        relationships.push(Json::object(vec![
+            ("relationship_id", Json::from(key.clone())),
+            ("stage", Json::from(stage)),
+            ("quality", Json::Object(quality_obj)),
+        ]));
+    }
+
+    let scene_anchor = state
+        .variables
+        .get("scene_anchor")
+        .or_else(|| {
+            state
+                .variables
+                .get("world")
+                .and_then(|w| w.get("scene_anchor"))
+        })
+        .cloned()
+        .unwrap_or(Json::Null);
+
+    let mut events_with_ttl = 0u64;
+    let mut events_active = 0u64;
+    let mut events_expired = 0u64;
+    for event in &state.events {
+        if event.get("ttl_minutes").and_then(Json::as_u64).is_some() {
+            events_with_ttl += 1;
+            if world_rules::turn_delta::event_expired(event, state.clock_minutes) {
+                events_expired += 1;
+            } else {
+                events_active += 1;
+            }
+        }
+    }
+
+    let mut species_profiles = Vec::new();
+    for (entity_id, entity) in &state.entities {
+        let Some(profile) = world_core::SpeciesProfile::from_entity(entity) else {
+            continue;
+        };
+        species_profiles.push(Json::object(vec![
+            ("entity_id", Json::from(entity_id.clone())),
+            ("cycle_days", Json::from(profile.cycle_days)),
+            ("estrus_phase", Json::from(profile.estrus_phase)),
+            (
+                "reflex_flags",
+                Json::Array(profile.reflex_flags.into_iter().map(Json::from).collect()),
+            ),
+        ]));
+        if species_profiles.len() >= 8 {
+            break;
+        }
+    }
+
+    let last_delta_line = sim
+        .and_then(|s| s.last_delta.as_ref())
+        .map(world_rules::turn_delta::TurnDelta::from_json)
+        .and_then(|delta| delta.render_delta_line());
+
+    Json::object(vec![
+        (
+            "fluid_budget",
+            fluid_budget.map(Json::from).unwrap_or(Json::Null),
+        ),
+        ("relationships", Json::Array(relationships)),
+        ("scene_anchor", scene_anchor),
+        (
+            "event_ttl",
+            Json::object(vec![
+                ("clock_minutes", Json::from(state.clock_minutes)),
+                ("total", Json::from(state.events.len() as u64)),
+                ("with_ttl", Json::from(events_with_ttl)),
+                ("active", Json::from(events_active)),
+                ("expired", Json::from(events_expired)),
+            ]),
+        ),
+        ("species_profiles", Json::Array(species_profiles)),
+        (
+            "last_delta_line",
+            last_delta_line.map(Json::from).unwrap_or(Json::Null),
+        ),
+    ])
+}
+
 impl Engine {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, FfiError> {
         let root = root.as_ref().to_path_buf();
@@ -602,6 +718,91 @@ impl Engine {
         .map_err(narrate_err)
     }
 
+    /// 世界书来源：与 query_lore_preview 同一口径；卡未绑定时扫全卡。
+    fn lore_sources_for_session(
+        &self,
+        s: &SessionMeta,
+    ) -> Result<Vec<world_lore::LoreSource>, FfiError> {
+        let store = self.store()?;
+        let mut sources: Vec<world_lore::LoreSource> = Vec::new();
+        if s.card_id.is_empty() {
+            for card in store.list_cards().map_err(store_err)? {
+                for (_, payload) in store.load_lorebooks(&card.card_id).map_err(store_err)? {
+                    if let Ok(book) = world_lore::parse_lorebook(&payload) {
+                        sources.push(world_lore::LoreSource {
+                            card_id: card.card_id.clone(),
+                            book,
+                        });
+                    }
+                }
+            }
+        } else {
+            for (_, payload) in store.load_lorebooks(&s.card_id).map_err(store_err)? {
+                if let Ok(book) = world_lore::parse_lorebook(&payload) {
+                    sources.push(world_lore::LoreSource {
+                        card_id: s.card_id.clone(),
+                        book,
+                    });
+                }
+            }
+        }
+        Ok(sources)
+    }
+
+    /// 从提示词档案 root extra 读取世界书可配项（V02-FIX-07）：扫描深度 1–20、预算 64–8000 字符。
+    fn lore_settings_from_prompt(prompt: &PromptProfile) -> (usize, usize) {
+        let budget = prompt
+            .extra
+            .get("lore_budget_chars")
+            .and_then(Json::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(1200)
+            .clamp(64, 8000);
+        let scan = prompt
+            .extra
+            .get("lore_scan_messages")
+            .and_then(Json::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(6)
+            .clamp(1, world_lore::MAX_SCAN_MESSAGES);
+        (budget, scan)
+    }
+
+    /// 生成与提示词预览共用的只读上下文：卡片/提示词档案/连接/状态切片/世界书源。
+    fn turn_context_for(
+        &self,
+        s: &SessionMeta,
+        save: &SaveStore,
+        req: &Json,
+    ) -> Result<TurnContext, FfiError> {
+        let card = self.card_static(s, save)?;
+        let store = self.store()?;
+        let prompt = self.prompt_profile(&store, s.prompt_profile_id.as_deref())?;
+        let conn = self.connection_profile(&store, s.profile_id.as_deref())?;
+        let (lore_budget_chars, lore_scan_messages) = Self::lore_settings_from_prompt(&prompt);
+        let mut ctx = TurnContext::new(s.session_id.clone(), s.epoch, card, prompt, conn)
+            .with_user_name(opt_str(req, "user_name").unwrap_or("玩家"))
+            .with_lore_budget_chars(lore_budget_chars)
+            .with_lore_scan_messages(lore_scan_messages)
+            .with_lore_sources(self.lore_sources_for_session(s)?)
+            .with_retry_bad_effects(false);
+        // M3.2-S3/S5：把玩家自身体感读数与统一反馈切片带进 <world_state>（只读，不进 content_hash）。
+        if let Ok(Some(rec)) = save.load_state() {
+            if let Ok(Some(sim)) = world_sim::load_sim_state(save) {
+                let mut slice = world_narrate::StateSlice::from_world_state(&rec.state);
+                world_rules::append_feedback_slice(
+                    &mut slice,
+                    &rec.state,
+                    "player",
+                    &sim.body_readout.to_json(),
+                    sim.last_delta.as_ref(),
+                );
+                ctx.state_slice = Some(slice);
+            }
+        }
+        Ok(ctx)
+    }
+
     pub fn call(&mut self, method: &str, req: &Json) -> Result<Json, FfiError> {
         match method {
             "get_profile" => Ok(Json::object(vec![
@@ -702,6 +903,7 @@ impl Engine {
             "create_lore_entry" => self.create_lore_entry(req),
             "delete_lore_entry" => self.delete_lore_entry(req),
             "query_lore_preview" => self.query_lore_preview(req),
+            "preview_prompt" => self.preview_prompt(req),
             "list_themes" => self.list_themes(),
             "import_theme" => self.import_theme(req),
             "apply_theme" => self.apply_theme(req),
@@ -1207,6 +1409,58 @@ impl Engine {
         ]))
     }
 
+    fn preview_prompt(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let s = self.session(req)?;
+        self.check_epoch(&s, req)?;
+        let draft_id = req_str(req, "draft_id")?.to_string();
+        let save = self.save_of(&s)?;
+        let mut ctx = self.turn_context_for(&s, &save, req)?;
+        if let Some(draft) = save.load_draft(&draft_id).map_err(store_err)? {
+            ctx.session_id = draft.session_id;
+        }
+        let preview = world_narrate::preview_variant(
+            &save,
+            &ctx,
+            &draft_id,
+            opt_str(req, "continue_variant_id"),
+        )
+        .map_err(narrate_err)?;
+        let messages: Vec<Json> = preview
+            .request_messages()
+            .into_iter()
+            .map(|(role, content)| {
+                Json::object(vec![
+                    ("role", Json::from(role)),
+                    ("content", Json::from(content)),
+                ])
+            })
+            .collect();
+        let activations: Vec<Json> = preview
+            .activations
+            .iter()
+            .map(|a| {
+                Json::object(vec![
+                    ("card_id", Json::from(a.card_id.clone())),
+                    ("lore_id", Json::from(a.lore_id.clone())),
+                    ("entry_id", Json::from(a.entry_id.clone())),
+                    ("sticky", Json::from(a.sticky)),
+                    ("cooldown", Json::from(a.cooldown)),
+                ])
+            })
+            .collect();
+        Ok(Json::object(vec![
+            ("messages", Json::Array(messages)),
+            ("activations", Json::Array(activations)),
+            ("total_tokens", Json::from(preview.total_tokens as u64)),
+            ("budget_tokens", Json::from(preview.budget_tokens as u64)),
+            ("over_budget", Json::from(preview.over_budget)),
+            (
+                "lore_dropped_count",
+                Json::from(preview.lore_dropped.len() as u64),
+            ),
+        ]))
+    }
+
     fn generate_variant(&mut self, req: &Json) -> Result<Json, FfiError> {
         let s = self.session(req)?;
         self.check_epoch(&s, req)?;
@@ -1234,28 +1488,8 @@ impl Engine {
                 ),
             ));
         }
-        let card = self.card_static(&s, &save)?;
-        let store = self.store()?;
-        let prompt = self.prompt_profile(&store, s.prompt_profile_id.as_deref())?;
-        let conn = self.connection_profile(&store, s.profile_id.as_deref())?;
-        let mut ctx = TurnContext::new(draft.session_id.clone(), s.epoch, card, prompt, conn)
-            .with_user_name(opt_str(req, "user_name").unwrap_or("玩家"));
-        // M3.2-S3：把玩家自身体感读数带进 <world_state>（只读切片，不进可写路径）。
-        if let Ok(Some(rec)) = save.load_state() {
-            if let Ok(Some(sim)) = world_sim::load_sim_state(&save) {
-                let mut slice = world_narrate::StateSlice::from_world_state(&rec.state);
-                // M3.2-S5：统一反馈切片（scene → relationships → garments → body_topology → body → Δ → events，
-                // 守字符预算；只读派生量，不进 content_hash、不进可写路径）。
-                world_rules::append_feedback_slice(
-                    &mut slice,
-                    &rec.state,
-                    "player",
-                    &sim.body_readout.to_json(),
-                    sim.last_delta.as_ref(),
-                );
-                ctx.state_slice = Some(slice);
-            }
-        }
+        let mut ctx = self.turn_context_for(&s, &save, req)?;
+        ctx.session_id = draft.session_id.clone();
         // M3.2-S4：候选生成前先过统一门控（纯规则）；有冲突即拦下并回执，不落库、可重试。
         let candidate_parsed = world_narrate::parse_model_output(&raw);
         if let Some(report) = lore_gate_for_save(&save, &candidate_parsed.text_display) {
@@ -1453,16 +1687,23 @@ impl Engine {
             .ok_or_else(|| FfiError::NotFound("世界状态不存在".into()))?;
         let events = save.load_system_events().map_err(store_err)?;
         // M3.2-S3：体感读数是玩家自身派生量，随状态切片一起下发（只读，不进世界真值）。
-        let body = world_sim::load_sim_state(&save)
-            .map_err(|e| verr(e.code(), e.message()))?
-            .map(|sim| sim.body_readout.to_json());
+        let sim_state =
+            world_sim::load_sim_state(&save).map_err(|e| verr(e.code(), e.message()))?;
+        let body = sim_state.as_ref().map(|sim| sim.body_readout.to_json());
         let view = build_player_view_with_body(
             &rec.state,
             &events,
             &PerceptionFilter::default(),
             body.as_ref(),
         );
-        Ok(view.to_json())
+        let mut out = view.to_json();
+        if let Json::Object(map) = &mut out {
+            map.insert(
+                "s6_observability".to_string(),
+                build_s6_observability(&rec.state, sim_state.as_ref()),
+            );
+        }
+        Ok(out)
     }
 
     fn catch_up(&mut self, req: &Json) -> Result<Json, FfiError> {
@@ -2193,36 +2434,23 @@ impl Engine {
         let state = save.lore_state().map_err(store_err)?;
         let message_index = save.committed_message_count().map_err(store_err)? as i64;
         let text = opt_str(req, "text").unwrap_or("").to_string();
+        let store = self.store()?;
+        let prompt = self.prompt_profile(&store, s.prompt_profile_id.as_deref())?;
+        let (default_budget, default_scan) = Self::lore_settings_from_prompt(&prompt);
         let budget_chars = req
             .get("budget_chars")
             .and_then(Json::as_u64)
             .map(|v| v as usize)
-            .unwrap_or(1400)
+            .unwrap_or(default_budget)
             .clamp(64, 8000);
+        let scan_messages = req
+            .get("scan_messages")
+            .and_then(Json::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(default_scan)
+            .clamp(1, world_lore::MAX_SCAN_MESSAGES);
         let turn_id = opt_str(req, "turn_id").unwrap_or("preview").to_string();
-        let store = self.store()?;
-        let mut sources: Vec<world_lore::LoreSource> = Vec::new();
-        if s.card_id.is_empty() {
-            for card in store.list_cards().map_err(store_err)? {
-                for (_, payload) in store.load_lorebooks(&card.card_id).map_err(store_err)? {
-                    if let Ok(book) = world_lore::parse_lorebook(&payload) {
-                        sources.push(world_lore::LoreSource {
-                            card_id: card.card_id.clone(),
-                            book,
-                        });
-                    }
-                }
-            }
-        } else {
-            for (_, payload) in store.load_lorebooks(&s.card_id).map_err(store_err)? {
-                if let Ok(book) = world_lore::parse_lorebook(&payload) {
-                    sources.push(world_lore::LoreSource {
-                        card_id: s.card_id.clone(),
-                        book,
-                    });
-                }
-            }
-        }
+        let sources = self.lore_sources_for_session(&s)?;
         let query = world_lore::LoreQuery {
             card_id: if s.card_id.is_empty() {
                 None
@@ -2234,6 +2462,8 @@ impl Engine {
             turn_id,
             message_index,
             budget_chars,
+            scan_messages,
+            state_terms: world_lore::state_recall_terms(&world.state),
             ..world_lore::LoreQuery::default()
         };
         let slice = world_lore::query_lore(&sources, &query, Some(&state));
@@ -2250,6 +2480,32 @@ impl Engine {
                 ])
             })
             .collect();
+        let activations: Vec<Json> = slice
+            .hits
+            .iter()
+            .filter_map(|hit| {
+                let entry = sources
+                    .iter()
+                    .find(|source| {
+                        source.card_id == hit.card_id && source.book.lore_id == hit.lore_id
+                    })?
+                    .book
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == hit.entry_id)?;
+                let timed = entry.timed.as_ref()?;
+                if timed.sticky <= 0 && timed.cooldown <= 0 {
+                    return None;
+                }
+                Some(Json::object(vec![
+                    ("card_id", Json::from(hit.card_id.clone())),
+                    ("lore_id", Json::from(hit.lore_id.clone())),
+                    ("entry_id", Json::from(hit.entry_id.clone())),
+                    ("sticky", Json::from(timed.sticky)),
+                    ("cooldown", Json::from(timed.cooldown)),
+                ]))
+            })
+            .collect();
         let rendered = slice
             .hits
             .iter()
@@ -2259,6 +2515,8 @@ impl Engine {
         Ok(Json::object(vec![
             ("text", Json::from(rendered)),
             ("hits", Json::Array(hits)),
+            ("activations", Json::Array(activations)),
+            ("scan_messages", Json::from(scan_messages as u64)),
             ("message_index", Json::from(message_index)),
         ]))
     }
@@ -2444,4 +2702,45 @@ fn collect_backup_files(root: &Path, dir: &Path, out: &mut Vec<Json>) -> Result<
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod v02_s6_tests {
+    use super::*;
+
+    #[test]
+    fn s6_observability_renders_integer_relationship_stage() {
+        let mut relationships = BTreeMap::new();
+        relationships.insert(
+            "player->npc".to_string(),
+            Json::object(vec![
+                ("from_id", Json::from("player")),
+                ("to_id", Json::from("npc")),
+                ("stage", Json::from(2i64)),
+                ("quality", Json::object(vec![("trust", Json::from(40i64))])),
+            ]),
+        );
+        let state = WorldState {
+            world_id: "w-s6".to_string(),
+            seed: "seed".to_string(),
+            rev: 1,
+            tick: 0,
+            clock_minutes: 0,
+            variables: BTreeMap::new(),
+            entities: BTreeMap::new(),
+            relationships,
+            events: Vec::new(),
+            counters: BTreeMap::new(),
+        };
+        let obs = build_s6_observability(&state, None);
+        let rels = obs
+            .get("relationships")
+            .and_then(Json::as_array)
+            .expect("relationships 数组");
+        assert_eq!(
+            rels[0].get("stage").and_then(Json::as_str),
+            Some("2"),
+            "整数阶段应转成可读字符串"
+        );
+    }
 }

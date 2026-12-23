@@ -1088,6 +1088,334 @@ mod engine_tests {
         drop(save);
         remove_dir_best_effort(&root);
     }
+
+    #[test]
+    fn v02_fix_lore_prompt_activation_and_observability() {
+        let root = temp_root("v02fix");
+        let mut engine = Engine::open(&root).unwrap();
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../spec/fixtures/import/world-book-mcp-card-v2.json"
+        ))
+        .unwrap();
+        let card_id = import_stored(&mut engine, &bytes);
+        call(
+            &mut engine,
+            "create_world",
+            &format!(
+                r#"{{"world_id":"w-v02","title":"潮汐测试","card_id":"{card_id}","card_kind":"character"}}"#
+            ),
+        );
+        let books = call(
+            &mut engine,
+            "list_lorebooks",
+            &format!(r#"{{"card_id":"{card_id}"}}"#),
+        );
+        let book = books
+            .get("books")
+            .and_then(world_core::Json::as_array)
+            .and_then(|v| v.first())
+            .expect("导入卡应带一本世界书");
+        let lore_id = book
+            .get("lore_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        let created = call(
+            &mut engine,
+            "create_lore_entry",
+            &format!(
+                r#"{{"card_id":"{card_id}","lore_id":"{lore_id}","entry":{{"id":"tide","title":"潮汐规则","keys":["潮汐"],"content":"潮汐条目正文","priority":10,"conditions":{{"enabled":true,"constant":false}},"timed":{{"sticky":2,"cooldown":3}}}}}}"#
+            ),
+        );
+        assert_eq!(
+            created
+                .get("entry")
+                .and_then(world_core::Json::as_object)
+                .and_then(|e| e.get("id"))
+                .and_then(world_core::Json::as_str),
+            Some("tide")
+        );
+
+        // V02-FIX-03：世界状态切片附带只读 S6 观察字段。
+        let slice = call(&mut engine, "get_state_slice", r#"{"session_id":"w-v02"}"#);
+        let s6 = slice
+            .get("s6_observability")
+            .and_then(world_core::Json::as_object)
+            .expect("get_state_slice 应返回 s6_observability");
+        for key in [
+            "fluid_budget",
+            "relationships",
+            "scene_anchor",
+            "event_ttl",
+            "species_profiles",
+            "last_delta_line",
+        ] {
+            assert!(s6.contains_key(key), "s6_observability 缺字段 {key}");
+        }
+
+        // V02-FIX-02：提示词由 Rust 统一装配，预览与生成同源；缺 <world_effects> 不触发假重试。
+        let draft = call(
+            &mut engine,
+            "begin_turn",
+            r#"{"session_id":"w-v02","epoch":1,"player_input":"潮汐涨上来了"}"#,
+        );
+        let draft_id = draft
+            .get("draft_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        let preview = call(
+            &mut engine,
+            "preview_prompt",
+            &format!(r#"{{"session_id":"w-v02","epoch":1,"draft_id":"{draft_id}"}}"#),
+        );
+        let messages = preview
+            .get("messages")
+            .and_then(world_core::Json::as_array)
+            .unwrap();
+        let all_content = messages
+            .iter()
+            .filter_map(|m| m.get("content").and_then(world_core::Json::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            all_content.contains("<world_effects>"),
+            "统一提示词必须带强制输出契约"
+        );
+        assert!(
+            !all_content.contains("无效果可省略"),
+            "不得再出现可省略契约"
+        );
+        assert!(
+            all_content.contains("潮汐条目正文"),
+            "世界书条目应经统一装配进入提示词"
+        );
+        let activations = preview
+            .get("activations")
+            .and_then(world_core::Json::as_array)
+            .unwrap();
+        assert!(
+            activations
+                .iter()
+                .any(|a| a.get("entry_id").and_then(world_core::Json::as_str) == Some("tide")),
+            "预览应返回 sticky/cooldown 激活：{activations:?}"
+        );
+        // 原生部分解析（无 <world_effects>）→ partial 可提交，且不因假重试被覆盖成 LLM_UNREACHABLE。
+        let variant = call(
+            &mut engine,
+            "generate_variant",
+            &format!(
+                r#"{{"session_id":"w-v02","epoch":1,"draft_id":"{draft_id}","raw_response":"海风很轻。"}}"#
+            ),
+        );
+        assert_eq!(
+            variant
+                .get("parse_status")
+                .and_then(world_core::Json::as_str),
+            Some("partial")
+        );
+        let variant_note = variant
+            .get("note")
+            .and_then(world_core::Json::as_str)
+            .unwrap_or("");
+        assert!(
+            !variant_note.contains("LLM_UNREACHABLE"),
+            "关闭假重试后 note 不应变成 LLM_UNREACHABLE：{variant_note}"
+        );
+        let variant_activations = variant
+            .get("lore_activations")
+            .and_then(world_core::Json::as_array)
+            .unwrap();
+        assert!(
+            variant_activations
+                .iter()
+                .any(|a| a.get("entry_id").and_then(world_core::Json::as_str) == Some("tide")),
+            "候选应记录世界书激活：{variant_activations:?}"
+        );
+        let variant_id = variant
+            .get("variant_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+
+        // preview_prompt 支持续写变体（只读，不落库）。
+        let cont_preview = call(
+            &mut engine,
+            "preview_prompt",
+            &format!(
+                r#"{{"session_id":"w-v02","epoch":1,"draft_id":"{draft_id}","continue_variant_id":"{variant_id}"}}"#
+            ),
+        );
+        assert!(
+            cont_preview
+                .get("messages")
+                .and_then(world_core::Json::as_array)
+                .is_some_and(|m| !m.is_empty()),
+            "续写预览应返回非空 messages"
+        );
+
+        // V02-FIX-04：草稿/放弃不推进 LoreState；提交后推进并记录窗口。
+        let save = world_store::SaveStore::open(&root, "s_w-v02").unwrap();
+        assert!(
+            save.lore_state().unwrap().windows.is_empty(),
+            "生成候选/草稿阶段不得推进 LoreState"
+        );
+        call(
+            &mut engine,
+            "discard_draft",
+            &format!(r#"{{"session_id":"w-v02","draft_id":"{draft_id}"}}"#),
+        );
+        assert!(
+            save.lore_state().unwrap().windows.is_empty(),
+            "放弃草稿不得推进 LoreState"
+        );
+
+        let draft2 = call(
+            &mut engine,
+            "begin_turn",
+            r#"{"session_id":"w-v02","epoch":1,"player_input":"再提一次潮汐"}"#,
+        );
+        let draft2_id = draft2
+            .get("draft_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        let variant2 = call(
+            &mut engine,
+            "generate_variant",
+            &format!(
+                r#"{{"session_id":"w-v02","epoch":1,"draft_id":"{draft2_id}","raw_response":"潮声渐响。"}}"#
+            ),
+        );
+        assert_eq!(
+            variant2
+                .get("parse_status")
+                .and_then(world_core::Json::as_str),
+            Some("partial")
+        );
+        let variant2_id = variant2
+            .get("variant_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        assert!(save.lore_state().unwrap().windows.is_empty());
+        call(
+            &mut engine,
+            "commit_turn",
+            &format!(
+                r#"{{"session_id":"w-v02","epoch":1,"draft_id":"{draft2_id}","variant_id":"{variant2_id}"}}"#
+            ),
+        );
+        let window_key = format!("{card_id}::{lore_id}::tide");
+        let state_after = save.lore_state().unwrap();
+        let window = state_after
+            .windows
+            .get(&window_key)
+            .unwrap_or_else(|| panic!("提交后应推进 LoreState：{:?}", state_after.windows));
+        assert!(window.active_until > 0 && window.ready_at > 0);
+
+        // 失败解析（<world_effects> 非法 JSON）可生成候选但拒绝提交，且不推进 LoreState。
+        let draft3 = call(
+            &mut engine,
+            "begin_turn",
+            r#"{"session_id":"w-v02","epoch":1,"player_input":"再试一次"}"#,
+        );
+        let draft3_id = draft3
+            .get("draft_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        let failed_variant = call(
+            &mut engine,
+            "generate_variant",
+            &format!(
+                r#"{{"session_id":"w-v02","epoch":1,"draft_id":"{draft3_id}","raw_response":"正文。<world_effects>{{not json}}</world_effects>"}}"#
+            ),
+        );
+        assert_eq!(
+            failed_variant
+                .get("parse_status")
+                .and_then(world_core::Json::as_str),
+            Some("failed")
+        );
+        let failed_id = failed_variant
+            .get("variant_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+        let rejected = engine.call(
+            "commit_turn",
+            &parse_str(&format!(
+                r#"{{"session_id":"w-v02","epoch":1,"draft_id":"{draft3_id}","variant_id":"{failed_id}"}}"#
+            ))
+            .unwrap(),
+        );
+        assert!(rejected.is_err(), "failed 候选必须拒绝提交");
+        call(
+            &mut engine,
+            "discard_draft",
+            &format!(r#"{{"session_id":"w-v02","draft_id":"{draft3_id}"}}"#),
+        );
+        assert_eq!(save.lore_state().unwrap(), state_after);
+
+        // V02-FIX-07：世界书可配项存 prompt extra 并透传到预览；无持久副作用。
+        let profile = call(
+            &mut engine,
+            "set_prompt_profile",
+            r#"{"session_id":"w-v02","profile":{"profile_id":"default","core_version":"v1","slots":{},"author_note_depth":2,"lore_scan_messages":3,"lore_budget_chars":300}}"#,
+        );
+        assert_eq!(
+            profile
+                .get("lore_scan_messages")
+                .and_then(world_core::Json::as_u64),
+            Some(3)
+        );
+        assert_eq!(
+            profile
+                .get("lore_budget_chars")
+                .and_then(world_core::Json::as_u64),
+            Some(300)
+        );
+        let lore_preview = call(
+            &mut engine,
+            "query_lore_preview",
+            r#"{"session_id":"w-v02","text":"潮汐","turn_id":"turn-x"}"#,
+        );
+        assert_eq!(
+            lore_preview
+                .get("scan_messages")
+                .and_then(world_core::Json::as_u64),
+            Some(3)
+        );
+        let lore_acts = lore_preview
+            .get("activations")
+            .and_then(world_core::Json::as_array)
+            .unwrap();
+        assert!(
+            lore_acts
+                .iter()
+                .any(|a| a.get("entry_id").and_then(world_core::Json::as_str) == Some("tide")),
+            "query_lore_preview 应返回激活列表：{lore_acts:?}"
+        );
+        // 显式请求参数优先于档案默认值。
+        let overridden = call(
+            &mut engine,
+            "query_lore_preview",
+            r#"{"session_id":"w-v02","text":"潮汐","turn_id":"turn-y","scan_messages":9}"#,
+        );
+        assert_eq!(
+            overridden
+                .get("scan_messages")
+                .and_then(world_core::Json::as_u64),
+            Some(9)
+        );
+        // 预览不落库：LoreState 仍停在 commit 后的窗口。
+        assert_eq!(save.lore_state().unwrap(), state_after);
+
+        drop(save);
+        remove_dir_best_effort(&root);
+    }
 }
 
 #[cfg(test)]

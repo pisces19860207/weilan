@@ -38,6 +38,8 @@ pub struct TurnContext {
     pub state_slice: Option<StateSlice>,
     pub lore_sources: Vec<LoreSource>,
     pub lore_budget_chars: usize,
+    pub lore_scan_messages: usize,
+    pub state_terms: Vec<String>,
     pub budget: BudgetConfig,
     pub retry_bad_effects: bool,
     pub stream: bool,
@@ -64,6 +66,8 @@ impl TurnContext {
             state_slice: None,
             lore_sources: Vec::new(),
             lore_budget_chars: 1200,
+            lore_scan_messages: 6,
+            state_terms: Vec::new(),
             budget,
             retry_bad_effects: true,
             stream: false,
@@ -84,6 +88,21 @@ impl TurnContext {
 
     pub fn with_lore_sources(mut self, sources: Vec<LoreSource>) -> Self {
         self.lore_sources = sources;
+        self
+    }
+
+    pub fn with_lore_budget_chars(mut self, chars: usize) -> Self {
+        self.lore_budget_chars = chars.clamp(64, 8000);
+        self
+    }
+
+    pub fn with_lore_scan_messages(mut self, messages: usize) -> Self {
+        self.lore_scan_messages = messages.clamp(1, 20);
+        self
+    }
+
+    pub fn with_state_terms(mut self, terms: Vec<String>) -> Self {
+        self.state_terms = terms;
         self
     }
 
@@ -354,12 +373,18 @@ pub fn query_lore_hits(
     let state = save.lore_state()?;
     let message_index = save.committed_message_count()? as i64;
     let world = require_state(save)?;
+    let mut state_terms = ctx.state_terms.clone();
+    state_terms.extend(world_lore::state_recall_terms(&world.state));
     let query = LoreQuery {
         text: scan_text.to_string(),
         seed: format!("{}:{}", world.world_id, world.state.seed),
         turn_id: turn_id.to_string(),
         message_index,
         budget_chars: ctx.lore_budget_chars,
+        scan_messages: ctx
+            .lore_scan_messages
+            .clamp(1, world_lore::MAX_SCAN_MESSAGES),
+        state_terms,
         ..LoreQuery::default()
     };
     let slice = query_lore(&ctx.lore_sources, &query, Some(&state));
@@ -385,13 +410,19 @@ pub fn query_lore_hits(
     Ok((hits, slice.dropped))
 }
 
-fn scan_text_for_draft(messages: &[ChatMessage], draft: &TurnDraft, extra: Option<&str>) -> String {
+fn scan_text_for_draft(
+    messages: &[ChatMessage],
+    draft: &TurnDraft,
+    extra: Option<&str>,
+    scan_messages: usize,
+) -> String {
     let mut parts: Vec<String> = Vec::new();
     let usable: Vec<&ChatMessage> = messages
         .iter()
         .filter(|m| m.included_in_context && m.role != MessageRole::System)
         .collect();
-    let start = usable.len().saturating_sub(6);
+    let window = scan_messages.clamp(1, world_lore::MAX_SCAN_MESSAGES);
+    let start = usable.len().saturating_sub(window);
     for message in &usable[start..] {
         parts.push(message.text.clone());
     }
@@ -419,7 +450,12 @@ fn build_prompt_input(
         PromptMode::Continue { prefill } => prefill.clone(),
         _ => None,
     };
-    let scan = scan_text_for_draft(&messages, draft, extra_text.as_deref());
+    let scan = scan_text_for_draft(
+        &messages,
+        draft,
+        extra_text.as_deref(),
+        ctx.lore_scan_messages,
+    );
     let (hits, _dropped) = query_lore_hits(save, ctx, &scan, &draft.draft_id)?;
     let summary = save.latest_summary(&draft.session_id)?;
     let speaker_name = ctx.group.as_ref().and_then(|g| g.speaker_name.clone());
@@ -441,15 +477,13 @@ fn build_prompt_input(
     Ok((input, hits))
 }
 
-fn generate_inner(
-    save: &mut SaveStore,
-    backend: &dyn LlmBackend,
+/// 校验草稿状态/纪元/冻结 rev/候选上限并解析 PromptMode（generate 与 preview 共用）。
+fn resolve_variant_mode(
+    save: &SaveStore,
     ctx: &TurnContext,
     draft_id: &str,
     variant_mode: DraftMode<'_>,
-    cancel: &CancelFlag,
-    mut sink: Option<&mut dyn FnMut(&str)>,
-) -> Result<GenerationOutput, NarrateError> {
+) -> Result<(TurnDraft, PromptMode, Option<String>), NarrateError> {
     let draft = save
         .load_draft(draft_id)?
         .ok_or_else(|| NarrateError::NotFound(format!("草稿不存在：{draft_id}")))?;
@@ -465,7 +499,6 @@ fn generate_inner(
             actual: ctx.epoch,
         });
     }
-    validate_epoch(save, draft.epoch)?;
     match draft.status {
         DraftStatus::Draft | DraftStatus::Ready => {}
         DraftStatus::Committed => {
@@ -538,6 +571,21 @@ fn generate_inner(
             )
         }
     };
+    Ok((draft, prompt_mode, continues_variant_id))
+}
+
+fn generate_inner(
+    save: &mut SaveStore,
+    backend: &dyn LlmBackend,
+    ctx: &TurnContext,
+    draft_id: &str,
+    variant_mode: DraftMode<'_>,
+    cancel: &CancelFlag,
+    mut sink: Option<&mut dyn FnMut(&str)>,
+) -> Result<GenerationOutput, NarrateError> {
+    validate_epoch(save, ctx.epoch)?;
+    let (draft, prompt_mode, continues_variant_id) =
+        resolve_variant_mode(save, ctx, draft_id, variant_mode)?;
 
     let (input, _hits) = build_prompt_input(save, ctx, &draft, prompt_mode.clone(), None)?;
     let preview = PromptAssembler::assemble(&input)?;
@@ -782,20 +830,50 @@ pub fn list_variants(save: &SaveStore, draft_id: &str) -> Result<Vec<ReplyVarian
     Ok(save.list_variants(draft_id)?)
 }
 
-/// 只读预览当前草稿会产生/已产生的提示词（调试用）。
+/// 只读预览当前草稿会产生/已产生的提示词（调试/统一装配用）。
 pub fn preview_turn(
     save: &SaveStore,
     ctx: &TurnContext,
     draft_id: &str,
 ) -> Result<PromptPreview, NarrateError> {
+    preview_variant(save, ctx, draft_id, None)
+}
+
+/// V02-FIX-02：统一由 Rust 装配提示词；支持普通草稿与提交前候选续写（只读）。
+pub fn preview_variant(
+    save: &SaveStore,
+    ctx: &TurnContext,
+    draft_id: &str,
+    continue_variant_id: Option<&str>,
+) -> Result<PromptPreview, NarrateError> {
     let draft = save
         .load_draft(draft_id)?
         .ok_or_else(|| NarrateError::NotFound(format!("草稿不存在：{draft_id}")))?;
-    let mode = match &draft.continues_message_id {
-        Some(_) => PromptMode::Continue { prefill: None },
-        None => PromptMode::Normal,
+    let parent_owned = match continue_variant_id {
+        Some(variant_id) => {
+            let parent = draft
+                .variants
+                .iter()
+                .find(|v| v.variant_id == variant_id)
+                .cloned()
+                .ok_or_else(|| NarrateError::NotFound(format!("父候选不存在：{variant_id}")))?;
+            if parent.parse_status == ParseStatus::Failed {
+                return Err(NarrateError::validation(
+                    "PARENT_PARSE_FAILED",
+                    "父候选解析失败，不能在其上续写",
+                ));
+            }
+            Some(parent)
+        }
+        None => None,
     };
-    let (input, _) = build_prompt_input(save, ctx, &draft, mode, None)?;
+    let (draft, prompt_mode, _) = match &parent_owned {
+        Some(parent) => {
+            resolve_variant_mode(save, ctx, draft_id, DraftMode::PreCommitContinue { parent })?
+        }
+        None => resolve_variant_mode(save, ctx, draft_id, DraftMode::Normal)?,
+    };
+    let (input, _) = build_prompt_input(save, ctx, &draft, prompt_mode, None)?;
     PromptAssembler::assemble(&input)
 }
 
@@ -911,7 +989,7 @@ pub fn impersonate(
         created_at: String::new(),
         updated_at: String::new(),
     };
-    let scan = scan_text_for_draft(&messages, &pseudo_draft, None);
+    let scan = scan_text_for_draft(&messages, &pseudo_draft, None, ctx.lore_scan_messages);
     let (hits, _) = query_lore_hits(save, ctx, &scan, "impersonate")?;
     let summary = save.latest_summary(&ctx.session_id)?;
     let input = PromptInput {

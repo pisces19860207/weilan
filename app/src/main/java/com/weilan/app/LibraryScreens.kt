@@ -454,7 +454,7 @@ private fun LorebookTab(state: WeilanState) {
             Column(Modifier.padding(18.dp)) {
                 Text("还没有世界书", style = WeilanType.RoleName)
                 Text(
-                    "导入带 character_book 的角色卡，或导入独立世界书 JSON 后，这里会按书列出条目。点开任意一条即可改关键词、正文、递归、时效、位置深度、优先级与概率，也能新增或删除条目。",
+                    "导入带 character_book 的角色卡，或导入独立世界书 JSON 后，这里会按书列出条目。点开任意一条即可改关键词、别名、正文、递归、时效、优先级与概率，也能新增或删除条目。",
                     style = WeilanType.Body, modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -466,6 +466,27 @@ private fun LorebookTab(state: WeilanState) {
         "世界书不是状态表。状态由微澜维护；条目按策略筛选后带入，不是整本塞给模型。可增删改。",
         tone = "teal",
     )
+    var loreScanText by remember(state.loreScanMessages) { mutableStateOf(state.loreScanMessages) }
+    var loreBudgetText by remember(state.loreBudgetChars) { mutableStateOf(state.loreBudgetChars) }
+    Spacer(Modifier.height(8.dp))
+    WeilanCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text("世界书检索设置（全局）", style = WeilanType.CaptionStrong, color = Ink)
+            Text(
+                "扫描深度：生成候选时用最近多少条消息做关键词召回；单轮注入预算：带入世界的字符上限。",
+                style = WeilanType.Meta, modifier = Modifier.padding(top = 3.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                WeilanField(loreScanText, { loreScanText = it }, "扫描深度（1–20）", Modifier.weight(1f), singleLine = true)
+                WeilanField(loreBudgetText, { loreBudgetText = it }, "单轮预算字符（64–8000）", Modifier.weight(1f), singleLine = true)
+            }
+            Spacer(Modifier.height(8.dp))
+            SmallButton("保存世界书设置", enabled = !state.busy) {
+                state.saveLoreSettings(state.promptProfile?.str("profile_id")?.ifBlank { "default" } ?: "default", loreScanText, loreBudgetText)
+            }
+        }
+    }
     Spacer(Modifier.height(8.dp))
     PillTabs(
         listOf(
@@ -697,6 +718,8 @@ private fun LoreEntryEditor(
     var comment by remember(entry) { mutableStateOf(entry.str("comment") ?: "") }
     var keysText by remember(entry) { mutableStateOf(uiStrings(entry, "keys").joinToString("，")) }
     var aliasesText by remember(entry) { mutableStateOf(uiStrings(entry, "aliases").joinToString("，")) }
+    var secondaryText by remember(entry) { mutableStateOf(uiStrings(entry, "keysecondary").joinToString("，")) }
+    var logic by remember(entry) { mutableStateOf(entry.str("logic") ?: "AND_ANY") }
     var content by remember(entry) { mutableStateOf(entry.str("content").orEmpty()) }
     var priority by remember(entry) { mutableStateOf((entry.long("priority") ?: 0L).toString()) }
     var probability by remember(entry) {
@@ -704,15 +727,15 @@ private fun LoreEntryEditor(
     }
     var enabled by remember(entry) { mutableStateOf(conditions?.bool("enabled") != false) }
     var constant by remember(entry) { mutableStateOf(conditions?.bool("constant") == true) }
-    var regexKeys by remember(entry) { mutableStateOf(entry.bool("regex_keys") == true) }
     var recursionOn by remember(entry) { mutableStateOf(recursion?.bool("enabled") == true) }
     var recursionHops by remember(entry) { mutableStateOf((recursion?.long("max_hops") ?: 1L).toString()) }
     var sticky by remember(entry) { mutableStateOf((timed?.long("sticky") ?: 0L).toString()) }
     var cooldown by remember(entry) { mutableStateOf((timed?.long("cooldown") ?: 0L).toString()) }
     var delay by remember(entry) { mutableStateOf((timed?.long("delay") ?: 0L).toString()) }
     var inclusionGroup by remember(entry) { mutableStateOf(entry.str("inclusion_group") ?: "") }
-    var position by remember(entry) { mutableStateOf(entry.str("position") ?: "") }
-    var depth by remember(entry) { mutableStateOf(entry.long("depth")?.toString() ?: "") }
+    val legacyPosition = remember(entry) { entry.str("position").orEmpty() }
+    val legacyDepth = remember(entry) { entry.long("depth")?.toString().orEmpty() }
+    val legacyRegexKeys = remember(entry) { entry.bool("regex_keys") == true }
     var localError by remember(entry) { mutableStateOf<String?>(null) }
     var showMore by remember(entry) { mutableStateOf(false) }
 
@@ -762,7 +785,7 @@ private fun LoreEntryEditor(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "更多触发选项：次级词 · 逻辑 · 扫描深度 · 时效",
+                "更多触发选项：别名 · 次级词逻辑 · 包含组 · 时效",
                 fontSize = 11.sp, color = InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
@@ -770,17 +793,32 @@ private fun LoreEntryEditor(
         }
         if (showMore) {
             Spacer(Modifier.height(8.dp))
-            WeilanField(aliasesText, { aliasesText = it }, "别名 / 次级词（逗号分隔）", singleLine = true)
+            WeilanField(aliasesText, { aliasesText = it }, "别名（逗号分隔）", singleLine = true)
+            Spacer(Modifier.height(8.dp))
+            WeilanField(secondaryText, { secondaryText = it }, "次级词（逗号分隔，留空=不启用）", singleLine = true)
+            Spacer(Modifier.height(6.dp))
+            Text("次级词逻辑", style = WeilanType.Caption)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                SmallButton("任一命中（AND_ANY）", selected = logic == "AND_ANY") { logic = "AND_ANY" }
+                SmallButton("全部命中（AND_ALL）", selected = logic == "AND_ALL") { logic = "AND_ALL" }
+                SmallButton("全部未命中（NOT_ANY）", selected = logic == "NOT_ANY") { logic = "NOT_ANY" }
+            }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 WeilanField(inclusionGroup, { inclusionGroup = it }, "包含组", Modifier.weight(1f), singleLine = true, placeholder = "同组只取优先级最高")
-                WeilanField(position, { position = it }, "插入位置", Modifier.weight(1f), singleLine = true, placeholder = "如 after_history")
             }
-            Spacer(Modifier.height(8.dp))
-            WeilanField(depth, { depth = it }, "深度（留空=默认）", singleLine = true, placeholder = "非负整数")
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "插入位置：${legacyPosition.ifBlank { "默认" }} · 深度：${legacyDepth.ifBlank { "默认" }}（v1 不生效，兼容保留）",
+                style = WeilanType.Meta, color = Muted,
+            )
+            Text(
+                "正则关键词：${if (legacyRegexKeys) "原条目标记为正则，v1 不支持，导入时记为忽略" else "v1 不支持（兼容保留）"}",
+                style = WeilanType.Meta, color = Muted, modifier = Modifier.padding(top = 2.dp),
+            )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmallButton(if (regexKeys) "正则关键词：开" else "正则关键词：关", selected = regexKeys) { regexKeys = !regexKeys }
                 SmallButton(if (recursionOn) "递归：开" else "递归：关", selected = recursionOn) { recursionOn = !recursionOn }
             }
             if (recursionOn) {
@@ -826,14 +864,9 @@ private fun LoreEntryEditor(
                     localError = "Sticky / Cooldown / Delay 需为非负整数"
                     return@PrimaryButton
                 }
-                val depthText = depth.trim()
-                val depthNumber = if (depthText.isEmpty()) null else depthText.toIntOrNull()
-                if (depthText.isNotEmpty() && (depthNumber == null || depthNumber < 0)) {
-                    localError = "深度请填写非负整数，或留空"
-                    return@PrimaryButton
-                }
                 val keys = splitTags(keysText)
                 val aliases = splitTags(aliasesText)
+                val secondary = splitTags(secondaryText)
                 if (enabled && !constant && keys.isEmpty() && aliases.isEmpty()) {
                     localError = "启用且非常驻时，至少填写一个关键词或别名"
                     return@PrimaryButton
@@ -855,17 +888,16 @@ private fun LoreEntryEditor(
                     "comment" to jStr(comment.trim()),
                     "keys" to J.A(keys.map { jStr(it) }),
                     "aliases" to J.A(aliases.map { jStr(it) }),
+                    "keysecondary" to J.A(secondary.map { jStr(it) }),
+                    "logic" to jStr(logic),
                     "content" to jStr(content.trim()),
                     "priority" to jLong(priorityNumber.toLong()),
                     "probability" to if (probabilityNumber == null) J.Null else J.N(probabilityNumber / 100.0),
                     "enabled" to jBool(enabled),
                     "constant" to jBool(constant),
-                    "regex_keys" to jBool(regexKeys),
                     "recursion" to if (recursionOn) jObj("enabled" to jBool(true), "max_hops" to jLong((hops ?: 1).toLong())) else J.Null,
                     "timed" to timedObj,
                     "inclusion_group" to jStr(inclusionGroup.trim()),
-                    "position" to jStr(position.trim()),
-                    "depth" to if (depthNumber == null) J.Null else jLong(depthNumber.toLong()),
                 )
                 state.saveLoreEntry(cardId, loreId, entryId, patch) { onClose() }
             })
