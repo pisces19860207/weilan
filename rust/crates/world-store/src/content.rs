@@ -567,7 +567,8 @@ impl ContentStore {
                 return Err(StoreError::validation("timed 必须是对象或留空"));
             }
         }
-        for field in ["inclusion_group", "position"] {
+        // group 仅展示分组；inclusion_group 才是运行期互斥组，两者分开保存。
+        for field in ["group", "inclusion_group", "position"] {
             if let Some(value) = patch_obj.get(field) {
                 if value.is_null() {
                     entry.remove(field);

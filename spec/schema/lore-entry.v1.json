@@ -73,6 +73,13 @@
           "namespace": {
             "type": "string"
           },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "界面展示分组：仅用于展示、编辑和导入映射；空值或缺失归入「未分组」；不参与 world-lore 检索、递归、概率或包含组等运行逻辑。运行期互斥组请用 inclusion_group"
+          },
           "recursion": {
             "type": "object",
             "properties": {
@@ -106,7 +113,8 @@
             "additionalProperties": true
           },
           "inclusion_group": {
-            "type": "string"
+            "type": "string",
+            "description": "运行期包含组（互斥组）：同组每回合最多 1 条，按优先级/场景相关分/world_rng 确定性裁决；与界面展示分组 group 严格分开"
           },
           "probability": {
             "type": "number",

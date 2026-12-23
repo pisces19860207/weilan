@@ -1,3 +1,12 @@
+## 2026-12-23 · 世界书展示分组与「书 → 分组 → 条目」懒加载（`perf/lore-list-lazy`）
+
+- **展示分组进入标准**：`spec/schema/lore-entry.v1.json` 增可选 `group`（string/null，仅展示/编辑/导入映射；空值或缺失归入「未分组」）；`world-lore::LoreEntry` 保留 `group` 但不参与检索/递归/概率/包含组，`inclusion_group` 运行语义不变；`world-store` 更新条目保留两个字段。
+- **导入映射纠正**：`world-card` 源 `group` 不再回退写入 `inclusion_group`——源 `group` → 标准 `group`，源 `inclusion_group` → 标准 `inclusion_group`；`mapped_fields` 按实际字段记录。新增 ST/网络平台导入分离测试、`world-lore` 分组往返与 `query_lore` 无关性测试。
+- **MCP 标准暴露**：`weilan-mcp` 新增只读资源 `weilan://spec/lore-entry`（完整条目字段与 `group` / `inclusion_group` 区别），同步 `lore-classification` / `lint-rules` / `import-report` / `card-formats`、`resources.rs` 清单与测试；`tools.rs` 补 `create_pack` / `lint_worldbook` / `query_lore` 展示分组测试。
+- **库 → 世界书 UI**：`LibraryScreen` 世界书页签不再用 `verticalScroll`；`LorebookTab` 改为 `LazyColumn` 两级懒加载（书标题、分组标题、条目、分页按钮均为 item/items；书收起不生分组/条目，组收起不生条目；稳定 key `"$bookKey|$groupId|$entryId"`）。按书 `LoreBookUiCache` 缓存 entries/enabledCount/显示名/分组计数，按组 `LoreGroupFilterCache` 缓存搜索过滤；同书手风琴单组展开；`LORE_ENTRY_PAGE` 30→20 每组独立分页；搜索跨组展示匹配。
+- **自动保存**：`LoreEntryDraft` 统一校验与 patch（含新增「分组」输入框）；`saveLoreEntry` 增 `onResult`，切换分组/收起书/切书/切页签前先保存脏条目并等待真实成功结果；校验或保存失败留在当前编辑并显示错误。
+- **测试**：`cargo test -p world-card -p world-lore -p weilan-mcp --offline` 全绿（world-card 19 / world-lore 13 / weilan-mcp 23）；Android `:app:compileDebugKotlin --offline`、`:app:testDebugUnitTest --offline` 通过；`LoreGroupingLazyTest` 覆盖分组/缓存/1000 条/草稿/懒加载源级守卫。未打 tag、未发版。
+
 ## 2026-12-23 · v0.2.0 发版前修补单 V02-FIX-01～09 收回（`feat/v02-fix-lore-closeout`，提交 `f25ec71` / `95f2875`）
 
 - **V02-FIX-01 · `LORE_CONFLICT` 具体提示**：`WeilanState.errText` 改用 `ErrorText.friendly(KernelException)`，保留 `VALIDATION + LORE_CONFLICT` 及门控子码（如 `garment.fly_not_open`）的具体中文原因并保持可重试；非 `LORE_CONFLICT` 的校验错误仍走通用提示。`ErrorTextTest` 增 4 条子码测试 + 1 条 overload 测试。真机（Honor PGT-AN10）：真实 DeepSeek 多次拒答或改写未稳定复现，改用可控 Mock LLM 复现并确认 UI 显示「候选与世界状态冲突：裤装前襟尚未打开，不能直接掏出（garment.fly_not_open）。本次未落库，可重试」，0 候选落库、`rev=483 / content_hash` 不变。

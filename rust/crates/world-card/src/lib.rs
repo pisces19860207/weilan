@@ -1344,12 +1344,22 @@ fn convert_worldinfo_entry(
         );
     }
 
-    let group = item
+    // 源数据里的 group 是界面展示分组；标准 group 只承接它，
+    // 绝不能回退写入运行期互斥组 inclusion_group。
+    let display_group = item
+        .get("group")
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(group) = display_group {
+        entry.insert("group".to_string(), Json::from(group.to_string()));
+    }
+    let inclusion_group = item
         .get("inclusion_group")
         .and_then(Json::as_str)
-        .or_else(|| item.get("group").and_then(Json::as_str))
+        .map(str::trim)
         .filter(|s| !s.is_empty());
-    if let Some(group) = group {
+    if let Some(group) = inclusion_group {
         entry.insert("inclusion_group".to_string(), Json::from(group.to_string()));
     }
 
@@ -1690,6 +1700,16 @@ pub fn import_lorebook_value(value: &Json) -> Result<ImportedPackage, CardError>
                     .iter()
                     .map(|s| s.to_string()),
             );
+            if book.entries.iter().any(|entry| entry.group.is_some()) {
+                mapped_fields.push("group".to_string());
+            }
+            if book
+                .entries
+                .iter()
+                .any(|entry| entry.inclusion_group.is_some())
+            {
+                mapped_fields.push("inclusion_group".to_string());
+            }
             for entry in &book.entries {
                 mapped_entities.push(format!("lore_entry:{}", entry.id));
             }
@@ -1836,6 +1856,15 @@ fn convert_st_world_info(
             conflicts,
         );
         entries.push(entry);
+    }
+    if entries.iter().any(|entry| entry.get("group").is_some()) {
+        mapped_fields.push("group".to_string());
+    }
+    if entries
+        .iter()
+        .any(|entry| entry.get("inclusion_group").is_some())
+    {
+        mapped_fields.push("inclusion_group".to_string());
     }
     let normalized = Json::object(vec![
         ("schema_version", Json::from(1u32)),
@@ -2108,7 +2137,7 @@ mod tests {
                 .iter()
                 .any(|r| r.source_field.ends_with(".recursion"))
         );
-        for field in ["timed", "inclusion_group", "probability"] {
+        for field in ["timed", "probability"] {
             assert!(
                 pkg.report
                     .converted_rules
@@ -2117,6 +2146,17 @@ mod tests {
                 "缺少已转规则：{field}"
             );
         }
+        assert!(
+            pkg.report.mapped_fields.iter().any(|f| f == "group"),
+            "源 group 应映射到展示分组标准字段"
+        );
+        let book = world_lore::parse_lorebook(&pkg.lorebooks[0]).expect("归一化 ST 世界书可解析");
+        assert_eq!(book.entries[0].group.as_deref(), Some("tide-group"));
+        assert_eq!(
+            book.entries[0].inclusion_group, None,
+            "源 group 不得写入运行期包含组"
+        );
+        assert_eq!(book.entries[1].group, None, "空 group 归入未分组");
         assert!(
             pkg.report
                 .warnings
@@ -2133,6 +2173,32 @@ mod tests {
         assert_eq!(pkg.format_version, "lore-entry-v1");
         assert_eq!(pkg.card_id, "lorebook:lore-m1-tide");
         assert_eq!(pkg.report.unexplained_warnings(), 0);
+    }
+
+    #[test]
+    fn display_group_and_inclusion_group_import_separately() {
+        let raw = parse_str(
+            r#"{"name":"group-book","entries":{
+              "0":{"uid":0,"key":["潮汐"],"content":"只有展示分组","group":"场景/潮汐"},
+              "1":{"uid":1,"key":["潮汐"],"content":"只有运行包含组","inclusion_group":"tide-mutex"},
+              "2":{"uid":2,"key":["潮汐"],"content":"两者都有","group":"场景/港区","inclusion_group":"tide-mutex"}
+            }}"#,
+        )
+        .expect("json");
+        let pkg = import_lorebook_value(&raw).expect("ST 世界书导入");
+        let book = world_lore::parse_lorebook(&pkg.lorebooks[0]).expect("归一化世界书");
+        assert_eq!(book.entries[0].group.as_deref(), Some("场景/潮汐"));
+        assert_eq!(book.entries[0].inclusion_group, None);
+        assert_eq!(book.entries[1].group, None);
+        assert_eq!(
+            book.entries[1].inclusion_group.as_deref(),
+            Some("tide-mutex")
+        );
+        assert_eq!(book.entries[2].group.as_deref(), Some("场景/港区"));
+        assert_eq!(
+            book.entries[2].inclusion_group.as_deref(),
+            Some("tide-mutex")
+        );
     }
 
     #[test]

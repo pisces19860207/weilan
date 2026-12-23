@@ -68,10 +68,17 @@ pub const RESOURCES: &[ResourceSpec] = &[
         text: include_str!("../resources/graph-example.dot"),
     },
     ResourceSpec {
+        uri: "weilan://spec/lore-entry",
+        name: "世界书条目标准（lore-entry.v1）",
+        mime_type: "text/markdown",
+        description: "条目完整字段说明：group 展示分组、keys/aliases、keysecondary/logic、inclusion_group 运行互斥组、constant/priority/timed/recursion/probability/content 等",
+        text: include_str!("../resources/lore-entry.md"),
+    },
+    ResourceSpec {
         uri: "weilan://spec/lore-classification",
         name: "世界书条目分类规范",
         mime_type: "text/markdown",
-        description: "静态设定 / 实体档案 / 规则约束 / 特殊节点 / 氛围描写分类与字段映射",
+        description: "静态设定 / 实体档案 / 规则约束 / 特殊节点 / 氛围描写分类与字段映射（字段标准见 lore-entry）",
         text: include_str!("../resources/lore-classification.md"),
     },
     ResourceSpec {
@@ -155,6 +162,7 @@ mod tests {
             "weilan://spec/card-formats",
             "weilan://spec/png-card",
             "weilan://spec/weilan-card",
+            "weilan://spec/lore-entry",
             "weilan://spec/lore-classification",
             "weilan://spec/import-report",
             "weilan://spec/lint-rules",
@@ -166,6 +174,37 @@ mod tests {
             let text = contents[0].get("text").and_then(Json::as_str).unwrap();
             assert!(!text.trim().is_empty(), "资源 {uri} 不应为空");
         }
+        let lore_entry = read_resource("weilan://spec/lore-entry").unwrap();
+        let lore_entry_text = lore_entry
+            .get("contents")
+            .and_then(Json::as_array)
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("text"))
+            .and_then(Json::as_str)
+            .unwrap();
+        for field in [
+            "group",
+            "inclusion_group",
+            "keys",
+            "aliases",
+            "keysecondary",
+            "logic",
+            "conditions",
+            "priority",
+            "timed",
+            "recursion",
+            "probability",
+            "content",
+            "constant",
+        ] {
+            assert!(
+                lore_entry_text.contains(field),
+                "lore-entry 标准说明缺少字段：{field}"
+            );
+        }
+        assert!(lore_entry_text.contains("展示分组"));
+        assert!(lore_entry_text.contains("运行期互斥组"));
+        assert!(lore_entry_text.contains("未分组"));
         assert!(read_resource("weilan://spec/unknown").is_err());
     }
 }

@@ -155,12 +155,15 @@ class WeilanState(
         lastExportContent = ""
     }
 
-    private fun runBg(work: () -> Unit) {
+    private fun runBg(onFailed: ((String) -> Unit)? = null, work: () -> Unit) {
         if (busy) return
         busy = true
         Thread {
             try { work() }
-            catch (e: Throwable) { ui { error = errText(e); statusText = "失败" } }
+            catch (e: Throwable) {
+                val message = errText(e)
+                ui { error = message; statusText = "失败"; onFailed?.invoke(message) }
+            }
             finally { ui { busy = false } }
         }.start()
     }
@@ -234,25 +237,34 @@ class WeilanState(
     fun saveLoreEntry(
         cardId: String, loreId: String, entryId: String, patch: J.O,
         onSaved: (() -> Unit)? = null,
+        onResult: ((String?) -> Unit)? = null,
     ) {
-        clearMessage()
-        runBg {
-            client.call(
-                "update_lore_entry",
-                jObj(
-                    "card_id" to jStr(cardId),
-                    "lore_id" to jStr(loreId),
-                    "entry_id" to jStr(entryId),
-                    "patch" to patch,
-                ),
-            )
-            val books = (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
-            ui {
-                loreBooks = books
-                info = "世界书条目已保存；下一回合起生效，不改写已提交历史"
-                onSaved?.invoke()
-            }
+        if (busy) {
+            onResult?.invoke("正在处理其它操作，请稍候再试")
+            return
         }
+        clearMessage()
+        runBg(
+            work = {
+                client.call(
+                    "update_lore_entry",
+                    jObj(
+                        "card_id" to jStr(cardId),
+                        "lore_id" to jStr(loreId),
+                        "entry_id" to jStr(entryId),
+                        "patch" to patch,
+                    ),
+                )
+                val books = (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
+                ui {
+                    loreBooks = books
+                    info = "世界书条目已保存；下一回合起生效，不改写已提交历史"
+                    onSaved?.invoke()
+                    onResult?.invoke(null)
+                }
+            },
+            onFailed = { message -> onResult?.invoke(message) },
+        )
     }
 
     fun createLoreEntry(
