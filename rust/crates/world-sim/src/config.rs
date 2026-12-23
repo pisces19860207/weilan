@@ -58,6 +58,8 @@ pub struct SimConfig {
     pub max_active_core_neurons: usize,
     /// M3.1-NEURON / M7-PERF-05：每 tick 活跃 NPC 自治上限（默认 64；其余 NPC 留作背景 LOD，不参与本轮日程推进）。
     pub max_active_npcs: usize,
+    /// M3.2-S3：体感核参数（与 `PerfParams.body` 同默认值；运行时由调用方显式覆盖）。
+    pub body: crate::body_reflex::BodyParams,
 }
 
 impl Default for SimConfig {
@@ -87,6 +89,7 @@ impl Default for SimConfig {
             core: crate::core::CoreNeuronConfig::default(),
             max_active_core_neurons: 4_096,
             max_active_npcs: 64,
+            body: crate::body_reflex::BodyParams::default(),
         }
     }
 }
@@ -219,6 +222,7 @@ impl SimConfig {
             Json::from_u64(self.max_active_npcs as u64),
         );
         obj.insert("core".to_string(), self.core.to_json());
+        obj.insert("body".to_string(), self.body.to_json());
         Json::Object(obj)
     }
 
@@ -262,6 +266,9 @@ impl SimConfig {
         cfg.max_active_npcs = u("max_active_npcs", cfg.max_active_npcs as u64) as usize;
         if let Some(core) = obj.get("core") {
             cfg.core = crate::core::CoreNeuronConfig::from_json(core);
+        }
+        if let Some(body) = obj.get("body") {
+            cfg.body = crate::body_reflex::BodyParams::from_json(body);
         }
         cfg
     }

@@ -6,6 +6,7 @@
 //! 不写死题材规则、不碰 LLM、不直连 UI；所有推演确定性、由世界模型显式驱动。
 #![forbid(unsafe_code)]
 
+pub mod body_bias;
 pub mod causality;
 pub mod error;
 pub mod npc;
@@ -20,6 +21,7 @@ pub mod system;
 /// 供 M0 workspace 冒烟测试引用的 crate 标识。
 pub const CRATE_NAME: &str = "world-rules";
 
+pub use body_bias::{BodyGate, gate_action};
 pub use error::{RuleError, codes};
 pub use npc::{
     CoreReadout, NeuronProfile, NeuronSink, NeuronTier, NpcAction, NpcAutonomyContext,

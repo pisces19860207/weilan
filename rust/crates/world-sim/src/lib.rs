@@ -9,6 +9,7 @@
 //! - 推演不调用 LLM、不做提示词拼装；玩家回合提交仍走 M4 `world_patch::commit_turn`。
 #![forbid(unsafe_code)]
 
+pub mod body_input;
 pub mod body_reflex;
 pub mod config;
 pub mod core;
@@ -21,6 +22,7 @@ pub mod scheduler;
 pub mod state;
 pub mod world_loop;
 
+pub use body_input::{assemble_body_input, player_physiology};
 pub use body_reflex::{
     BODY_NEURONS, BodyFlags, BodyParams, BodyReadout, BodyReflex, CHANNELS as BODY_CHANNELS,
     ChannelSpec, GROUPS as BODY_GROUPS, PER_GROUP as BODY_PER_GROUP,
@@ -225,6 +227,10 @@ pub struct SimOutcome {
     pub system_events: Vec<Json>,
     /// 核心角色 5 标量读出摘要（key = entity_id；只给规则偏置与粗粒度标签，不是世界事实）。
     pub core_readouts: BTreeMap<String, CoreReadout>,
+    /// M3.2-S3：本 tick 体感核只读读数（不是世界事实；不进 `content_hash`）。
+    pub body_readout: crate::body_reflex::BodyReadout,
+    /// M3.2-S3：体感门控结果（规则层是否拦下本 tick 的动作触发与刺激量折减）。
+    pub body_gate: world_rules::BodyGate,
     pub stats: SimStats,
 }
 
@@ -268,6 +274,8 @@ impl SimOutcome {
                 ),
             ),
             ("stats", self.stats.to_json()),
+            ("body_readout", self.body_readout.to_json()),
+            ("body_gate", self.body_gate.to_json()),
         ])
     }
 }
@@ -486,18 +494,53 @@ pub fn sim_tick(
     }
 
     // 3) 生理更新（有生理档案才更新；不改静态档案）。
+    // 体感核的输入取**本 tick 结算前**的生理快照：即时量会被 `step_physiology` 在同 tick 内衰减，
+    // 读数要反映「本 tick 发生的刺激」而不是衰减后的残值。
+    let physiology_before = crate::body_input::player_physiology(&work_world);
     if input.update_physiology {
+        // 玩家刺激量按 10:1 折成生理唤起刺激（0–100 标量），只走世界模型自己的结算路径。
+        let mut intimate_stimuli: BTreeMap<String, i32> = BTreeMap::new();
+        if let Some(raw) = input.stimuli.get("player") {
+            intimate_stimuli.insert(
+                "player".to_string(),
+                (raw / 10).clamp(0, 100).min(i64::from(i32::MAX)) as i32,
+            );
+        }
         let ctx = PhysiologyUpdateContext {
             dt_minutes: cfg.tick_minutes.min(u32::MAX as u64) as u32,
             activity: Activity::Light,
             ambient_temp_c_x10: 220,
             player_location: player_location.clone(),
+            intimate_stimuli,
             ..PhysiologyUpdateContext::default()
         };
         let phys = update_physiology(&mut work_world, &ctx, None)?;
         stats.physiology_updates = phys.updated.len();
         // update_physiology 已把事件写入 state.events；此处不再重复追加。
     }
+
+    // 3.5) 局部体感小核（M3.2-S3）：输入只来自世界模型已结算量（**结算前**的 physiology 快照 +
+    //      本 tick 刺激量），读数只读：不写 WorldState、不进 world-patch、不进 content_hash、不参与焦点排序。
+    {
+        let player_stimulus = input.stimuli.get("player").copied().unwrap_or(0);
+        let body_input = crate::body_input::assemble_from_physiology(
+            physiology_before.as_ref(),
+            work_sim.body.channels(),
+            player_stimulus,
+        );
+        work_sim.body_readout = work_sim.body.step(&cfg.body, &body_input);
+    }
+
+    // 3.6) 体感门控（world-rules 只读偏置）：疼痛/约束/抑制与动作候选冲突时，规则层拦下本 tick 的动作触发。
+    let body_gate = match (&input.player_action, work_sim.body_readout.to_json()) {
+        (Some(action), readout) => world_rules::gate_action(&readout, action),
+        (None, _) => world_rules::BodyGate::default(),
+    };
+    let action_for_settle = if body_gate.blocked {
+        None
+    } else {
+        input.player_action.clone()
+    };
 
     // 4) 系统实体结算（与状态变更同事务语义；dedupe_key 存档内唯一）。
     let mut system_events: Vec<Json> = Vec::new();
@@ -508,7 +551,7 @@ pub fn sim_tick(
             tick,
             clock_minutes,
             base_epoch_secs: cfg.base_epoch_secs,
-            action: input.player_action.clone(),
+            action: action_for_settle,
             node: input.node.clone(),
         };
         let batch = settle_all_systems_with_readouts(
@@ -730,6 +773,8 @@ pub fn sim_tick(
         new_events,
         system_events,
         core_readouts: sim.core_readouts.clone(),
+        body_readout: sim.body_readout.clone(),
+        body_gate,
         stats,
     })
 }

@@ -104,6 +104,11 @@ pub struct SimState {
     pub core_neurons: BTreeMap<String, CoreNeuron>,
     /// 核心角色最新标量读出（key = entity_id，供 world-rules 偏置消费与玩家可见粗粒度标签）。
     pub core_readouts: BTreeMap<String, CoreReadout>,
+    /// M3.2-S3：按会话挂载的局部体感小核（设计稿 §11.67「同一 tick 最多一份」）。
+    /// 只读输出、不写世界真值；随 `sim_state` 行一起存档（快照约 578 B）。
+    pub body: crate::body_reflex::BodyReflex,
+    /// 体感核最新一步读数（只给规则偏置、提示词切片与世界页用）。
+    pub body_readout: crate::body_reflex::BodyReadout,
 }
 
 impl Default for SimState {
@@ -133,6 +138,8 @@ impl SimState {
             event_seq: 0,
             core_neurons: BTreeMap::new(),
             core_readouts: BTreeMap::new(),
+            body: crate::body_reflex::BodyReflex::new(),
+            body_readout: crate::body_reflex::BodyReadout::default(),
         }
     }
 
@@ -323,6 +330,9 @@ impl SimState {
             }
             obj.insert("core_readouts".to_string(), Json::Object(readouts));
         }
+        // M3.2-S3：体感核快照与最新读数（只读派生量，不进 content_hash）。
+        obj.insert("body".to_string(), self.body.to_json());
+        obj.insert("body_readout".to_string(), self.body_readout.to_json());
         Json::Object(obj)
     }
 
@@ -431,6 +441,13 @@ impl SimState {
                     state.core_readouts.insert(id.clone(), readout);
                 }
             }
+        }
+        // M3.2-S3：体感核快照（旧 sim_state 无该字段 → 用默认新核，进度从 0 起）。
+        if let Some(value) = obj.get("body") {
+            state.body = crate::body_reflex::BodyReflex::from_json(value);
+        }
+        if let Some(value) = obj.get("body_readout") {
+            state.body_readout = crate::body_reflex::BodyReadout::from_json(value);
         }
         Ok(state)
     }
