@@ -610,7 +610,7 @@ impl ContentStore {
                 return Err(StoreError::validation("regex_keys 必须是布尔值"));
             }
         }
-        for field in ["keys", "aliases"] {
+        for field in ["keys", "aliases", "keysecondary"] {
             if let Some(value) = patch_obj.get(field) {
                 let items = value
                     .as_array()
@@ -626,6 +626,23 @@ impl ContentStore {
                     }
                 }
                 entry.insert(field.to_string(), Json::Array(parsed));
+            }
+        }
+        if let Some(logic) = patch_obj.get("logic") {
+            if logic.is_null() {
+                entry.remove("logic");
+            } else if let Some(text) = logic.as_str() {
+                let normalized = text.trim().to_ascii_uppercase();
+                if !matches!(normalized.as_str(), "AND_ALL" | "AND_ANY" | "NOT_ANY") {
+                    return Err(StoreError::validation(
+                        "logic 必须是 AND_ALL / AND_ANY / NOT_ANY 之一",
+                    ));
+                }
+                entry.insert("logic".to_string(), Json::from(normalized));
+            } else {
+                return Err(StoreError::validation(
+                    "logic 必须是 AND_ALL / AND_ANY / NOT_ANY 之一",
+                ));
             }
         }
         if let Some(content) = patch_obj.get("content").and_then(Json::as_str) {

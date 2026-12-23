@@ -1196,10 +1196,38 @@ fn convert_worldinfo_entry(
     };
     let aliases = if item.get("aliases").is_some() {
         strings_from_value(item.get("aliases"))
-    } else if item.get("keysecondary").is_some() {
+    } else {
+        Vec::new()
+    };
+    let keysecondary = if item.get("keysecondary").is_some() {
         strings_from_value(item.get("keysecondary"))
     } else {
         strings_from_value(item.get("secondary_keys"))
+    };
+    let logic = if let Some(text) = item.get("logic").and_then(Json::as_str) {
+        match text.trim().to_ascii_uppercase().as_str() {
+            "AND_ALL" => Some("AND_ALL"),
+            "AND_ANY" => Some("AND_ANY"),
+            "NOT_ANY" => Some("NOT_ANY"),
+            _ => None,
+        }
+    } else if let Some(code) = item.get("selectiveLogic").and_then(Json::as_i64) {
+        match code {
+            0 => Some("AND_ANY"),
+            2 => Some("NOT_ANY"),
+            3 => Some("AND_ALL"),
+            _ => {
+                warnings.push(ImportWarning {
+                    code: "UNSUPPORTED_SELECTIVE_LOGIC".to_string(),
+                    field: format!("{field_prefix}.selectiveLogic"),
+                    message: "selectiveLogic=NOT_ALL 未支持，按 AND_ANY 导入".to_string(),
+                    ignored: true,
+                });
+                None
+            }
+        }
+    } else {
+        None
     };
     let content = {
         let raw = item
@@ -1250,6 +1278,15 @@ fn convert_worldinfo_entry(
         "aliases".to_string(),
         Json::Array(aliases.into_iter().map(Json::from).collect()),
     );
+    if !keysecondary.is_empty() {
+        entry.insert(
+            "keysecondary".to_string(),
+            Json::Array(keysecondary.into_iter().map(Json::from).collect()),
+        );
+    }
+    if let Some(logic) = logic {
+        entry.insert("logic".to_string(), Json::from(logic));
+    }
     entry.insert("conditions".to_string(), Json::Object(conditions));
     entry.insert("priority".to_string(), Json::from(priority));
     entry.insert("content".to_string(), Json::from(content));
@@ -2096,6 +2133,46 @@ mod tests {
         assert_eq!(pkg.format_version, "lore-entry-v1");
         assert_eq!(pkg.card_id, "lorebook:lore-m1-tide");
         assert_eq!(pkg.report.unexplained_warnings(), 0);
+    }
+
+    #[test]
+    fn v02_fix_05_regex_keys_reported_ignored_and_keysecondary_mapped() {
+        let raw = parse_str(
+            r#"{"lore_id":"lore-rx","scope":"world","entries":[
+              {"id":"rx","keys":["潮汐"],"regex_keys":true,"content":"正则条目不参与匹配"},
+              {"id":"sec","keys":["潮汐"],"keysecondary":["灯塔"],"logic":"AND_ALL","content":"次级词条目"}
+            ]}"#,
+        )
+        .expect("json");
+        let pkg = import_lorebook_value(&raw).expect("librebook 导入应成功");
+        assert!(
+            pkg.report
+                .ignored_fields
+                .iter()
+                .any(|field| field == "lore:lore-rx[rx].regex_keys"),
+            "regex_keys=true 必须进入 ignored 报告：{:?}",
+            pkg.report.ignored_fields
+        );
+        assert!(
+            pkg.report
+                .warnings
+                .iter()
+                .any(|w| w.code == "IGNORED_LORE_FIELD"
+                    && w.ignored
+                    && w.field.ends_with("[rx].regex_keys")),
+            "应生成 IGNORED_LORE_FIELD 警告：{:?}",
+            pkg.report.warnings
+        );
+        let book = world_lore::parse_lorebook(pkg.lorebooks.first().expect("归一化世界书"))
+            .expect("世界书解析");
+        let sec = book
+            .entries
+            .iter()
+            .find(|e| e.id == "sec")
+            .expect("sec 条目");
+        assert_eq!(sec.keysecondary, vec!["灯塔".to_string()]);
+        assert_eq!(sec.logic, world_lore::SecondaryLogic::AndAll);
+        assert!(sec.aliases.is_empty(), "次级词不得再被塞进别名");
     }
 
     #[test]

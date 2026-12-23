@@ -46,7 +46,8 @@ pub use service::{
     MAX_VARIANTS_PER_DRAFT, TurnContext, begin_continue, begin_turn, delete_message, discard_draft,
     edit_message_text, edit_player_input, generate_continue_variant, generate_variant,
     generate_variant_streaming, generate_variant_with_preview, impersonate, list_variants,
-    parse_fixture_messages, preview_turn, set_message_included, try_update_summary,
+    parse_fixture_messages, preview_turn, preview_variant, set_message_included,
+    try_update_summary,
 };
 pub use transport::{
     CancelFlag, HttpRequest, HttpResponse, HttpTransport, MockReply, MockTransport,

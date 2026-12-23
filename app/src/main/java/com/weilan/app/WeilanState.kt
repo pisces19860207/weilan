@@ -113,6 +113,8 @@ class WeilanState(
     var promptProfile by mutableStateOf<J.O?>(null); private set
     var promptSlotsText by mutableStateOf("")
     var authorNoteDepth by mutableStateOf("2")
+    var loreScanMessages by mutableStateOf("6")
+    var loreBudgetChars by mutableStateOf("1200")
     var apiKeyInput by mutableStateOf("")
     /** 已保存密钥的引用名列表（供界面展示与删除）；真实密钥只放在 secrets 与加密的 SecretStore 里。 */
     var secretRefs by mutableStateOf<List<String>>(emptyList()); private set
@@ -144,7 +146,7 @@ class WeilanState(
     private fun errText(e: Throwable): String = when (e) {
         is KernelException -> {
             val key = e.detailCode?.takeIf { e.code == "VALIDATION" && it.isNotEmpty() }
-            if (key != null) ErrorText.friendly(key, e.message ?: "内核调用失败") else e.message ?: "内核调用失败"
+            if (key != null) ErrorText.friendly(key, e.message ?: "内核调用失败", e.detailCode, e.detailMessage) else e.message ?: "内核调用失败"
         }
         else -> e.message ?: "操作失败"
     }
@@ -183,9 +185,7 @@ class WeilanState(
         ui {
             this.sessions = sessions; this.cards = cards; this.loreBooks = lore; this.personas = personas
             themes = themeList; activeTheme = themeData.str("active")
-            connections = conns; promptProfile = prompt
-            promptSlotsText = prompt.obj("slots")?.json() ?: "{}"
-            authorNoteDepth = (prompt.long("author_note_depth") ?: 2L).toString()
+            connections = conns; applyPromptProfile(prompt)
         }
         if (current != null && sessions.any { it.str("session_id") == current }) openSessionSync(current)
     }
@@ -322,11 +322,15 @@ class WeilanState(
 
     fun refreshPrompt(profileId: String = "default") = runBg {
         val p = client.call("get_prompt_profile", jObj("profile_id" to jStr(profileId))) as J.O
-        ui {
-            promptProfile = p
-            promptSlotsText = p.obj("slots")?.json() ?: "{}"
-            authorNoteDepth = (p.long("author_note_depth") ?: 2L).toString()
-        }
+        ui { applyPromptProfile(p) }
+    }
+
+    private fun applyPromptProfile(p: J.O) {
+        promptProfile = p
+        promptSlotsText = p.obj("slots")?.json() ?: "{}"
+        authorNoteDepth = (p.long("author_note_depth") ?: 2L).toString()
+        loreScanMessages = (p.long("lore_scan_messages") ?: 6L).toString()
+        loreBudgetChars = (p.long("lore_budget_chars") ?: 1200L).toString()
     }
 
     fun openSession(id: String) = runBg {
@@ -509,84 +513,20 @@ class WeilanState(
         return array.v.mapNotNull { (it as? J.S)?.v }.filter { it.isNotBlank() }
     }
 
-    private fun cardPromptBlock(detail: J.O?): String {
-        val payload = detail?.obj("payload")
-        val name = jsonText(payload, "identity", "name").ifBlank { jsonText(payload, "name") }
-        val age = jsonText(payload, "identity", "age")
-        val description = jsonText(payload, "psychology", "description").ifBlank { jsonText(payload, "description") }
-        val personality = jsonText(payload, "psychology", "personality").ifBlank { jsonText(payload, "personality") }
-        val scenario = jsonText(payload, "psychology", "scenario").ifBlank { jsonText(payload, "scenario") }
-        val mesExample = jsonText(payload, "static_layer", "mes_example").ifBlank { jsonText(payload, "mes_example") }
-        val systemPrompt = jsonText(payload, "static_layer", "system_prompt").ifBlank { jsonText(payload, "system_prompt") }
-        val postHistory = jsonText(payload, "static_layer", "post_history_instructions")
-            .ifBlank { jsonText(payload, "post_history_instructions") }
-        return buildString {
-            append("你在演绎角色卡《").append(name.ifBlank { title.ifBlank { "角色" } }).append("》。")
-            append("保持角色口吻，不替玩家决定行动。")
-            if (age.isNotBlank()) append("\n[年龄] ").append(age)
-            if (description.isNotBlank()) append("\n[角色描述]\n").append(description.take(3000))
-            if (personality.isNotBlank()) append("\n[性格]\n").append(personality.take(1500))
-            if (scenario.isNotBlank()) append("\n[场景]\n").append(scenario.take(1500))
-            if (mesExample.isNotBlank()) append("\n[对话示例]\n").append(mesExample.take(1500))
-            if (systemPrompt.isNotBlank()) append("\n[角色卡系统提示]\n").append(systemPrompt.take(2000))
-            if (postHistory.isNotBlank()) append("\n[历史后指令]\n").append(postHistory.take(1500))
+    /** V02-FIX-02：提示词只由 world-narrate 统一装配；Android 不再手拼角色卡/世界书/输出契约。 */
+    private fun previewPromptMessages(sid: String, did: String, continueVariantId: String?): List<Pair<String, String>> {
+        val req = linkedMapOf<String, J>(
+            "session_id" to jStr(sid),
+            "epoch" to jLong(epoch),
+            "draft_id" to jStr(did),
+        )
+        if (continueVariantId != null) req["continue_variant_id"] = jStr(continueVariantId)
+        val preview = client.call("preview_prompt", J.O(req)) as J.O
+        val arr = preview.arr("messages") ?: throw IllegalStateException("内核未返回提示词 messages")
+        return arr.v.map { item ->
+            val m = item as? J.O ?: throw IllegalStateException("提示词消息格式异常")
+            (m.str("role") ?: "user") to (m.str("content") ?: "")
         }
-    }
-
-    private fun lorePromptBlock(sessionId: String, scanText: String, draftId: String): String {
-        // 与 SillyTavern 角色世界书一致：绑定到卡的世界书对所有故事生效；但「哪些条目进入提示词」
-        // 统一交给微澜内核裁决（关键词/常驻、递归、包含组、概率、Sticky/Cooldown/Delay、优先级与预算）。
-        // turn_id 用 draft_id，与内核 generate_variant 记录激活用的查询保持同一随机种子。
-        val preview = runCatching {
-            client.call(
-                "query_lore_preview",
-                jObj(
-                    "session_id" to jStr(sessionId),
-                    "text" to jStr(scanText),
-                    "budget_chars" to jLong(1200),
-                    "turn_id" to jStr(draftId),
-                ),
-            ) as J.O
-        }.getOrNull() ?: return ""
-        val text = preview.str("text").orEmpty().trim()
-        return if (text.isBlank()) "" else "\n[世界书条目]\n$text"
-    }
-
-    private fun httpMessages(sid: String, playerInput: String, draftId: String): List<Pair<String, String>> {
-        val opened = runCatching {
-            (client.call("open_world", jObj("session_id" to jStr(sid))) as J.O).obj("session")
-        }.getOrNull()
-        val cardId = opened?.str("card_id").orEmpty()
-        val detail = if (cardId.isNotBlank()) {
-            runCatching { client.call("get_card", jObj("card_id" to jStr(cardId))) as J.O }.getOrNull()
-        } else null
-        val slice = runCatching { client.call("get_state_slice", jObj("session_id" to jStr(sid))) as J.O }.getOrNull()
-        val worldText = slice?.str("text") ?: ""
-        val historyRaw = (client.call("list_messages", jObj("session_id" to jStr(sid))) as J.O).listOfObj("messages")
-            .filter { it.bool("included_in_context") != false }
-        val history = historyRaw.takeLast(20).map { m ->
-            val role = when (m.str("role")) { "player", "user" -> "user"; "narrator", "comment", "system" -> "system"; else -> "assistant" }
-            role to (m.str("text") ?: "")
-        }
-        val scanText = history.takeLast(6).joinToString("\n") { it.second } + "\n" + playerInput
-        val promptProfileId = opened?.str("prompt_profile_id")?.ifBlank { "default" } ?: "default"
-        val prompt = runCatching {
-            (client.call("get_prompt_profile", jObj("profile_id" to jStr(promptProfileId))) as J.O)
-        }.getOrNull()
-        val slots = prompt?.obj("slots")
-        val mainPrompt = (slots?.get("main_prompt") as? J.S)?.v.orEmpty()
-        val authorNote = (slots?.get("author_note") as? J.S)?.v.orEmpty()
-        val postHistory = (slots?.get("post_history_instructions") as? J.S)?.v.orEmpty()
-        val system = buildString {
-            append(cardPromptBlock(detail))
-            if (worldText.isNotBlank()) { append("\n[玩家可见世界摘要]\n").append(worldText.take(1800)) }
-            append(lorePromptBlock(sid, scanText, draftId))
-            if (mainPrompt.isNotBlank()) append("\n[主提示词]\n").append(mainPrompt.take(2000))
-            if (authorNote.isNotBlank()) append("\n[作者注记]\n").append(authorNote.take(1200))
-            if (postHistory.isNotBlank()) append("\n[历史后指令]\n").append(postHistory.take(1500))
-            append("\n[输出协议]\n正常叙事可按 <world_effects>{\"ops\":[]}</world_effects> 附带结构化效果；无效果可省略。")
-        }
-        return listOf("system" to system) + history + ("user" to playerInput)
     }
 
     private fun generateNow(sid: String, did: String, continueVariantId: String?, playerInput: String) {
@@ -612,7 +552,7 @@ class WeilanState(
             apiBase = profile.apiBase,
             apiKey = key,
             model = profile.model,
-            messages = httpMessages(sid, playerInput, did),
+            messages = previewPromptMessages(sid, did, continueVariantId),
             maxTokens = profile.maxOutputTokens.coerceIn(64, 8192),
             temperature = profile.temperature,
             isCancelled = { cancelFlag.get() },
@@ -1001,17 +941,36 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
         clearMessage()
         runBg {
             val slots = JJson.parse(slotsJson) as? J.O ?: throw IllegalStateException("槽位必须是 JSON 对象")
-            val saved = savePromptRequest(profileId, slots, depth)
+            val saved = savePromptRequest(profileId, slots, depth, currentLoreScan(), currentLoreBudget())
             ui {
-                promptProfile = saved
-                promptSlotsText = saved.obj("slots")?.json() ?: "{}"
-                authorNoteDepth = saved.long("author_note_depth")?.toString() ?: depth.toString()
+                applyPromptProfile(saved)
                 info = "提示词档案已保存（固定核心不可关闭）"
             }
         }
     }
 
-    private fun savePromptRequest(profileId: String, slots: J.O, depth: Int): J.O {
+    private fun currentLoreScan(): Int = loreScanMessages.trim().toIntOrNull()?.coerceIn(1, 20) ?: 6
+    private fun currentLoreBudget(): Int = loreBudgetChars.trim().toIntOrNull()?.coerceIn(64, 8000) ?: 1200
+
+    /** V02-FIX-07：全局世界书可配项（扫描深度 / 单轮注入预算），保存在提示词档案 root extra。 */
+    fun saveLoreSettings(profileId: String, scanText: String, budgetText: String) {
+        val scan = scanText.trim().toIntOrNull()
+        if (scan == null || scan !in 1..20) { error = "世界书扫描深度需为 1–20 整数"; return }
+        val budget = budgetText.trim().toIntOrNull()
+        if (budget == null || budget !in 64..8000) { error = "世界书预算需为 64–8000 字符"; return }
+        val depth = authorNoteDepth.trim().toIntOrNull()?.coerceIn(0, 4) ?: 2
+        clearMessage()
+        runBg {
+            val slots = promptProfile?.obj("slots") ?: jObj()
+            val saved = savePromptRequest(profileId, slots, depth, scan, budget)
+            ui {
+                applyPromptProfile(saved)
+                info = "世界书设置已保存：扫描最近 $scan 条，单轮预算 $budget 字符"
+            }
+        }
+    }
+
+    private fun savePromptRequest(profileId: String, slots: J.O, depth: Int, scan: Int, budget: Int): J.O {
         val req = jObj(
             "session_id" to jStr(currentSessionId ?: ""),
             "profile" to jObj(
@@ -1019,6 +978,8 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
                 "core_version" to jStr("v1"),
                 "slots" to slots,
                 "author_note_depth" to jInt(depth),
+                "lore_scan_messages" to jInt(scan),
+                "lore_budget_chars" to jInt(budget),
             ),
         )
         return client.call("set_prompt_profile", req) as J.O
@@ -1040,11 +1001,9 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
             val slots = LinkedHashMap<String, J>()
             promptProfile?.obj("slots")?.v?.let { slots.putAll(it) }
             slots[slotKey] = if (enabled) jStr(text.trim()) else J.Null
-            val saved = savePromptRequest(profileId, J.O(slots), depth)
+            val saved = savePromptRequest(profileId, J.O(slots), depth, currentLoreScan(), currentLoreBudget())
             ui {
-                promptProfile = saved
-                promptSlotsText = saved.obj("slots")?.json() ?: "{}"
-                authorNoteDepth = saved.long("author_note_depth")?.toString() ?: depth.toString()
+                applyPromptProfile(saved)
                 info = "提示词槽位「${slotKey}」已保存；下一次候选生成起生效"
                 onSaved?.invoke()
             }
@@ -1086,9 +1045,7 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
         ui {
             sessions = sessionsNow; cards = cardList; loreBooks = lore; personas = personaList
             themes = themeList; activeTheme = themeData.str("active")
-            connections = conns; promptProfile = prompt
-            promptSlotsText = prompt.obj("slots")?.json() ?: "{}"
-            authorNoteDepth = (prompt.long("author_note_depth") ?: 2L).toString()
+            connections = conns; applyPromptProfile(prompt)
             info = "备份已恢复：${res.long("files")} 个文件"
         }
         if (current != null && sessionsNow.any { it.str("session_id") == current }) {
@@ -1104,18 +1061,74 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
 
 /** 供纯 JVM 单测复用的错误提示映射（不依赖 Android 类）。 */
 object ErrorText {
-    fun friendly(code: String, fallback: String = "操作失败"): String = when (code) {
-        "VALIDATION" -> "输入校验失败，请检查后重试"
-        "NOT_FOUND" -> "请求的对象不存在，可能已被移除"
-        "CONFLICT" -> "状态已变化，请刷新后重试"
-        "EPOCH_MISMATCH" -> "世界已切换，旧响应已丢弃"
-        "BUSY" -> "当前故事已有生成在进行中"
-        "CANCELLED" -> "操作已取消"
-        "BUDGET_EXCEEDED" -> "超出当前预算限制"
-        "UNSUPPORTED_FORMAT" -> "暂不支持该格式"
-        "VARIANT_LIMIT" -> "候选已达上限（单草稿最多 5 个），请先采用或放弃当前草稿"
-        "SIM_DISABLED" -> "当前故事未启用世界模拟"
-        "IO" -> "本地存储读写失败"
-        else -> fallback
+    fun friendly(
+        code: String,
+        fallback: String = "操作失败",
+        detailCode: String? = null,
+        detailMessage: String? = null,
+    ): String {
+        if (code == "VALIDATION" && detailCode == "LORE_CONFLICT") {
+            return loreConflict(detailMessage)
+        }
+        return when (code) {
+            "VALIDATION" -> "输入校验失败，请检查后重试"
+            "NOT_FOUND" -> "请求的对象不存在，可能已被移除"
+            "CONFLICT" -> "状态已变化，请刷新后重试"
+            "EPOCH_MISMATCH" -> "世界已切换，旧响应已丢弃"
+            "BUSY" -> "当前故事已有生成在进行中"
+            "CANCELLED" -> "操作已取消"
+            "BUDGET_EXCEEDED" -> "超出当前预算限制"
+            "UNSUPPORTED_FORMAT" -> "暂不支持该格式"
+            "VARIANT_LIMIT" -> "候选已达上限（单草稿最多 5 个），请先采用或放弃当前草稿"
+            "SIM_DISABLED" -> "当前故事未启用世界模拟"
+            "IO" -> "本地存储读写失败"
+            else -> fallback
+        }
+    }
+
+    /** V02-FIX-01：把 lore_gate 的冲突码转成用户能看懂的具体原因（不回显内部堆栈/路径）。 */
+    fun loreConflict(detailMessage: String?): String {
+        val codeRegex = Regex("[a-z_]+\\.[a-z_]+")
+        val codes = codeRegex.findAll(detailMessage ?: "")
+            .map { it.value }
+            .distinct()
+            .toList()
+        if (codes.isEmpty()) {
+            return "候选与当前世界状态冲突，本次未落库；请调整动作或状态后重试"
+        }
+        val labels = codes.take(3).joinToString("；") { conflictLabel(it) }
+        return "候选与世界状态冲突：$labels。本次未落库，可重试"
+    }
+
+    private fun conflictLabel(code: String): String = when (code) {
+        "garment.fly_not_open" -> "裤装前襟尚未打开，不能直接掏出（$code）"
+        "garment.fly_requires_worn" -> "衣物未穿在身上，不能做开前襟动作（$code）"
+        "garment.no_fly_garment" -> "当前没有带前襟的衣物（$code）"
+        "garment.shorts_waist_pull" -> "当前下装状态不支持直接拉下裤腰（$code）"
+        "garment.hem_not_open" -> "下摆尚未打开，不能直接拉下衣物（$code）"
+        "garment.no_shorts_slot" -> "当前没有短裤槽位衣物（$code）"
+        "garment.pocket_blocks_undress" -> "手在口袋里时不能直接脱下衣物（$code）"
+        "garment.no_pocket_garment" -> "当前没有带口袋的衣物（$code）"
+        "garment.nothing_to_lower" -> "当前没有可褪下的下装（$code）"
+        "garment.already_removed" -> "衣物已经脱下了（$code）"
+        "garment.half_off_claims_ankles" -> "衣物还卡在腿中段，不能写成已到脚踝（$code）"
+        "garment.half_off_claims_removed" -> "衣物还卡在腿中段，不能写成已完全脱下（$code）"
+        "garment.waist_pull_claims_removed" -> "只拉下裤腰不能写成已完全脱下（$code）"
+        "garment.fly_claims_waist_down" -> "只开前襟不能写成裤腰已下移（$code）"
+        "garment.soft_extract_claims_full_erect" -> "疲软状态掏出时不能写成完全勃起（$code）"
+        "visibility.concealed_but_seen" -> "当前被遮挡，不能写成被看见（$code）"
+        "visibility.seen_but_blocked" -> "当前可见，不能写成被遮挡或看不见（$code）"
+        "body.constraint_blocks_undress" -> "身体被约束，无法完成脱衣动作（$code）"
+        "body.inhibition_blocks_escape" -> "处于抑制状态，无法完成逃跑动作（$code）"
+        "body.pain_blocks_exertion" -> "疼痛状态下无法完成发力动作（$code）"
+        "relationship.tug_stage_too_low" -> "关系阶段不足，不能完成该拉扯动作（$code）"
+        else -> when {
+            code.startsWith("garment.") -> "衣物状态不满足该动作（$code）"
+            code.startsWith("visibility.") -> "可见性或遮挡状态冲突（$code）"
+            code.startsWith("topology.") -> "身体解剖状态不满足该动作（$code）"
+            code.startsWith("body.") -> "身体状态不满足该动作（$code）"
+            code.startsWith("relationship.") -> "关系阶段不满足该动作（$code）"
+            else -> "世界状态规则冲突（$code）"
+        }
     }
 }
