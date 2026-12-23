@@ -1,3 +1,10 @@
+## 2026-12-23 · 真机验完：体感单步耗时实测（S3c）+ PersonaEditor 真机截图与三处修复（`M7-PERF-11` ③ Android / `M2.1-UI`）
+
+- **真机单步耗时（`M7-PERF-11` ③ 的 Android 部分，S3c）**：把现有 `weilan-cli`（Rust 源码未改）交叉编译为 `aarch64-linux-android` release 推 Honor PGT-AN10（SM8550 / arm64-v8a / Android 17）跑 `bench-body`（20000 步 × 8 轮）：p50 单轮 33.0–35.8 ms → **1.65–1.79 µs/步**（最快 1.63 µs/步；3 次重复 mean 1.72–1.91；主机 2.07–2.45），快照 578 B；input/threshold/inhibit/refractory 扫参 touch/heat/arousal/constraint 与主机表逐项一致；`bench-neuron` 10 万 × 12 轮 mean 4.42 ms（≈0.039 µs/神经元步，active 64/limit 64）。
+- **PersonaEditor 真机截图（`M2.1-UI`）**：库→人物新建→展开，截「体貌与生理 / 仅本地私密 / 完整档案 JSON」三分区与保存结果，落 `docs/实机验收-2026-12-22/38–43-persona-*.png`；体貌与生理填 `{"chest":"flat"}` 保存后 DB `card.body_profile` 落盘、`content_hash` `7dddbf79…`→`9ffa003e…`。
+- **三处真机缺陷修复（`WeilanState.kt` / `LibraryScreens.kt`）**：①新建人物 `persona_id` 留空 → FFI `upsert_persona` 报 `MISSING_FIELD`（`resolvePersonaId` 留空生成 `p_<base36>`）；②列表显示「年龄未填」（改读 `persona.card.identity.age`，`personaAgeOf`）；③展开后保存报「输入校验失败」（`personaDraftJson` 取记录内 `persona` 根，原来把整条 PersonaRecord 当 Persona 传、缺 `card`）。新增 `PersonaIdTest`(3) / `PersonaRecordTest`(3)，`:app:testDebugUnitTest` 20 条全绿。
+- **文档**：`docs/M3.2交付.md` 追加 S3c 节并回填 ③；`docs/微澜-设计稿-v1.72.md` §11.67 性能预算行/真机段/变更记录；`docs/待做.md`（M7-PERF-11 进度、M2.1-UI 收口）、`docs/M7性能基线与参数.md`、`docs/路线图-v0.2与设计稿排期.md`、`docs/M7交付.md`、`README.md`。未打 tag、未发版。
+
 ## 2026-12-23 · 体感读数接线 S3b：玩家生理档案种入 + 真机一轮（`M3.2-BODY-03` / `M7-PERF-11`）
 
 - **玩家生理档案种入**：`world-ffi` 新增 `ensure_player_physiology`——`create_world` 建新世界、`catch_up` 补算旧会话时若 `entities` 无 `player` 则种入 `role_type: player` + `dynamic_state.physiology = PhysiologyState::default()`（不覆盖已有 `player`，之后只由 `world-rules::physiology` 推进；`world-patch` 白名单不含 `physiology`，LLM 写不进）。此前全仓无生产路径创建玩家实体，体感读数恒为环境基线（热感 5、其余 0）。
