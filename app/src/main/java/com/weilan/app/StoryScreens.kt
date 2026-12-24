@@ -61,7 +61,6 @@ internal fun StoryHomeScreen(
     state: WeilanState,
     onOpenReading: () -> Unit,
     onGoLibrary: () -> Unit,
-    onGoWorld: () -> Unit,
 ) {
     var pendingDelete by remember { mutableStateOf<J.O?>(null) }
     var filter by remember { mutableStateOf("all") }
@@ -105,8 +104,6 @@ internal fun StoryHomeScreen(
                             )
                         }
                         MetaChip("当前故事", active = true)
-                        Spacer(Modifier.width(2.dp))
-                        IconBtn("refresh", "刷新当前故事") { state.refreshCurrent() }
                     }
                     Text(
                         state.title.ifBlank { "未命名故事" },
@@ -130,14 +127,6 @@ internal fun StoryHomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PrimaryButton("继续阅读", modifier = Modifier.weight(1f), onClick = onOpenReading)
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SmallButton("世界状态", modifier = Modifier.weight(1f)) { onGoWorld() }
-                        SmallButton("卡与设定", modifier = Modifier.weight(1f)) { onGoLibrary() }
                     }
                 }
             }
