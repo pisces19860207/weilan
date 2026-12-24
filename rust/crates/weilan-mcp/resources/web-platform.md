@@ -86,6 +86,6 @@
 
 ## 5. 边界
 
-- 本轮只做数据层与校验：不生成 HTML、不做 App UI、不做配置器导入向导。
+- 数据层不生成 HTML、不做 App UI；HTML 配置器的只读抽取/校验导入向导见 `weilan://spec/web-configurator`（S9，工具 `import_web_configurator`）。
 - 不修改 `world-lore` 运行规则；`group` 不参与 `query_lore` 匹配。
 - 零第三方 crate；所有实现走 `world-core::Json`。
