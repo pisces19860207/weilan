@@ -35,12 +35,18 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -556,6 +562,42 @@ internal fun IconBtn(
             contentAlignment = Alignment.Center,
         ) {
             LineGlyph(key, InkSoft, Modifier.size(18.dp))
+        }
+    }
+}
+
+/** 故事类页面（故事首页 / 阅读页）右上角统一的三点菜单：刷新当前故事 / 世界状态 / 卡与设定。 */
+@Composable
+internal fun StoryOverflowMenu(
+    hasSession: Boolean,
+    onRefresh: () -> Unit,
+    onGoWorld: () -> Unit,
+    onGoLibrary: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        IconBtn("more", "故事菜单") { menuOpen = true }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            containerColor = Surface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Line),
+        ) {
+            if (hasSession) {
+                DropdownMenuItem(
+                    text = { Text("刷新当前故事", style = WeilanType.UiTitleSmall) },
+                    onClick = { menuOpen = false; onRefresh() },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("世界状态", style = WeilanType.UiTitleSmall) },
+                onClick = { menuOpen = false; onGoWorld() },
+            )
+            DropdownMenuItem(
+                text = { Text("卡与设定", style = WeilanType.UiTitleSmall) },
+                onClick = { menuOpen = false; onGoLibrary() },
+            )
         }
     }
 }

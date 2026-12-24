@@ -329,6 +329,7 @@ internal fun ReadingScreen(
     state: WeilanState,
     onBack: () -> Unit,
     onGoLibrary: () -> Unit,
+    onGoWorld: () -> Unit,
 ) {
     var editTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var draftEdit by remember { mutableStateOf("") }
@@ -337,7 +338,7 @@ internal fun ReadingScreen(
     LaunchedEffect(state.messages.size) { listState.scrollTo(listState.maxValue) }
 
     Column(Modifier.fillMaxSize().background(Paper).imePadding()) {
-        ReadingTopBar(state, onBack = onBack)
+        ReadingTopBar(state, onBack = onBack, onGoWorld = onGoWorld, onGoLibrary = onGoLibrary)
         state.error?.let { msg -> MessageBanner(msg, ErrorBg, ErrorInk) { state.clearMessage() } }
         state.info?.let { msg -> MessageBanner(msg, InfoBg, InfoInk) { state.clearMessage() } }
 
@@ -672,7 +673,12 @@ private fun MessageActions(
 }
 
 @Composable
-private fun ReadingTopBar(state: WeilanState, onBack: () -> Unit) {
+private fun ReadingTopBar(
+    state: WeilanState,
+    onBack: () -> Unit,
+    onGoWorld: () -> Unit,
+    onGoLibrary: () -> Unit,
+) {
     val cardName = state.cards.firstOrNull { it.str("card_id") == state.sessionMeta?.str("card_id") }?.str("name")
     Surface(color = Paper, modifier = Modifier.statusBarsPadding()) {
         Column {
@@ -698,7 +704,12 @@ private fun ReadingTopBar(state: WeilanState, onBack: () -> Unit) {
                     )
                 }
                 if (state.sessionId != null) {
-                    IconBtn("more", "刷新当前故事") { state.refreshCurrent() }
+                    StoryOverflowMenu(
+                        hasSession = true,
+                        onRefresh = { state.refreshCurrent() },
+                        onGoWorld = onGoWorld,
+                        onGoLibrary = onGoLibrary,
+                    )
                 }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))

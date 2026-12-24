@@ -5,7 +5,6 @@
 // 口径：阅读时收起底栏，只留返回与当前故事；故事、世界、库、设置各有自己的头部，不共用同一张大标题。
 package com.weilan.app
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -22,8 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,6 +64,7 @@ internal fun WeilanApp(state: WeilanState) {
                 state = state,
                 onBack = { readingOpen = false },
                 onGoLibrary = { readingOpen = false; tab = "library" },
+                onGoWorld = { readingOpen = false; tab = "world" },
             )
         } else {
             Scaffold(
@@ -131,7 +129,6 @@ private fun StoryHeader(
     onGoWorld: () -> Unit,
     onGoLibrary: () -> Unit,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -147,31 +144,12 @@ private fun StoryHeader(
             Text("微澜", style = WeilanType.BrandTitle)
             Text("ZG Kernel · 日光纸", style = WeilanType.Meta, letterSpacing = 0.6.sp, modifier = Modifier.padding(top = 3.dp))
         }
-        Box {
-            IconBtn("more", "故事菜单") { menuOpen = true }
-            DropdownMenu(
-                expanded = menuOpen,
-                onDismissRequest = { menuOpen = false },
-                containerColor = Surface,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, Line),
-            ) {
-                if (hasSession) {
-                    DropdownMenuItem(
-                        text = { Text("刷新当前故事", style = WeilanType.UiTitleSmall) },
-                        onClick = { menuOpen = false; onRefresh() },
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text("世界状态", style = WeilanType.UiTitleSmall) },
-                    onClick = { menuOpen = false; onGoWorld() },
-                )
-                DropdownMenuItem(
-                    text = { Text("卡与设定", style = WeilanType.UiTitleSmall) },
-                    onClick = { menuOpen = false; onGoLibrary() },
-                )
-            }
-        }
+        StoryOverflowMenu(
+            hasSession = hasSession,
+            onRefresh = onRefresh,
+            onGoWorld = onGoWorld,
+            onGoLibrary = onGoLibrary,
+        )
     }
 }
 
