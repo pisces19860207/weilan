@@ -3,12 +3,16 @@
 //! 微澜作者 MCP 的 JSON 取值与文件小工具。
 //!
 //! 本文件职责：参数取值、JSON 校验、原子写文件、SHA-256 与结构化错误结果。
-//! 口径：只用 world-core 自研 JSON，不引入 serde_json；写入先写临时文件再改名。
+//! 口径：只用 world-core 自研 JSON，不引入 serde_json；写入优先临时文件 + rename 原子替换，
+//! 受限 Windows 目录（目录 ACL 拒绝删除子项）退回原地截断写。
 //! 依赖边界：std + world-core。
 
 use crate::McpError;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use world_core::{Json, json, sha256_hex};
 
 pub fn sha256_text(text: &str) -> String {
@@ -126,26 +130,87 @@ pub fn read_json_file(path: &Path) -> Result<Json, McpError> {
 }
 
 pub fn write_text_atomic(path: &Path, text: &str) -> Result<(), McpError> {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             McpError::new("IO", format!("创建目录 {} 失败：{err}", parent.display()))
         })?;
     }
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!(
-        "{}.tmp-{}",
+        "{}.tmp-{}-{seq}",
         path.extension().and_then(|e| e.to_str()).unwrap_or("json"),
         std::process::id()
     ));
     fs::write(&tmp, text).map_err(|err| {
+        let _ = fs::remove_file(&tmp);
         McpError::new("IO", format!("写入临时文件 {} 失败：{err}", tmp.display()))
     })?;
-    if path.exists() {
-        // Windows 上 rename 不会覆盖已存在文件；先移除旧文件（调用方需要备份时会先备份）。
-        let _ = fs::remove_file(path);
+    // 原子替换：std 的 rename 在 Unix 是 rename(2)，在 Windows 是 MoveFileEx(MOVEFILE_REPLACE_EXISTING)，
+    // 两边都直接覆盖已存在目标。不再先删目标：删后 rename 失败会丢原文件，也会让并发读看到缺口。
+    // Windows 上目标只读或被杀毒/索引短暂占用会返回拒绝访问：清只读并退避重试。
+    let mut last_err = None;
+    for attempt in 0..5u32 {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                if attempt == 0 {
+                    clear_readonly(path);
+                }
+                last_err = Some(err);
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_millis(10 * u64::from(attempt + 1)));
+                }
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(McpError::new(
+                    "IO",
+                    format!("替换 {} 失败：{err}", path.display()),
+                ));
+            }
+        }
     }
-    fs::rename(&tmp, path)
-        .map_err(|err| McpError::new("IO", format!("替换 {} 失败：{err}", path.display())))
+    // 受限 Windows 环境（如目录继承 Deny DeleteSubdirectoriesAndFiles）可能始终拒绝覆盖改名：
+    // 退回原地截断写。原子性降级，但保证内容落盘且不残留临时文件。
+    if last_err
+        .as_ref()
+        .is_some_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied)
+    {
+        clear_readonly(path);
+        if let Ok(mut file) = fs::OpenOptions::new().write(true).truncate(true).open(path) {
+            if file.write_all(text.as_bytes()).is_ok() && file.flush().is_ok() {
+                let _ = fs::remove_file(&tmp);
+                return Ok(());
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(McpError::new(
+        "IO",
+        format!(
+            "替换 {} 失败：{}",
+            path.display(),
+            last_err.map_or_else(|| "未知错误".to_string(), |err| err.to_string())
+        ),
+    ))
 }
+
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn clear_readonly(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            // 仅 Windows 分支编译：这里只清 FILE_ATTRIBUTE_READONLY，不涉及 Unix 权限位。
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn clear_readonly(_path: &Path) {}
 
 pub fn write_json_atomic(path: &Path, value: &Json) -> Result<(), McpError> {
     write_text_atomic(path, &value.to_json_string())
@@ -180,6 +245,49 @@ mod tests {
         let dir = scratch_dir(&format!("weilan-mcp-util-{}", std::process::id()));
         let path = dir.join("a.json");
         write_json_atomic(&path, &Json::object(vec![("v", Json::from(1u64))])).unwrap();
+        write_json_atomic(&path, &Json::object(vec![("v", Json::from(2u64))])).unwrap();
+        assert_eq!(
+            read_json_file(&path)
+                .unwrap()
+                .get("v")
+                .and_then(Json::as_i64),
+            Some(2)
+        );
+        crate::util::remove_dir_best_effort(&dir);
+    }
+
+    #[test]
+    fn write_json_atomic_repeated_overwrites_leave_no_temp_file() {
+        let dir = scratch_dir(&format!("weilan-mcp-util-repeat-{}", std::process::id()));
+        let path = dir.join("state.json");
+        for i in 1..=20u64 {
+            write_json_atomic(&path, &Json::object(vec![("v", Json::from(i))])).unwrap();
+            assert_eq!(
+                read_json_file(&path)
+                    .unwrap()
+                    .get("v")
+                    .and_then(Json::as_i64),
+                Some(i as i64)
+            );
+        }
+        let leftovers: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "残留临时文件：{leftovers:?}");
+        crate::util::remove_dir_best_effort(&dir);
+    }
+
+    #[test]
+    fn write_json_atomic_replaces_readonly_target() {
+        let dir = scratch_dir(&format!("weilan-mcp-util-ro-{}", std::process::id()));
+        let path = dir.join("readonly.json");
+        write_json_atomic(&path, &Json::object(vec![("v", Json::from(1u64))])).unwrap();
+        let mut perms = fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&path, perms).unwrap();
         write_json_atomic(&path, &Json::object(vec![("v", Json::from(2u64))])).unwrap();
         assert_eq!(
             read_json_file(&path)
