@@ -1206,6 +1206,98 @@ fn strings_from_value(value: Option<&Json>) -> Vec<String> {
     }
 }
 
+/// 拆网络平台原生关键词串：`_or_a@wb@b`（任一词命中）/ `_and_a@wb@b`（全部词命中）。
+/// `_and_` 按微澜现有运行语义落到 `keys[0]` + `keysecondary` + `logic=AND_ALL`
+/// （主词先命中、次级词全部命中才触发，结果等价）；
+/// 不带前缀且不含 `@wb@` 时沿用 ST/Tavo 兼容形态（逗号分隔）。
+fn parse_web_platform_keywords(
+    value: Option<&Json>,
+) -> (Vec<String>, Vec<String>, Option<&'static str>) {
+    let Some(Json::String(text)) = value else {
+        return (strings_from_value(value), Vec::new(), None);
+    };
+    let trimmed = text.trim();
+    let (mode, body) = if let Some(rest) = trimmed.strip_prefix("_and_") {
+        (Some("AND_ALL"), rest)
+    } else if let Some(rest) = trimmed.strip_prefix("_or_") {
+        (None, rest)
+    } else {
+        (None, trimmed)
+    };
+    let words: Vec<String> = if mode.is_some() || body.contains("@wb@") {
+        body.split("@wb@")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    } else {
+        body.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    match mode {
+        Some(logic) if words.len() > 1 => {
+            let mut iter = words.into_iter();
+            let primary = iter.next().into_iter().collect();
+            (primary, iter.collect(), Some(logic))
+        }
+        _ => (words, Vec::new(), None),
+    }
+}
+
+/// 网络平台原生字段里微澜没有对应运行语义的（触发区域 / 注入位置 / 正则匹配）：
+/// 按字段聚合各记一条 ignored 警告，既不静默丢字段，也不把告警刷成逐条。
+fn push_unmapped_web_platform_warnings(
+    raw_entries: &[(String, &Json)],
+    warnings: &mut Vec<ImportWarning>,
+    skipped_items: &mut Vec<String>,
+) {
+    let count_present = |name: &str| -> usize {
+        raw_entries
+            .iter()
+            .filter(|(_, item)| item.get(name).map(|v| !v.is_null()).unwrap_or(false))
+            .count()
+    };
+    for (name, message) in [
+        (
+            "key_region",
+            "网络平台 key_region（触发区域 1-7）微澜不区分触发来源，未映射",
+        ),
+        (
+            "value_region",
+            "网络平台 value_region（注入位置 1-7）微澜无提示词/前置词/后置词分段注入，未映射",
+        ),
+    ] {
+        let count = count_present(name);
+        if count > 0 {
+            skipped_items.push(format!("entries[*].{name}"));
+            warnings.push(ImportWarning {
+                code: "UNMAPPED_WEB_PLATFORM_FIELD".to_string(),
+                field: format!("entries[*].{name}"),
+                message: format!("{message}（共 {count} 条）"),
+                ignored: true,
+            });
+        }
+    }
+    let regex_count = raw_entries
+        .iter()
+        .filter(|(_, item)| item.get("match_type").and_then(Json::as_i64) == Some(3))
+        .count();
+    if regex_count > 0 {
+        skipped_items.push("entries[*].match_type".to_string());
+        warnings.push(ImportWarning {
+            code: "UNMAPPED_WEB_PLATFORM_FIELD".to_string(),
+            field: "entries[*].match_type".to_string(),
+            message: format!(
+                "网络平台 match_type=3（正则）微澜运行期不支持正则关键词，按普通关键词导入、不按正则执行（共 {regex_count} 条）"
+            ),
+            ignored: true,
+        });
+    }
+}
+
 fn convert_character_book(
     card_id: &str,
     book: &Json,
@@ -1271,21 +1363,24 @@ fn convert_worldinfo_entry(
         entry_id = renamed;
         seen_ids.insert(entry_id.clone());
     }
-    let keys = if item.get("keys").is_some() {
-        strings_from_value(item.get("keys"))
+    let (keys, derived_secondary, derived_logic) = if item.get("keys").is_some() {
+        (strings_from_value(item.get("keys")), Vec::new(), None)
     } else {
-        strings_from_value(item.get("key"))
+        parse_web_platform_keywords(item.get("key"))
     };
     let aliases = if item.get("aliases").is_some() {
         strings_from_value(item.get("aliases"))
     } else {
         Vec::new()
     };
-    let keysecondary = if item.get("keysecondary").is_some() {
+    let mut keysecondary = if item.get("keysecondary").is_some() {
         strings_from_value(item.get("keysecondary"))
     } else {
         strings_from_value(item.get("secondary_keys"))
     };
+    if keysecondary.is_empty() {
+        keysecondary = derived_secondary;
+    }
     let logic = if let Some(text) = item.get("logic").and_then(Json::as_str) {
         match text.trim().to_ascii_uppercase().as_str() {
             "AND_ALL" => Some("AND_ALL"),
@@ -1309,13 +1404,40 @@ fn convert_worldinfo_entry(
             }
         }
     } else {
-        None
+        derived_logic
     };
     let content = {
-        let raw = item
+        // 标准字段 content 优先；网络平台原生条目用 value 承载正文。
+        let mut raw = item
             .get("content")
             .and_then(Json::as_str)
+            .or_else(|| item.get("value").and_then(Json::as_str))
             .unwrap_or_default();
+        if raw.trim().is_empty() {
+            // value_type=1 概率模式：正文在 value_configs 变体列表里，运行期加权未接，取首个非空变体并告警。
+            if let Some(configs) = item.get("value_configs").and_then(Json::as_array) {
+                if let Some(picked) = configs.iter().find_map(|config| {
+                    config
+                        .get("value")
+                        .and_then(Json::as_str)
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                }) {
+                    skipped_items.push(format!("{field_prefix}.value_configs"));
+                    warnings.push(ImportWarning {
+                        code: "VALUE_CONFIGS_PROBABILITY_MODE".to_string(),
+                        field: format!("{field_prefix}.value_configs"),
+                        message: format!(
+                            "网络平台 value_type=1 概率模式（{} 个变体）运行期加权未接，正文取首个变体，其余 {} 个变体未导入",
+                            configs.len(),
+                            configs.len().saturating_sub(1)
+                        ),
+                        ignored: true,
+                    });
+                    raw = picked;
+                }
+            }
+        }
         let (cleaned, removed) = strip_runtime_macros(raw);
         if !removed.is_empty() {
             for name in removed {
@@ -1334,6 +1456,7 @@ fn convert_worldinfo_entry(
         .get("priority")
         .or_else(|| item.get("order"))
         .or_else(|| item.get("insertion_order"))
+        .or_else(|| item.get("sort"))
         .and_then(Json::as_i64)
         .unwrap_or(0)
         .clamp(-1000, 1000);
@@ -1342,7 +1465,8 @@ fn convert_worldinfo_entry(
         .and_then(Json::as_bool)
         .unwrap_or(false);
     let disabled = item.get("disable").and_then(Json::as_bool).unwrap_or(false)
-        || item.get("enabled").and_then(Json::as_bool) == Some(false);
+        || item.get("enabled").and_then(Json::as_bool) == Some(false)
+        || item.get("enable").and_then(Json::as_bool) == Some(false);
     let mut conditions = BTreeMap::new();
     if constant {
         conditions.insert("constant".to_string(), Json::Bool(true));
@@ -1956,7 +2080,7 @@ fn convert_st_world_info(
     mapped_fields.push("keys/aliases".to_string());
     let mut seen_ids = BTreeSet::new();
     let mut entries = Vec::new();
-    for (raw_key, item) in raw_entries {
+    for (raw_key, item) in &raw_entries {
         let fallback_id = match value.get("entries") {
             Some(Json::Object(_)) => Some(raw_key.as_str()),
             _ => None,
@@ -1975,6 +2099,7 @@ fn convert_st_world_info(
         );
         entries.push(entry);
     }
+    push_unmapped_web_platform_warnings(&raw_entries, warnings, skipped_items);
     if entries.iter().any(|entry| entry.get("group").is_some()) {
         mapped_fields.push("group".to_string());
     }
@@ -2556,5 +2681,104 @@ mod tests {
         );
         let again = import_lorebook_bytes(&lorebook_bytes).expect("重复导入世界书");
         assert_eq!(first, again);
+    }
+
+    #[test]
+    fn web_platform_native_worldbook_keeps_content_keywords_and_enable() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../spec/fixtures/import");
+        let pkg = import_lorebook_from_path(&dir.join("web-platform-worldbook-native.json"))
+            .expect("网络平台原生世界书应可导入");
+        assert_eq!(pkg.kind, "lorebook");
+        assert_eq!(pkg.format_version, "web-platform-book");
+        assert!(pkg.card_id.starts_with("lorebook:web-book-"));
+        let book = world_lore::parse_lorebook(&pkg.lorebooks[0]).expect("归一化世界书可解析");
+        assert_eq!(book.entries.len(), 4);
+
+        // `_or_a@wb@b`：拆成并列关键词；value 进 content；sort 进 priority。
+        let tide = &book.entries[0];
+        assert_eq!(
+            tide.keys,
+            vec!["潮位".to_string(), "涨潮".to_string(), "灯塔".to_string()]
+        );
+        assert_eq!(tide.content, "涨潮时灯塔钟声比平日早一刻响。");
+        assert_eq!(tide.priority, 12);
+        assert_eq!(tide.group.as_deref(), Some("港区场景"));
+        assert_eq!(tide.inclusion_group, None);
+        assert!(!tide.disabled());
+        assert_eq!(tide.probability, Some(1.0));
+
+        // `_and_a@wb@b`：主词 + 次级词 + AND_ALL，运行期语义等价。
+        let and_entry = &book.entries[1];
+        assert_eq!(and_entry.keys, vec!["守夜人".to_string()]);
+        assert_eq!(and_entry.keysecondary, vec!["雾钟".to_string()]);
+        assert_eq!(and_entry.logic, world_lore::SecondaryLogic::AndAll);
+        assert_eq!(and_entry.content, "守夜人只在雾钟响过后才点灯。");
+        assert_eq!(and_entry.priority, 7);
+        assert_eq!(and_entry.probability, Some(0.8));
+
+        // enable=false 映射为停用；value_type=1 取首个变体并告警。
+        let ticket = &book.entries[2];
+        assert!(ticket.disabled(), "enable=false 应映射为停用");
+        assert_eq!(ticket.keys, vec!["旧船票".to_string(), "渡口".to_string()]);
+        assert_eq!(ticket.content, "旧船票的背面印着一条已经停运的航线。");
+
+        // match_type=3（正则）不写 regex_keys，按普通关键词保存并告警。
+        let regex = &book.entries[3];
+        assert!(!regex.regex_keys);
+        assert_eq!(
+            regex.keys,
+            vec!["^第[零一二三四五六七八九十]+声钟$".to_string()]
+        );
+
+        let warnings = &pkg.report.warnings;
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.code == "VALUE_CONFIGS_PROBABILITY_MODE" && w.ignored)
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.code == "UNMAPPED_WEB_PLATFORM_FIELD"
+                    && w.field == "entries[*].key_region"
+                    && w.message.contains("共 4 条"))
+        );
+        assert!(warnings.iter().any(
+            |w| w.code == "UNMAPPED_WEB_PLATFORM_FIELD" && w.field == "entries[*].value_region"
+        ));
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.code == "UNMAPPED_WEB_PLATFORM_FIELD"
+                    && w.field == "entries[*].match_type"
+                    && w.message.contains("共 1 条"))
+        );
+        assert_eq!(pkg.report.unexplained_warnings(), 0);
+
+        // 导出裸数组再导入：正文、关键词、展示分组都不丢。
+        let exported = card_export::export_web_platform_lorebook(
+            &pkg.lorebooks[0],
+            false,
+            &web_platform::WebPlatformProfile::default(),
+        )
+        .expect("导出网络平台裸数组");
+        assert_eq!(exported.shell, "bare_array");
+        let parsed = parse_str(&exported.content).expect("导出 JSON");
+        let reimport = import_lorebook_value(&parsed).expect("导出结果可再导入");
+        assert_eq!(reimport.format_version, "web-platform-book");
+        let again = world_lore::parse_lorebook(&reimport.lorebooks[0]).expect("再导入世界书");
+        assert_eq!(again.entries.len(), 4);
+        assert_eq!(again.entries[0].content, "涨潮时灯塔钟声比平日早一刻响。");
+        assert_eq!(
+            again.entries[0].keys,
+            vec!["潮位".to_string(), "涨潮".to_string(), "灯塔".to_string()]
+        );
+        assert_eq!(again.entries[0].group.as_deref(), Some("港区场景"));
+        assert!(
+            again
+                .entries
+                .iter()
+                .all(|entry| !entry.content.trim().is_empty())
+        );
     }
 }
