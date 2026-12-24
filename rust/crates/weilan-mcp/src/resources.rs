@@ -123,6 +123,13 @@ pub const RESOURCES: &[ResourceSpec] = &[
         description: "网络平台世界书导出 profile（WebPlatformBook）、变量四件（WebPlatformVars）与条目展示分组/运行期互斥组口径",
         text: include_str!("../resources/web-platform.md"),
     },
+    ResourceSpec {
+        uri: "weilan://spec/web-configurator",
+        name: "网络平台 HTML 配置器导入口径",
+        mime_type: "text/markdown",
+        description: "只读抽取 HTML 配置器字段表/组合控件/固定文本模板/预设数据，Persona 映射建议与变量绑定校验报告字段",
+        text: include_str!("../resources/web-configurator.md"),
+    },
 ];
 
 pub fn list_resources() -> Json {
@@ -176,6 +183,7 @@ mod tests {
             "weilan://spec/theme",
             "weilan://spec/theme-example",
             "weilan://spec/web-platform",
+            "weilan://spec/web-configurator",
         ] {
             let read = read_resource(uri).unwrap();
             let contents = read.get("contents").and_then(Json::as_array).unwrap();
@@ -213,6 +221,31 @@ mod tests {
         assert!(lore_entry_text.contains("展示分组"));
         assert!(lore_entry_text.contains("运行期互斥组"));
         assert!(lore_entry_text.contains("未分组"));
+
+        let web_configurator = read_resource("weilan://spec/web-configurator").unwrap();
+        let web_configurator_text = web_configurator
+            .get("contents")
+            .and_then(Json::as_array)
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("text"))
+            .and_then(Json::as_str)
+            .unwrap();
+        for needle in [
+            "import_web_configurator",
+            "draft_persona",
+            "configurator_fields",
+            "preview_template",
+            "presets",
+            "missing",
+            "undefined",
+            "unused",
+            "type_mismatch",
+        ] {
+            assert!(
+                web_configurator_text.contains(needle),
+                "web-configurator 规格缺少：{needle}"
+            );
+        }
 
         let web_platform = read_resource("weilan://spec/web-platform").unwrap();
         let web_platform_text = web_platform

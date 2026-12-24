@@ -67,6 +67,7 @@ impl ToolRouter {
             "query_lore" => self.query_lore(effective),
             "export_web_book" => self.export_web_book(effective),
             "check_web_vars" => self.check_web_vars(effective),
+            "import_web_configurator" => self.import_web_configurator(effective),
             // 关系图
             "parse_dot" => self.tool_parse_dot(effective),
             "validate_graph" => self.tool_validate_graph(effective),
@@ -505,6 +506,24 @@ impl ToolRouter {
                     ("ai_variable_prompt", "string"),
                     ("enabled", "boolean"),
                     ("ai_variable_enabled", "boolean"),
+                ],
+                vec![],
+            ),
+            t(
+                "import_web_configurator",
+                "只读解析现成网络平台 HTML 玩家信息配置器：抽表单层字段表（input/select/textarea/checkbox 与组合控件）、Persona 草稿与映射建议，原样保留 generatePreview 类固定文本模板与预设数据表，丢弃其余 JS UI 外壳并在未提取项报告列出；对照变量四件与 ai_variable_json 骨架做只读绑定校验（missing/undefined/unused/type_mismatch）。默认只返回草稿与报告，不写存档；给 out 时才落 exports/ 草稿文件，原 HTML 绝不修改。",
+                vec![
+                    ("path", "string"),
+                    ("html", "string"),
+                    ("text", "string"),
+                    ("card", "json"),
+                    ("model_config", "json"),
+                    ("ai_variable_json", "json"),
+                    ("ai_variable_template", "string"),
+                    ("ai_variable_prompt", "string"),
+                    ("enabled", "boolean"),
+                    ("ai_variable_enabled", "boolean"),
+                    ("out", "string"),
                 ],
                 vec![],
             ),
@@ -1241,6 +1260,186 @@ impl ToolRouter {
             ("model_config", exported.model_config),
             ("notices", Json::Array(notices)),
         ]))
+    }
+
+    fn import_web_configurator(&self, args: &Json) -> Result<Json, McpError> {
+        use world_card::web_configurator::{FORMAT, import_html};
+        let html_arg = match args.get("html") {
+            None | Some(Json::Null) => None,
+            Some(Json::String(text)) => Some(text.clone()),
+            Some(_) => return Err(McpError::invalid_params("html 必须是字符串")),
+        };
+        let text_arg = match args.get("text") {
+            None | Some(Json::Null) => None,
+            Some(Json::String(text)) => Some(text.clone()),
+            Some(_) => return Err(McpError::invalid_params("text 必须是字符串")),
+        };
+        let path_arg = opt_str(args, "path");
+        let source_count = usize::from(html_arg.is_some())
+            + usize::from(text_arg.is_some())
+            + usize::from(path_arg.is_some());
+        if source_count == 0 {
+            return Err(McpError::invalid_params(
+                "import_web_configurator 需要 path、html 或 text 之一",
+            ));
+        }
+        if source_count > 1 {
+            return Err(McpError::invalid_params(
+                "path、html、text 只能给一个（避免来源歧义）",
+            ));
+        }
+        let (html, source_kind, source_path) = if let Some(path) = path_arg {
+            let resolved = self.workspace.resolve_read(&path, ALLOWED_READ_PREFIXES)?;
+            let bytes = std::fs::read(&resolved)?;
+            let text = String::from_utf8(bytes)
+                .map_err(|_| McpError::validation("HTML 文件不是合法的 UTF-8 文本"))?;
+            (text, "file", Some(path))
+        } else if let Some(text) = html_arg {
+            (text, "inline_html", None)
+        } else {
+            (text_arg.unwrap_or_default(), "inline_text", None)
+        };
+        if html.trim().is_empty() {
+            return Err(McpError::validation("HTML 内容为空"));
+        }
+
+        let model_config = if args.get("card").is_some_and(|value| !value.is_null()) {
+            let card = parse_json_arg(args, "card")?;
+            let config = card
+                .get("model_config")
+                .filter(|value| value.is_object())
+                .cloned()
+                .unwrap_or_else(|| Json::object(Vec::new()));
+            Some(config)
+        } else if args
+            .get("model_config")
+            .is_some_and(|value| !value.is_null())
+        {
+            let config = parse_json_arg(args, "model_config")?;
+            if !config.is_object() {
+                return Err(McpError::validation("model_config 必须是 JSON 对象"));
+            }
+            Some(config)
+        } else if args
+            .get("ai_variable_json")
+            .is_some_and(|value| !value.is_null())
+            || args
+                .get("ai_variable_template")
+                .is_some_and(|value| !value.is_null())
+            || args
+                .get("ai_variable_prompt")
+                .is_some_and(|value| !value.is_null())
+            || args.get("enabled").is_some_and(|value| !value.is_null())
+            || args
+                .get("ai_variable_enabled")
+                .is_some_and(|value| !value.is_null())
+        {
+            let mut map = BTreeMap::new();
+            if let Some(value) = args
+                .get("ai_variable_json")
+                .filter(|value| !value.is_null())
+            {
+                match value {
+                    Json::String(_) => {
+                        map.insert("ai_variable_json".to_string(), value.clone());
+                    }
+                    Json::Object(_) | Json::Array(_) => {
+                        map.insert(
+                            "ai_variable_json".to_string(),
+                            Json::from(value.to_json_string()),
+                        );
+                    }
+                    _ => {
+                        return Err(McpError::invalid_params(
+                            "ai_variable_json 必须是字符串或 JSON 对象",
+                        ));
+                    }
+                }
+            }
+            if let Some(value) = args
+                .get("ai_variable_template")
+                .filter(|value| !value.is_null())
+            {
+                match value {
+                    Json::String(_) => {
+                        map.insert("ai_variable_template".to_string(), value.clone());
+                    }
+                    _ => {
+                        return Err(McpError::invalid_params(
+                            "ai_variable_template 必须是字符串",
+                        ));
+                    }
+                }
+            }
+            if let Some(value) = args
+                .get("ai_variable_prompt")
+                .filter(|value| !value.is_null())
+            {
+                match value {
+                    Json::String(_) => {
+                        map.insert("ai_variable_prompt".to_string(), value.clone());
+                    }
+                    _ => return Err(McpError::invalid_params("ai_variable_prompt 必须是字符串")),
+                }
+            }
+            let enabled_value = args
+                .get("enabled")
+                .or_else(|| args.get("ai_variable_enabled"));
+            if let Some(value) = enabled_value.filter(|value| !value.is_null()) {
+                match value {
+                    Json::Bool(flag) => {
+                        map.insert(
+                            "extend".to_string(),
+                            Json::object(vec![("ai_variable_enabled", Json::from(*flag))]),
+                        );
+                    }
+                    _ => return Err(McpError::invalid_params("enabled 必须是布尔值")),
+                }
+            }
+            Some(Json::Object(map))
+        } else {
+            None
+        };
+
+        let result = import_html(&html, model_config.as_ref())
+            .map_err(|err| McpError::validation(err.message))?;
+        let mut map = result.as_object().cloned().unwrap_or_default();
+        map.insert("ok".to_string(), Json::from(true));
+        map.insert("format".to_string(), Json::from(FORMAT));
+        map.insert("written".to_string(), Json::from(false));
+        map.insert("out".to_string(), Json::Null);
+        map.insert(
+            "source".to_string(),
+            Json::object(vec![
+                ("kind", Json::from(source_kind)),
+                (
+                    "path",
+                    source_path
+                        .as_deref()
+                        .map(|path| Json::from(path.to_string()))
+                        .unwrap_or(Json::Null),
+                ),
+                ("sha256", Json::from(sha256_hex(html.as_bytes()))),
+                ("bytes", Json::from(html.len() as u64)),
+                ("chars", Json::from(html.chars().count() as u64)),
+                ("html_modified", Json::from(false)),
+            ]),
+        );
+
+        if let Some(out) = opt_str(args, "out") {
+            let target = self.workspace.resolve_write(&out, ALLOWED_WRITE_PREFIXES)?;
+            let mut written_map = map.clone();
+            written_map.insert("written".to_string(), Json::from(true));
+            written_map.insert("out".to_string(), Json::from(out.clone()));
+            let payload = Json::Object(written_map);
+            write_json_atomic(&target, &payload)?;
+            let bytes = std::fs::read(&target)?;
+            map.insert("written".to_string(), Json::from(true));
+            map.insert("out".to_string(), Json::from(out));
+            map.insert("out_sha256".to_string(), Json::from(sha256_hex(&bytes)));
+            map.insert("out_bytes".to_string(), Json::from(bytes.len() as u64));
+        }
+        Ok(Json::Object(map))
     }
 
     fn card_bytes_from_args(&self, args: &Json) -> Result<(Vec<u8>, String), McpError> {
@@ -3210,6 +3409,226 @@ mod repair_tests {
             entry.get("action").and_then(Json::as_str) == Some("tool:check_web_vars")
                 && entry.get("code").and_then(Json::as_str) == Some("VALIDATION")
         }));
+        crate::util::remove_dir_best_effort(&dir);
+    }
+
+    #[test]
+    fn import_web_configurator_returns_draft_report_audits_and_never_saves() {
+        let (router, dir) = web_platform_workspace("web-configurator");
+        let ctx = RequestContext::new("test", "127.0.0.1", None);
+        let tools = router.list_tools();
+        assert!(
+            tools
+                .as_array()
+                .is_some_and(|items| items.iter().any(|tool| {
+                    tool.get("name").and_then(Json::as_str) == Some("import_web_configurator")
+                })),
+            "tools/list 必须包含 import_web_configurator"
+        );
+
+        let html = r#"<!doctype html>
+<html><body>
+<label for="name">姓名</label>
+<input id="name" name="name" value="阿岚" required maxlength="20">
+<select id="age"><option value="18">18</option><option value="22" selected>22</option></select>
+<textarea id="bio" name="bio">设定文本</textarea>
+<label><input type="checkbox" id="consent" name="consent" checked> 同意</label>
+<div id="personality-chips" data-composite="chips"><span class="chip" data-value="冷静">冷静</span><span class="chip" data-value="直率" data-selected="true">直率</span></div>
+<script type="application/json" id="model_config">{"ai_variable_json":"{\"name\":\"阿岚\",\"age\":22,\"mood\":\"\",\"unused\":1}","ai_variable_template":"<p>{{name}} / {{missingTemplate}}</p>","ai_variable_prompt":"p","extend":{"ai_variable_enabled":true}}</script>
+<script>
+const SERIAL_TYPES = ["速度", "力量"];
+function generatePreview() { return "姓名：" + document.getElementById('name').value; }
+function nextStep(){ document.getElementById('step2').style.display = 'block'; }
+</script>
+</body></html>"#;
+        std::fs::write(dir.join("inbox/sample.html"), html).unwrap();
+        let before = std::fs::read(dir.join("inbox/sample.html")).unwrap();
+
+        let imported = router
+            .call(
+                "import_web_configurator",
+                &Json::object(vec![("path", Json::from("inbox/sample.html"))]),
+                &ctx,
+            )
+            .expect("导入只读样例");
+        assert_eq!(imported.get("ok").and_then(Json::as_bool), Some(true));
+        assert_eq!(imported.get("written").and_then(Json::as_bool), Some(false));
+        assert!(imported.get("out").is_some_and(Json::is_null));
+        assert_eq!(
+            imported
+                .get("source")
+                .and_then(|s| s.get("html_modified"))
+                .and_then(Json::as_bool),
+            Some(false)
+        );
+        let fields = imported
+            .get("configurator_fields")
+            .and_then(Json::as_array)
+            .unwrap();
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.get("id").and_then(Json::as_str) == Some("name"))
+        );
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.get("kind").and_then(Json::as_str) == Some("composite"))
+        );
+        let persona = imported.get("draft_persona").unwrap();
+        assert_eq!(
+            persona.get("status").and_then(Json::as_str),
+            Some("draft_requires_review")
+        );
+        assert_eq!(
+            persona.get("requires_human_review").and_then(Json::as_bool),
+            Some(true)
+        );
+        let suggestions = persona
+            .get("mapping_suggestions")
+            .and_then(Json::as_array)
+            .unwrap();
+        assert!(suggestions.iter().any(|s| {
+            s.get("target").and_then(Json::as_str) == Some("card.identity.name")
+                && s.get("applied").and_then(Json::as_bool) == Some(false)
+        }));
+        let preview = imported
+            .get("preview_template")
+            .and_then(Json::as_array)
+            .unwrap();
+        assert!(preview.iter().any(|item| {
+            item.get("name").and_then(Json::as_str) == Some("generatePreview")
+                && item
+                    .get("source")
+                    .and_then(Json::as_str)
+                    .is_some_and(|source| source.contains("document.getElementById('name').value"))
+        }));
+        let presets = imported.get("presets").and_then(Json::as_array).unwrap();
+        assert!(
+            presets
+                .iter()
+                .any(|p| p.get("name").and_then(Json::as_str) == Some("SERIAL_TYPES"))
+        );
+        let report = imported.get("report").unwrap();
+        let summary = report.get("summary").unwrap();
+        assert_eq!(
+            summary.get("html_modified").and_then(Json::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            summary.get("draft_requires_review").and_then(Json::as_bool),
+            Some(true)
+        );
+        let dynamic = report
+            .get("unparsed_dynamic_logic")
+            .and_then(Json::as_array)
+            .unwrap();
+        assert!(dynamic.iter().any(|item| {
+            item.get("kind").and_then(Json::as_str) == Some("script_block")
+                && item.get("dropped").and_then(Json::as_bool) == Some(true)
+        }));
+        let issues = imported
+            .get("variable_bindings")
+            .and_then(|v| v.get("issues"))
+            .and_then(Json::as_array)
+            .unwrap();
+        let kinds: Vec<&str> = issues
+            .iter()
+            .filter_map(|issue| issue.get("kind").and_then(Json::as_str))
+            .collect();
+        assert!(
+            kinds.contains(&"missing"),
+            "缺少字段必须在绑定校验报告：{kinds:?}"
+        );
+        assert!(
+            kinds.contains(&"undefined"),
+            "模板未知引用必须报告：{kinds:?}"
+        );
+        assert!(kinds.contains(&"unused"), "骨架未用变量必须报告：{kinds:?}");
+        assert_eq!(
+            std::fs::read(dir.join("inbox/sample.html")).unwrap(),
+            before
+        );
+        assert!(
+            std::fs::read_dir(dir.join("exports"))
+                .map(|mut entries| entries.next().is_none())
+                .unwrap_or(true),
+            "默认只返回草稿，不得写 exports/"
+        );
+
+        let out_call = router
+            .call(
+                "import_web_configurator",
+                &Json::object(vec![
+                    ("html", Json::from(html)),
+                    ("out", Json::from("exports/configurator-draft.json")),
+                ]),
+                &ctx,
+            )
+            .expect("带 out 落草稿");
+        assert_eq!(out_call.get("written").and_then(Json::as_bool), Some(true));
+        assert_eq!(
+            out_call.get("out").and_then(Json::as_str),
+            Some("exports/configurator-draft.json")
+        );
+        let draft_path = dir.join("exports/configurator-draft.json");
+        let draft_text = std::fs::read_to_string(&draft_path).unwrap();
+        let draft = world_core::json::parse_str(&draft_text).unwrap();
+        assert!(draft.get("draft_persona").is_some());
+        assert!(draft.get("configurator_fields").is_some());
+        assert!(draft.get("report").is_some());
+        assert_eq!(
+            std::fs::read(dir.join("inbox/sample.html")).unwrap(),
+            before
+        );
+
+        let missing_source = router.call("import_web_configurator", &Json::object(vec![]), &ctx);
+        assert_eq!(missing_source.expect_err("缺来源").code, "INVALID_PARAMS");
+        let both_sources = router.call(
+            "import_web_configurator",
+            &Json::object(vec![
+                ("html", Json::from("<p>x</p>")),
+                ("text", Json::from("<p>y</p>")),
+            ]),
+            &ctx,
+        );
+        assert_eq!(both_sources.expect_err("来源二选一").code, "INVALID_PARAMS");
+        let empty_html = router.call(
+            "import_web_configurator",
+            &Json::object(vec![("html", Json::from("   "))]),
+            &ctx,
+        );
+        assert_eq!(empty_html.expect_err("空 HTML").code, "VALIDATION");
+        let wrong_type = router.call(
+            "import_web_configurator",
+            &Json::object(vec![("html", Json::from(42i64))]),
+            &ctx,
+        );
+        assert_eq!(wrong_type.expect_err("类型错误").code, "INVALID_PARAMS");
+        assert!(
+            router
+                .call(
+                    "import_web_configurator",
+                    &Json::object(vec![
+                        ("html", Json::from(html)),
+                        ("out", Json::from("packs/evil.json")),
+                    ]),
+                    &ctx,
+                )
+                .is_err(),
+            "out 不得写入 exports/ 之外"
+        );
+
+        let audit = router.audit_log().read_all();
+        assert!(audit.iter().any(|entry| {
+            entry.get("action").and_then(Json::as_str) == Some("tool:import_web_configurator")
+                && entry.get("outcome").and_then(Json::as_str) == Some("ok")
+        }));
+        assert!(audit.iter().any(|entry| {
+            entry.get("action").and_then(Json::as_str) == Some("tool:import_web_configurator")
+                && entry.get("outcome").and_then(Json::as_str) == Some("error")
+        }));
+        assert!(!dir.join("packs/evil.json").exists(), "越界 out 绝不能落盘");
         crate::util::remove_dir_best_effort(&dir);
     }
 }
