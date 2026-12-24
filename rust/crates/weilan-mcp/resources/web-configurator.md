@@ -17,7 +17,7 @@
 按文档顺序抽取 `input` / `select` / `textarea` / checkbox，并保留：
 
 - `id`、`name`、`key`（缺 id/name 时生成 `field_N` / `composite_N` 并在未知字段报告登记）；
-- `label`：`label[for]`、包裹 `<label>`、`aria-label` / `title` / `name` 回退；
+- `label`：`label[for]`、同容器内无 `for` 的前置 `<label>`、包裹 `<label>`、`aria-label` / `title` / `placeholder` / `name` 回退；同容器 `<label>` 里的 `required` / `aria-required` 标记（含 `<span class="required">*</span>`）同时决定该控件是否必填，`label` 文本本身不含星号；
 - `kind`（`input` / `select` / `textarea` / `checkbox` / `composite`）与 `type`；
 - `options`（`select` 的 `option` / `optgroup`，保留 `value` / `label` / `group` / `selected`）；
 - `default_value`（HTML 默认值：`value`、`selected`、`checked`、`textarea` 文本、`select` 首个选项）与 `user_value`（初始取默认值；无默认值时为 `null`，不伪造已填内容）；`value_source` 为 `html_default` / `html_empty`；
@@ -33,7 +33,8 @@
 - `options`：每个选项的 `value`、`label`、`name`、`description`、`selected`、`extra`（`data-*`）与位置；
 - `default_value` / `user_value`：默认选中项数组（无选中时为空数组 / `null`）；
 - `multiple`：chips/list/options 默认多选；cards 默认单选，可用 `data-multiple` 覆盖；
-- 识别依据为容器 `id` / `class` / `data-*` / `aria-label` 中的组合控件关键词（`chip|tag|trait|personality|skill|relic|oddit|origin|event` 及中文对应词），或显式 `data-composite` / `data-options`；含可见原生表单控件的容器不会被误判为组合控件（显式标记除外）。
+- 识别依据为容器 `id` / `class` / `data-*` / `aria-label` 中的组合控件关键词（`chip|tag|trait|personality|skill|relic|oddit|origin|story|stories|event` 及中文对应词），或显式 `data-composite` / `data-options`；含可见原生表单控件的容器不会被误判为组合控件（显式标记除外）。
+- **JS 动态渲染的空容器**：`id` / `class` 命中容器样式词（`list|group|grid|chips|tags|cards|options|container`）且带组合控件关键词时，即使子元素为空也保留候选；选项从同页 JS 预设表按容器 `id` / `class` / 标签关键词回填——性格/标签 → `personality|tags|trait|性格|标签` 预设，技能/奇物 → `skill|relic|oddit|技能|奇物` 预设，起源/事件 → `stories|story|origin|event|起源|事件` 预设。字符串项取 `value=label=文本`；对象项按 `id/value/code/key` → `value`、`title/name/label/text` → `label`、`sub/subtitle` → `name`、`detail/desc/description/meta/summary/effect` → `description` 映射，其余字段（如 `icon`、`meta`）原样放入 `extra`，信息不丢。空容器类名带 `hint|desc|help|note|status|message` 时不当作组合控件。
 
 ### 2.3 固定文本模板（逐字保留）
 
@@ -72,14 +73,18 @@
 | --- | --- | --- |
 | name / 姓名 / 角色名 | `card.identity.name` | high |
 | age / 年龄 | `card.identity.age` | high/medium |
-| gender / 性别 | `card.identity.gender` | medium |
+| gender / 性别（含 `contains` 匹配） | `card.identity.gender` | medium |
+| job / occupation / 身份 / 职业 / 背景 | `card.identity.background` | low |
 | height / weight / 体型 / 外貌 / 穿着 | `card.appearance.*` | medium/low |
 | 说话与处事 / 性格 / 核心欲望 | `card.psychology.*` | medium |
-| 序列能力 / 技能 | `card.capabilities.*` | medium |
+| 序列能力 / 技能 / 核心能力描述 | `card.capabilities.*` | medium |
+| 起源补充 / 隐藏秘密 | `card.identity.origin_supplement` | low |
 | 载具 / 奇物 | `card.possessions.*` | medium |
 | 敏感度 / 尺寸 / 包皮 / 弯曲 / 阈值 | `card.body_profile.*` | high/medium/low |
+| 性器特征 / 私密特征 | `card.body_profile.genital_anatomy.description` | medium |
+| 性取向 | `card.psychology.sexual_orientation` | low |
 | 不应期 | `card.physiology.refractory_period` | low |
-| 偏好 / 性癖 | `card.preferences` | low |
+| 偏好 / 性癖 / kink | `card.preferences` | low |
 | 性格标签 chips | `card.tags` | medium |
 | 起源事件卡 | `card.identity.origin_event` | medium |
 

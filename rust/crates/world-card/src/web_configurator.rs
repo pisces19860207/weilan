@@ -711,6 +711,13 @@ fn label_text(node: &Node) -> String {
         {
             continue;
         }
+        if current.is_element()
+            && node_attr_blob(current)
+                .split_whitespace()
+                .any(|token| matches!(token, "required" | "asterisk"))
+        {
+            continue;
+        }
         if current.tag == "#text" {
             if !current.text.is_empty() {
                 pieces.push(current.text.clone());
@@ -722,6 +729,77 @@ fn label_text(node: &Node) -> String {
         }
     }
     normalize_ws(&pieces.join(" "))
+}
+
+fn label_has_required_marker(node: &Node) -> bool {
+    if node.is_element() {
+        if node.has_attr("data-required")
+            || node
+                .attr("aria-required")
+                .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+            || node_attr_blob(node)
+                .split_whitespace()
+                .any(|token| matches!(token, "required" | "asterisk" | "req"))
+        {
+            return true;
+        }
+        if node
+            .attr("class")
+            .is_some_and(|value| value.to_ascii_lowercase().contains("required"))
+        {
+            return true;
+        }
+    }
+    node.children.iter().any(label_has_required_marker)
+}
+
+fn collect_implicit_labels(
+    node: &Node,
+    inherited: Option<&(String, bool)>,
+    labels_by_offset: &mut BTreeMap<usize, String>,
+    required_by_offset: &mut BTreeMap<usize, bool>,
+) {
+    let mut current: Option<(String, bool)> = inherited.cloned();
+    for child in &node.children {
+        if child.tag == "#text" {
+            continue;
+        }
+        if child.tag == "label" {
+            let has_for = child
+                .attr("for")
+                .map(str::trim)
+                .is_some_and(|value| !value.is_empty());
+            if !has_for {
+                let text = label_text(child);
+                if !text.is_empty() {
+                    current = Some((text, label_has_required_marker(child)));
+                }
+            }
+            // 包裹式 label 内的控件已由 collect_labels 处理。
+            continue;
+        }
+        if matches!(child.tag.as_str(), "input" | "select" | "textarea") {
+            if let Some((label, required)) = &current {
+                labels_by_offset
+                    .entry(child.offset)
+                    .or_insert_with(|| label.clone());
+                if *required {
+                    required_by_offset.insert(child.offset, true);
+                }
+            }
+            current = None;
+            continue;
+        }
+        if child.tag == "script" || child.tag == "style" {
+            continue;
+        }
+        collect_implicit_labels(
+            child,
+            current.as_ref(),
+            labels_by_offset,
+            required_by_offset,
+        );
+    }
 }
 
 fn direct_child<'a>(node: &'a Node, tag: &str) -> Option<&'a Node> {
@@ -1029,6 +1107,7 @@ fn collect_dom_ids(node: &Node, ids: &mut BTreeSet<String>) {
 struct FieldWalk {
     labels_by_id: BTreeMap<String, String>,
     labels_by_offset: BTreeMap<usize, String>,
+    required_by_offset: BTreeMap<usize, bool>,
     fields: Vec<FieldDraft>,
     unknown_fields: Vec<Json>,
     seq: usize,
@@ -1047,13 +1126,21 @@ impl FieldWalk {
         if let Some(label) = self.labels_by_offset.get(&node.offset) {
             return label.clone();
         }
-        if let Some(label) = node_attr_text(node, &["aria-label", "title"]) {
+        if let Some(label) = node_attr_text(node, &["aria-label", "title", "placeholder"]) {
             return label;
         }
         if !name.is_empty() {
             return name.to_string();
         }
         String::new()
+    }
+
+    fn is_required(&self, node: &Node) -> bool {
+        node.has_attr("required")
+            || node
+                .attr("aria-required")
+                .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+            || self.required_by_offset.contains_key(&node.offset)
     }
 }
 
@@ -1199,10 +1286,7 @@ fn extract_input_field(node: &Node, group: &str, walk: &mut FieldWalk) -> FieldD
         Json::Null
     };
     let kind = if checkbox { "checkbox" } else { "input" }.to_string();
-    let required = node.has_attr("required")
-        || node
-            .attr("aria-required")
-            .is_some_and(|value| value.eq_ignore_ascii_case("true"));
+    let required = walk.is_required(node);
     if !KNOWN_INPUT_TYPES.contains(&input_type.as_str()) {
         walk.unknown_fields.push(Json::object(vec![
             ("kind", Json::from("unknown_input_type")),
@@ -1325,10 +1409,7 @@ fn extract_select_field(node: &Node, group: &str, walk: &mut FieldWalk) -> Field
         label,
         kind: "select".to_string(),
         input_type: "select".to_string(),
-        required: node.has_attr("required")
-            || node
-                .attr("aria-required")
-                .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+        required: walk.is_required(node),
         options,
         default_value,
         user_value,
@@ -1403,10 +1484,7 @@ fn extract_textarea_field(node: &Node, group: &str, walk: &mut FieldWalk) -> Fie
         label,
         kind: "textarea".to_string(),
         input_type: "textarea".to_string(),
-        required: node.has_attr("required")
-            || node
-                .attr("aria-required")
-                .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+        required: walk.is_required(node),
         options: Vec::new(),
         default_value,
         user_value,
@@ -1476,6 +1554,8 @@ fn walk_fields(node: &Node, inherited_group: &str, walk: &mut FieldWalk) {
 struct CompositeCandidate<'a> {
     node: &'a Node,
     group: String,
+    label_hint: Option<String>,
+    required_hint: bool,
     options: Vec<OptionDraft>,
 }
 
@@ -1509,6 +1589,8 @@ fn composite_signal(node: &Node) -> Option<String> {
         "event-card",
         "event-card",
         "events",
+        "story",
+        "stories",
         "起源",
         "事件卡",
         "序列能力",
@@ -1781,7 +1863,11 @@ fn option_from_node(node: &Node) -> OptionDraft {
     }
 }
 
-fn analyze_composite<'a>(node: &'a Node, group: &str) -> Option<CompositeCandidate<'a>> {
+fn analyze_composite<'a>(
+    node: &'a Node,
+    group: &str,
+    label_hint: Option<&(String, bool)>,
+) -> Option<CompositeCandidate<'a>> {
     if !node.is_element()
         || matches!(
             node.tag.as_str(),
@@ -1805,38 +1891,74 @@ fn analyze_composite<'a>(node: &'a Node, group: &str) -> Option<CompositeCandida
     }
     let mut items: Vec<&Node> = Vec::new();
     collect_top_items(node, &mut items);
-    if items.is_empty() {
+    let container_tag = matches!(
+        node.tag.as_str(),
+        "div" | "section" | "ul" | "ol" | "fieldset" | "article" | "main"
+    );
+    let has_identity = node
+        .attr("id")
+        .is_some_and(|value| !value.trim().is_empty())
+        || node
+            .attr("class")
+            .is_some_and(|value| !value.trim().is_empty());
+    let class_blob = node.attr("class").unwrap_or("").to_ascii_lowercase();
+    if items.is_empty()
+        && ["hint", "desc", "help", "note", "status", "message"]
+            .iter()
+            .any(|token| class_blob.contains(token))
+    {
         return None;
     }
-    let option_like = items
-        .iter()
-        .filter(|item| {
-            let blob = node_attr_blob(item);
-            item.has_attr("data-value")
-                || item.has_attr("data-id")
-                || item.has_attr("data-key")
-                || item.tag == "li"
-                || item.tag == "button"
-                || item.has_attr("role")
-                || item.has_attr("onclick")
-                || [
-                    "chip", "tag", "trait", "card", "tile", "option", "item", "relic", "skill",
-                    "origin", "奇物", "技能", "性格", "起源",
-                ]
-                .iter()
-                .any(|token| blob.contains(token))
-        })
-        .count();
-    if option_like < 2 && !explicit {
+    let blob = node_attr_blob(node);
+    let container_like = [
+        "list",
+        "group",
+        "grid",
+        "chips",
+        "tags",
+        "cards",
+        "options",
+        "container",
+    ]
+    .iter()
+    .any(|token| blob.contains(token));
+    // 允许 JS 渲染的空容器进入候选，后续从预设数据表回填选项；
+    // 只认容器样式的节点，避免把父容器里的空选项卡片（如 skill-card）当成组合控件。
+    if items.is_empty() && !explicit && !(container_tag && has_identity && container_like) {
         return None;
     }
-    let options = items.into_iter().map(option_from_node).collect::<Vec<_>>();
-    if options.is_empty() {
-        return None;
-    }
+    let options = if items.is_empty() {
+        Vec::new()
+    } else {
+        let option_like = items
+            .iter()
+            .filter(|item| {
+                let blob = node_attr_blob(item);
+                item.has_attr("data-value")
+                    || item.has_attr("data-id")
+                    || item.has_attr("data-key")
+                    || item.tag == "li"
+                    || item.tag == "button"
+                    || item.has_attr("role")
+                    || item.has_attr("onclick")
+                    || [
+                        "chip", "tag", "trait", "card", "tile", "option", "item", "relic", "skill",
+                        "origin", "奇物", "技能", "性格", "起源",
+                    ]
+                    .iter()
+                    .any(|token| blob.contains(token))
+            })
+            .count();
+        if option_like < 2 && !explicit {
+            return None;
+        }
+        items.into_iter().map(option_from_node).collect::<Vec<_>>()
+    };
     Some(CompositeCandidate {
         node,
         group: group.to_string(),
+        label_hint: label_hint.map(|(label, _)| label.clone()),
+        required_hint: label_hint.map(|(_, required)| *required).unwrap_or(false),
         options,
     })
 }
@@ -1873,8 +1995,22 @@ fn collect_composites<'a>(
     out: &mut Vec<CompositeCandidate<'a>>,
 ) {
     let mut current_group = inherited_group.to_string();
+    let mut current_label: Option<(String, bool)> = None;
     for child in &node.children {
         if !child.is_element() {
+            continue;
+        }
+        if child.tag == "label" {
+            let has_for = child
+                .attr("for")
+                .map(str::trim)
+                .is_some_and(|value| !value.is_empty());
+            if !has_for {
+                let text = label_text(child);
+                if !text.is_empty() {
+                    current_label = Some((text, label_has_required_marker(child)));
+                }
+            }
             continue;
         }
         if is_heading_tag(&child.tag) {
@@ -1884,24 +2020,25 @@ fn collect_composites<'a>(
                 continue;
             }
         }
+        if child.tag == "script" || child.tag == "style" {
+            continue;
+        }
         if let Some(group) = group_for_node(child) {
             if !matches!(
                 child.tag.as_str(),
                 "input" | "select" | "textarea" | "option" | "optgroup" | "legend"
             ) {
-                if let Some(candidate) = analyze_composite(child, &group) {
+                if let Some(candidate) = analyze_composite(child, &group, current_label.as_ref()) {
                     out.push(candidate);
                 }
                 collect_composites(child, &group, out);
                 continue;
             }
         }
-        if let Some(candidate) = analyze_composite(child, &current_group) {
+        if let Some(candidate) = analyze_composite(child, &current_group, current_label.as_ref()) {
             out.push(candidate);
         }
-        if child.tag != "script" && child.tag != "style" {
-            collect_composites(child, &current_group, out);
-        }
+        collect_composites(child, &current_group, out);
     }
 }
 
@@ -1986,6 +2123,7 @@ fn composite_to_field(
     candidate: CompositeCandidate<'_>,
     seq: usize,
     walk: &mut FieldWalk,
+    presets: &[Preset],
 ) -> FieldDraft {
     let node = candidate.node;
     let heading = maybe_heading_text(node);
@@ -1999,6 +2137,7 @@ fn composite_to_field(
         format!("composite_{seq}")
     };
     let label = heading
+        .or_else(|| candidate.label_hint.clone())
         .or_else(|| node_attr_text(node, &["data-label", "aria-label", "data-title"]))
         .or_else(|| {
             (!candidate.group.is_empty() && candidate.group != GROUP_NONE)
@@ -2009,8 +2148,12 @@ fn composite_to_field(
         .unwrap_or_else(|| format!("组合控件 {seq}"));
     let composite_type = composite_type_for(node, &label);
     let multiple = composite_multiple(node, &composite_type);
-    let selected = candidate
-        .options
+    let options = if candidate.options.is_empty() {
+        composite_preset_options(node, &label, presets)
+    } else {
+        candidate.options
+    };
+    let selected = options
         .iter()
         .filter(|option| option.selected)
         .map(|option| Json::from(option.value.clone()))
@@ -2046,11 +2189,12 @@ fn composite_to_field(
         label,
         kind: "composite".to_string(),
         input_type: composite_type,
-        required: node.has_attr("data-required")
+        required: candidate.required_hint
+            || node.has_attr("data-required")
             || node
                 .attr("aria-required")
                 .is_some_and(|value| value.eq_ignore_ascii_case("true")),
-        options: candidate.options,
+        options,
         default_value,
         user_value,
         value_source: value_source.to_string(),
@@ -2079,6 +2223,179 @@ fn composite_to_field(
         },
         mapping: None,
     }
+}
+
+fn composite_preset_options(node: &Node, label: &str, presets: &[Preset]) -> Vec<OptionDraft> {
+    let blob = format!(
+        "{} {} {}",
+        node.attr("id").unwrap_or(""),
+        node.attr("class").unwrap_or(""),
+        label
+    )
+    .to_ascii_lowercase();
+    let keywords: &[&str] = if ["personality", "tag", "chip", "trait", "性格", "标签"]
+        .iter()
+        .any(|token| blob.contains(token))
+    {
+        &["personality", "tags", "trait", "性格", "标签"]
+    } else if ["skill", "relic", "oddit", "item", "技能", "奇物"]
+        .iter()
+        .any(|token| blob.contains(token))
+    {
+        &["skill", "relic", "oddit", "技能", "奇物"]
+    } else if ["story", "stories"]
+        .iter()
+        .any(|token| blob.contains(token))
+    {
+        &["stories", "story"]
+    } else if ["origin", "event", "起源", "事件"]
+        .iter()
+        .any(|token| blob.contains(token))
+    {
+        &["stories", "story", "origin", "event", "起源", "事件"]
+    } else {
+        &[]
+    };
+    if keywords.is_empty() {
+        return Vec::new();
+    }
+    for preset in presets {
+        if preset.kind != "array" {
+            continue;
+        }
+        let preset_name = preset.name.to_ascii_lowercase();
+        if !keywords.iter().any(|token| preset_name.contains(token)) {
+            continue;
+        }
+        let options = options_from_preset_value(&preset.value, preset.offset, preset.line);
+        if !options.is_empty() {
+            return options;
+        }
+    }
+    Vec::new()
+}
+
+fn preset_scalar(value: &Json) -> Option<String> {
+    match value {
+        Json::String(text) => Some(text.clone()),
+        Json::Null => None,
+        other => Some(other.to_json_string()),
+    }
+}
+
+fn preset_object_take(
+    map: &BTreeMap<String, Json>,
+    keys: &[&str],
+    used: &mut BTreeSet<String>,
+) -> Option<String> {
+    for key in keys {
+        if let Some(value) = map.get(*key) {
+            if let Some(text) = preset_scalar(value) {
+                used.insert((*key).to_string());
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+fn options_from_preset_value(value: &Json, offset: usize, line: usize) -> Vec<OptionDraft> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut options = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let option = match item {
+            Json::String(text) => Some(OptionDraft {
+                value: text.clone(),
+                label: text.clone(),
+                name: None,
+                description: None,
+                group: None,
+                selected: false,
+                extra: BTreeMap::new(),
+                offset,
+                line,
+            }),
+            Json::Object(map) => {
+                let mut used = BTreeSet::new();
+                let label = preset_object_take(
+                    map,
+                    &["title", "name", "label", "text", "sub", "value", "id"],
+                    &mut used,
+                )
+                .unwrap_or_else(|| format!("选项 {}", index + 1));
+                let option_value = preset_object_take(
+                    map,
+                    &["id", "value", "code", "key", "name", "title", "label"],
+                    &mut used,
+                )
+                .unwrap_or_else(|| label.clone());
+                let name = preset_object_take(map, &["sub", "subtitle"], &mut used);
+                let description = preset_object_take(
+                    map,
+                    &[
+                        "detail",
+                        "description",
+                        "desc",
+                        "meta",
+                        "summary",
+                        "effect",
+                        "效果",
+                    ],
+                    &mut used,
+                );
+                let selected = map
+                    .get("selected")
+                    .or_else(|| map.get("default"))
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false);
+                if map.contains_key("selected") {
+                    used.insert("selected".to_string());
+                }
+                if map.contains_key("default") {
+                    used.insert("default".to_string());
+                }
+                let mut extra = BTreeMap::new();
+                for (key, child) in map {
+                    if used.contains(key) {
+                        continue;
+                    }
+                    let text = match child {
+                        Json::String(text) => text.clone(),
+                        other => other.to_json_string(),
+                    };
+                    extra.insert(key.clone(), text);
+                }
+                Some(OptionDraft {
+                    value: option_value,
+                    label,
+                    name,
+                    description,
+                    group: None,
+                    selected,
+                    extra,
+                    offset,
+                    line,
+                })
+            }
+            other => preset_scalar(other).map(|text| OptionDraft {
+                value: text.clone(),
+                label: text,
+                name: None,
+                description: None,
+                group: None,
+                selected: false,
+                extra: BTreeMap::new(),
+                offset,
+                line,
+            }),
+        };
+        if let Some(option) = option {
+            options.push(option);
+        }
+    }
+    options
 }
 
 fn js_skip_line_comment(raw: &str, pos: usize) -> usize {
@@ -2798,6 +3115,8 @@ fn preset_name_relevant(name: &str) -> bool {
         "type",
         "origin",
         "event",
+        "story",
+        "stories",
         "random",
         "skill",
         "item",
@@ -3841,6 +4160,22 @@ fn mapping_rule(field: &FieldDraft) -> Option<Mapping> {
             "字段名与性别匹配，写入 Persona identity 扩展字段",
         );
     }
+    if let Some(token) = contains(&["gender", "性别"]) {
+        return rule(
+            "card.identity.gender",
+            "medium",
+            &token,
+            "字段名包含性别关键词",
+        );
+    }
+    if let Some(token) = contains(&["job", "occupation", "职业", "身份", "背景"]) {
+        return rule(
+            "card.identity.background",
+            "low",
+            &token,
+            "字段名包含职业/身份关键词，建议映射到背景（需人工确认）",
+        );
+    }
     if let Some(token) = contains(&["height", "身高"]) {
         return rule(
             "card.appearance.height",
@@ -3913,6 +4248,22 @@ fn mapping_rule(field: &FieldDraft) -> Option<Mapping> {
             "字段名包含序列关键词，建议映射到能力分区",
         );
     }
+    if let Some(token) = contains(&["ability", "能力描述", "核心能力", "能力"]) {
+        return rule(
+            "card.capabilities.description",
+            "medium",
+            &token,
+            "字段名包含能力描述关键词，建议映射到能力分区",
+        );
+    }
+    if let Some(token) = contains(&["origin", "起源补充", "起源"]) {
+        return rule(
+            "card.identity.origin_supplement",
+            "low",
+            &token,
+            "字段名包含起源/补充经历关键词，建议映射到角色身份背景（需人工确认）",
+        );
+    }
     if let Some(token) = contains(&["vehicle", "载具", "座驾"]) {
         return rule(
             "card.possessions.vehicle",
@@ -3970,7 +4321,23 @@ fn mapping_rule(field: &FieldDraft) -> Option<Mapping> {
             "字段名包含不应期关键词，建议映射到生理分区",
         );
     }
-    if let Some(token) = contains(&["fetish", "preference", "性癖", "偏好"]) {
+    if let Some(token) = contains(&["genital", "性器", "私密特征"]) {
+        return rule(
+            "card.body_profile.genital_anatomy.description",
+            "medium",
+            &token,
+            "字段名包含性器/私密特征关键词，建议映射到身体档案（需用户确认语义）",
+        );
+    }
+    if let Some(token) = contains(&["sexualorientation", "orientation", "性取向"]) {
+        return rule(
+            "card.psychology.sexual_orientation",
+            "low",
+            &token,
+            "字段名包含性取向关键词，建议映射到心理分区（需人工确认）",
+        );
+    }
+    if let Some(token) = contains(&["fetish", "kink", "preference", "性癖", "偏好"]) {
         return rule(
             "card.preferences",
             "low",
@@ -5009,11 +5376,19 @@ pub fn import_html(html: &str, model_config: Option<&Json>) -> Result<Json, WebC
 
     let mut labels_by_id = BTreeMap::new();
     let mut labels_by_offset = BTreeMap::new();
+    let mut required_by_offset = BTreeMap::new();
     collect_labels(&parsed.root, &mut labels_by_id, &mut labels_by_offset);
+    collect_implicit_labels(
+        &parsed.root,
+        None,
+        &mut labels_by_offset,
+        &mut required_by_offset,
+    );
 
     let mut walk = FieldWalk {
         labels_by_id,
         labels_by_offset,
+        required_by_offset,
         fields: Vec::new(),
         unknown_fields: Vec::new(),
         seq: 0,
@@ -5023,12 +5398,17 @@ pub fn import_html(html: &str, model_config: Option<&Json>) -> Result<Json, WebC
     };
     walk_fields(&parsed.root, GROUP_NONE, &mut walk);
 
+    let script_analysis = analyze_scripts(&parsed.root, &starts, &mut warnings);
     let mut candidates = Vec::new();
     collect_composites(&parsed.root, GROUP_NONE, &mut candidates);
     let selected_composites = choose_composites(candidates);
-    let composite_total = selected_composites.len();
+    let mut composite_total = 0usize;
     for (index, candidate) in selected_composites.into_iter().enumerate() {
-        let field = composite_to_field(candidate, index + 1, &mut walk);
+        let field = composite_to_field(candidate, index + 1, &mut walk, &script_analysis.presets);
+        if field.options.is_empty() {
+            continue;
+        }
+        composite_total += 1;
         walk.fields.push(field);
     }
 
@@ -5040,7 +5420,6 @@ pub fn import_html(html: &str, model_config: Option<&Json>) -> Result<Json, WebC
     for field in &mut walk.fields {
         apply_mapping(field);
     }
-    let script_analysis = analyze_scripts(&parsed.root, &starts, &mut warnings);
     warnings.sort_by_key(|warning| (warning.offset, warning.code.clone()));
 
     let mut dom_ids = BTreeSet::new();

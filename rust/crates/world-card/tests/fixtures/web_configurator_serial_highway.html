@@ -1,0 +1,993 @@
+<!DOCTYPE html> <html lang="zh-CN"> <head>
+     <meta charset="UTF-8">
+     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
+     <title>序列公路 · 玩家信息</title>
+     <style>
+         /* ===== 全局主题变量（原版UI不变） ===== */
+         :root {
+             --bg-main: #07090e;
+             --bg-card: rgba(15, 20, 31, 0.8);
+             --bg-elevated: rgba(24, 31, 46, 0.9);
+             --bg-input: #0b0e17;
+             --border-dim: rgba(255, 255, 255, 0.08);
+             --border-glow: rgba(255, 183, 3, 0.3);
+             --border-active: #ffb703;
+             --text-title: #f1f5f9;
+             --text-main: #94a3b8;
+             --text-muted: #475569;
+             --accent-gold: #ffb703;
+             --accent-cyan: #00f0ff;
+             --accent-glow: rgba(255, 183, 3, 0.15);
+             --cyan-glow: rgba(0, 240, 255, 0.15);
+             --danger: #ef4444;
+             --success: #10b981;
+             --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+             --font-mono: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+         }
+         * { margin: 0; padding: 0; box-sizing: border-box; }
+          body {
+             background: var(--bg-main);
+             color: var(--text-main);
+             font-family: var(--font-sans);
+             padding: 20px 16px 60px;
+             min-height: 100vh;
+             background-image: radial-gradient(circle at 15% 15%, rgba(255, 183, 3, 0.03) 0%, transparent 40%),
+                               radial-gradient(circle at 85% 85%, rgba(0, 240, 255, 0.03) 0%, transparent 40%);
+             background-attachment: fixed;
+             line-height: 1.55;
+         }
+         .container { max-width: 1200px; margin: 0 auto; }
+          /* ===== 头部 ===== */
+         .header { text-align: center; padding: 10px 0 24px; margin-bottom: 20px; position: relative; }
+         .header h1 { font-size: 28px; font-weight: 700; letter-spacing: 6px; color: var(--text-title); text-transform: uppercase; display: inline-flex; align-items: center; gap: 12px; }
+         .header h1 span { color: var(--accent-gold); text-shadow: 0 0 20px var(--accent-glow); }
+         .header .sub { font-size: 11px; font-family: var(--font-mono); color: var(--text-muted); margin-top: 6px; letter-spacing: 3px; }
+         .header .sub em { font-style: normal; color: var(--accent-cyan); }
+          /* ===== 简介 ===== */
+         .game-intro {
+             background: var(--bg-card); backdrop-filter: blur(12px);
+             border: 1px solid var(--border-dim); border-left: 3px solid var(--accent-gold);
+             border-radius: 6px; padding: 14px 18px; margin-bottom: 20px; transition: all 0.3s;
+         }
+         .game-intro .intro-title { font-size: 13px; font-weight: 600; color: var(--accent-gold); letter-spacing: 1.5px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; user-select: none; }
+         .game-intro .intro-title .arrow { font-size: 12px; color: var(--text-muted); transition: transform 0.2s; }
+         .game-intro .intro-body { font-size: 13px; line-height: 1.7; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border-dim); color: var(--text-main); }
+         .game-intro .intro-body p { margin-bottom: 6px; }
+         .game-intro .intro-body .highlight { color: var(--accent-cyan); font-weight: 500; }
+         .game-intro .intro-body .tag { display: inline-block; background: rgba(255,255,255,0.05); border: 1px solid var(--border-dim); border-radius: 4px; padding: 0 10px; font-size: 11px; color: var(--text-main); margin-right: 4px; letter-spacing: 0.5px; }
+         .model-recommend { margin-top: 14px; padding: 10px 14px; background: rgba(255,255,255,0.02); border: 1px solid var(--border-dim); border-radius: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+         .model-recommend .label { font-size: 11px; color: var(--text-muted); letter-spacing: 1px; text-transform: uppercase; }
+         .model-recommend .model-tag { display: inline-flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.05); border: 1px solid var(--border-dim); border-radius: 4px; padding: 3px 12px; font-size: 12px; color: var(--text-title); }
+         .model-recommend .model-tag .badge { font-size: 9px; background: var(--accent-gold); color: #000; border-radius: 2px; padding: 0 6px; }
+         .model-recommend .model-tag.recommended { border-color: var(--accent-gold); background: rgba(255,183,3,0.05); }
+         .model-recommend .desc { font-size: 11px; color: var(--text-muted); margin-left: auto; }
+         .game-intro.collapsed .intro-body { display: none; }
+         .game-intro.collapsed .intro-title .arrow { transform: rotate(-90deg); }
+         .game-intro.collapsed { border-left-color: var(--border-dim); }
+          /* ===== 步骤条 ===== */
+         .steps-bar {
+             display: flex; justify-content: space-between; margin-bottom: 24px;
+             background: var(--bg-card); backdrop-filter: blur(10px);
+             border: 1px solid var(--border-dim); border-radius: 8px; padding: 12px 16px;
+         }
+         .step-node { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 12px; border-radius: 6px; transition: background 0.25s; flex: 1; justify-content: center; }
+         .step-node:hover { background: rgba(255,255,255,0.03); }
+         .step-node .dot { width: 24px; height: 24px; border-radius: 50%; background: var(--bg-input); border: 1px solid var(--text-muted); display: flex; align-items: center; justify-content: center; font-size: 11px; font-family: var(--font-mono); color: var(--text-muted); transition: all 0.3s; }
+         .step-node.active .dot { border-color: var(--accent-gold); background: var(--accent-gold); color: #000; font-weight: bold; box-shadow: 0 0 12px var(--accent-glow); }
+         .step-node.done .dot { border-color: var(--accent-cyan); color: var(--accent-cyan); background: rgba(0,240,255,0.1); }
+         .step-node .label { font-size: 12px; color: var(--text-muted); letter-spacing: 1px; font-weight: 500; }
+         .step-node.active .label { color: var(--text-title); }
+         .step-node.done .label { color: var(--text-main); }
+          /* ===== 布局 ===== */
+         .row { display: flex; gap: 24px; align-items: flex-start; }
+         .col-form { flex: 1; min-width: 0; }
+         .col-preview { width: 420px; flex-shrink: 0; position: sticky; top: 20px; }
+          /* ===== 卡片与表单 ===== */
+         .step-section { display: none; }
+         .step-section.current { display: block; }
+         .card {
+             background: var(--bg-card); backdrop-filter: blur(12px);
+             border: 1px solid var(--border-dim); border-radius: 8px;
+             padding: 24px; margin-bottom: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+         }
+         .card-title { font-size: 15px; font-weight: 600; color: var(--text-title); margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--border-dim); }
+         .card-title .step-badge { font-size: 11px; font-family: var(--font-mono); color: var(--accent-cyan); background: rgba(0,240,255,0.08); padding: 2px 8px; border-radius: 4px; border: 1px solid rgba(0,240,255,0.2); }
+          .field { margin-bottom: 18px; }
+         .field label { display: block; font-size: 12px; color: var(--text-main); margin-bottom: 8px; letter-spacing: 0.5px; }
+         .field label .required { color: var(--danger); margin-left: 4px; }
+         .field input, .field select, .field textarea {
+             width: 100%; padding: 10px 14px; background: var(--bg-input);
+             border: 1px solid var(--border-dim); border-radius: 6px; color: var(--text-title);
+             font-size: 13px; outline: none; transition: all 0.2s; font-family: inherit;
+         }
+         .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent-gold); box-shadow: 0 0 0 3px var(--accent-glow); background: rgba(11,14,23,0.9); }
+         .field textarea { resize: vertical; min-height: 80px; }
+         .field .hint { font-size: 11px; color: var(--text-muted); margin-top: 6px; }
+         .field-row { display: flex; gap: 16px; flex-wrap: wrap; }
+         .field-row .field { flex: 1; min-width: 130px; }
+         .other-input { margin-top: 8px; display: none; }
+         .other-input.show { display: block; animation: fadeIn 0.2s; }
+         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+          /* ===== 标签组 ===== */
+         .tag-group { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+         .tag-item { background: var(--bg-input); border: 1px solid var(--border-dim); border-radius: 4px; padding: 6px 12px; font-size: 12px; color: var(--text-main); cursor: pointer; transition: all 0.2s; user-select: none; }
+         .tag-item:hover { border-color: var(--text-main); color: var(--text-title); }
+         .tag-item.selected { background: var(--accent-glow); border-color: var(--accent-gold); color: var(--accent-gold); font-weight: 500; }
+         .tag-item.other-tag { border-style: dashed; }
+          /* ===== 技能列表 ===== */
+         .skill-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+         .skill-row { background: var(--bg-input); border: 1px solid var(--border-dim); border-radius: 6px; padding: 10px 14px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+         .skill-row .skill-info { flex: 1; min-width: 0; }
+         .skill-row .skill-name { font-size: 13px; font-weight: 600; color: var(--text-title); margin-bottom: 2px; }
+         .skill-row .skill-detail { font-size: 12px; color: var(--text-main); line-height: 1.6; word-break: break-word; }
+         .skill-row .skill-del { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 16px; padding: 4px 6px; flex-shrink: 0; }
+         .skill-row .skill-del:hover { color: var(--danger); }
+         .skill-add-row { display: flex; flex-direction: column; gap: 8px; }
+         .skill-add-row .skill-inputs { display: flex; gap: 8px; flex-wrap: wrap; }
+         .skill-add-row .skill-inputs input { flex: 1; min-width: 120px; padding: 8px 12px; background: var(--bg-input); border: 1px solid var(--border-dim); border-radius: 6px; color: var(--text-title); font-size: 13px; outline: none; }
+         .skill-add-row .skill-inputs input:focus { border-color: var(--accent-gold); }
+         .skill-add-row button { padding: 8px 16px; background: var(--bg-elevated); border: 1px solid var(--border-dim); border-radius: 6px; color: var(--text-title); font-size: 13px; cursor: pointer; transition: 0.2s; white-space: nowrap; align-self: flex-end; }
+         .skill-add-row button:hover { border-color: var(--accent-gold); color: var(--accent-gold); }
+          /* ===== 剧情卡片 ===== */
+         .story-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+         .story-card { background: var(--bg-input); border: 1px solid var(--border-dim); border-radius: 6px; padding: 16px; cursor: pointer; transition: all 0.25s; position: relative; }
+         .story-card:hover { border-color: var(--text-main); transform: translateY(-2px); }
+         .story-card.selected { border-color: var(--accent-gold); background: rgba(255,183,3,0.04); box-shadow: 0 0 15px var(--accent-glow); }
+         .story-card .story-icon { font-size: 20px; color: var(--accent-gold); margin-bottom: 6px; display: block; }
+         .story-card .story-title { font-weight: 600; font-size: 14px; color: var(--text-title); }
+         .story-card .story-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+         .story-card .story-expand-hint { font-size: 10px; color: var(--accent-cyan); margin-top: 8px; }
+         .story-card .story-detail { display: none; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border-dim); font-size: 12px; line-height: 1.6; color: var(--text-main); }
+         .story-card .story-detail .meta { font-size: 11px; color: var(--text-muted); margin-top: 6px; letter-spacing: 0.3px; }
+         .story-card.expanded .story-detail { display: block; }
+         .story-card .check-mark { position: absolute; top: 8px; right: 10px; font-size: 18px; color: var(--accent-gold); display: none; }
+         .story-card.selected .check-mark { display: block; }
+          /* ===== 导航按钮 ===== */
+         .step-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-dim); gap: 12px; }
+         .nav-btn { padding: 10px 20px; border-radius: 6px; border: 1px solid var(--border-dim); background: var(--bg-elevated); color: var(--text-main); font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; letter-spacing: 1px; white-space: nowrap; }
+         .nav-btn:hover:not(:disabled) { border-color: var(--text-main); color: var(--text-title); }
+         .nav-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+         .nav-btn.primary { border-color: var(--accent-gold); background: var(--accent-gold); color: #000; }
+         .nav-btn.primary:hover:not(:disabled) { box-shadow: 0 0 15px var(--accent-glow); background: #ffc107; }
+         .step-indicator { font-size: 12px; color: var(--text-muted); letter-spacing: 0.5px; flex-shrink: 0; text-align: center; }
+          /* ===== 预览终端 ===== */
+         .preview-box { background: #090c14; border: 1px solid var(--border-dim); border-radius: 8px; overflow: hidden; box-shadow: 0 15px 35px rgba(0,0,0,0.5); display: flex; flex-direction: column; }
+         .preview-title { padding: 12px 16px; background: rgba(20,26,38,0.9); border-bottom: 1px solid var(--border-dim); display: flex; align-items: center; justify-content: space-between; }
+         .preview-title .preview-title-left { font-size: 12px; font-family: var(--font-mono); color: var(--accent-gold); display: flex; align-items: center; gap: 8px; }
+         .preview-title .preview-title-left .dot-online { width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 8px var(--success); }
+         .preview-title .preview-tools { display: flex; gap: 8px; }
+         .preview-title .preview-tools button { padding: 4px 10px; background: var(--bg-input); border: 1px solid var(--border-dim); border-radius: 4px; color: var(--text-main); font-size: 11px; cursor: pointer; transition: 0.2s; display: flex; align-items: center; gap: 4px; }
+         .preview-title .preview-tools button:hover { border-color: var(--accent-gold); color: var(--accent-gold); }
+         .progress-bar-container { height: 3px; background: rgba(255,255,255,0.05); width: 100%; }
+         .progress-bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent-gold), var(--accent-cyan)); width: 0%; transition: width 0.3s; }
+         .preview-content { padding: 18px; font-size: 12px; line-height: 1.8; color: #d1d5db; font-family: var(--font-mono); white-space: pre-wrap; word-break: break-word; max-height: 520px; overflow-y: auto; background: #05070a; }
+         .preview-footer { padding: 10px 16px; background: rgba(20,26,38,0.6); border-top: 1px solid var(--border-dim); display: flex; justify-content: space-between; align-items: center; }
+         .preview-footer span { font-size: 11px; font-family: var(--font-mono); color: var(--text-muted); }
+         .preview-footer .reset-btn { background: none; border: none; color: var(--text-muted); font-size: 11px; cursor: pointer; }
+         .preview-footer .reset-btn:hover { color: var(--danger); }
+          /* ===== 私密特征模块 ===== */
+         .intimate-section {
+             margin-top: 24px;
+             padding: 16px 18px;
+             background: rgba(255, 255, 255, 0.02);
+             border: 1px dashed var(--border-dim);
+             border-radius: 6px;
+         }
+         .intimate-section .intimate-title {
+             font-size: 12px;
+             color: var(--text-muted);
+             letter-spacing: 1px;
+             margin-bottom: 14px;
+             display: flex;
+             align-items: center;
+             gap: 6px;
+         }
+         .intimate-section .intimate-title::before {
+             content: '🔒';
+             font-size: 14px;
+         }
+         .intimate-section .field {
+             margin-bottom: 14px;
+         }
+          /* ===== Toast ===== */
+         .toast { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(20px); background: #1e293b; border: 1px solid var(--border-dim); padding: 10px 24px; border-radius: 6px; color: var(--text-title); font-size: 13px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); z-index: 999; opacity: 0; transition: all 0.3s; pointer-events: none; letter-spacing: 0.5px; }
+         .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+         .toast.success { border-left: 3px solid var(--success); color: #7ab89a; }
+         .toast.error { border-left: 3px solid var(--danger); color: #c07a6a; }
+         .toast.info { border-left: 3px solid var(--accent-gold); color: #7aaac8; }
+          /* ===== 移动端浮动按钮 ===== */
+         .mobile-preview-toggle { display: none; position: fixed; bottom: 20px; right: 20px; background: var(--accent-gold); color: #000; border: none; padding: 10px 16px; border-radius: 30px; font-weight: bold; font-size: 12px; box-shadow: 0 4px 15px var(--accent-glow); z-index: 90; }
+          /* ===== 响应式 ===== */
+         @media (max-width: 860px) {
+             .row { flex-direction: column; }
+             .col-form { width: 100%; flex: 1 0 auto; }
+             .col-preview { width: 100%; position: static; display: none; }
+             .col-preview.mobile-show { display: block; }
+             .story-grid { grid-template-columns: 1fr 1fr; }
+             .field-row { flex-direction: column; }
+             .field-row .field { min-width: unset; width: 100%; }
+             .steps-bar { padding: 8px; }
+             .step-node .label { display: none; }
+             .step-node { padding: 4px 8px; }
+             .mobile-preview-toggle { display: block; }
+             .step-nav { flex-wrap: wrap; gap: 6px; }
+             .step-nav .nav-btn { flex: 1 1 auto; min-width: 90px; padding: 10px 12px; text-align: center; }
+             .step-indicator { order: 3; width: 100%; flex-basis: 100%; flex-shrink: 0; padding-top: 4px; }
+             .card { padding: 20px 18px; }
+             .field { margin-bottom: 16px; }
+             .model-recommend { flex-direction: column; align-items: stretch; gap: 6px; }
+             .model-recommend .desc { margin-left: 0; }
+         }
+          @media (max-width: 480px) {
+             body { padding: 12px 10px 30px; }
+             .card { padding: 18px 16px 20px; }
+             .field { margin-bottom: 14px; }
+             .story-grid { grid-template-columns: 1fr; }
+             .header h1 { font-size: 22px; letter-spacing: 4px; }
+             .preview-content { font-size: 12px; max-height: 300px; }
+             .skill-add-row .skill-inputs { flex-direction: column; }
+             .skill-add-row .skill-inputs input { min-width: unset; width: 100%; }
+             .field input, .field select, .field textarea { width: 100%; }
+             .intimate-section { padding: 14px 14px; }
+         }
+     </style> </head> <body>
+     <div class="container">
+         <!-- 头部 -->
+         <div class="header">
+             <h1>序列公路 · <span>玩家信息</span></h1>
+             <div class="sub">SEQUENCE HIGHWAY · <em>SURVIVAL &amp; UPGRADE</em></div>
+         </div>
+          <!-- 简介 -->
+         <div class="game-intro" id="gameIntro">
+             <div class="intro-title" id="introToggle">
+                 <span>◈ 迷雾低语 · 世界法则</span>
+                 <span class="arrow">▾</span>
+             </div>
+             <div class="intro-body" id="introBody">
+                 <p>诡异降临，城市沦为人类禁区。热武器失效，唯有<strong class="highlight">序列超凡</strong>能对抗那些杀不死的存在。幸存者被迫踏上永无止境的公路迁徙。车队就是家园，掉队就是死亡。</p>
+                 <p>第一铁律：<strong class="highlight">不要掉队</strong>。在迁徙途中，有人觉醒了「升级系统」——虽然初始权限有限，但随着系统等级提升，锈蚀的自行车可以逐步升级成更可靠的载具，武器和工具也能不断强化。<strong class="highlight">杀戮值</strong>，是决定生存资格的关键资源。</p>
+                 <p>
+                     <span class="tag">诡异末世</span>
+                     <span class="tag">序列超凡</span>
+                     <span class="tag">公路迁徙</span>
+                     <span class="tag">物资升级</span>
+                     <span class="tag">心狠手辣</span>
+                 </p>
+                 <div class="model-recommend">
+                     <span class="label">推荐模型</span>
+                     <span class="model-tag recommended">Deep Seek V4 <span class="badge">推荐</span></span>
+                     <span class="model-tag recommended">Gemini 3.0 Flash <span class="badge">推荐</span></span>
+                     <span class="desc">长上下文 · 冷酷生存叙事优先</span>
+                 </div>
+                 <p style="margin-top:6px;font-size:12px;color:var(--text-muted);">💡 创建角色后，将角色卡粘贴至 AI 对话平台，即可开始你的公路迁徙之旅。</p>
+             </div>
+         </div>
+          <!-- 步骤条 -->
+         <div class="steps-bar" id="stepsBar">
+             <div class="step-node" data-step="0" id="stepNode0">
+                 <div class="dot">1</div>
+                 <div class="label">基础档案</div>
+             </div>
+             <div class="step-node" data-step="1" id="stepNode1">
+                 <div class="dot">2</div>
+                 <div class="label">序列与能力</div>
+             </div>
+             <div class="step-node" data-step="2" id="stepNode2">
+                 <div class="dot">3</div>
+                 <div class="label">载具与起源</div>
+             </div>
+             <div class="step-node" data-step="3" id="stepNode3">
+                 <div class="dot">4</div>
+                 <div class="label">生存底色</div>
+             </div>
+         </div>
+          <!-- 主区域 -->
+         <div class="row">
+             <div class="col-form">
+                 <!-- 步骤1：基础档案 -->
+                 <div class="step-section current" data-step="0" id="section0">
+                     <div class="card">
+                         <div class="card-title">◈ 基础档案<span class="step-badge">STEP 01</span></div>
+                          <div class="field-row">
+                             <div class="field">
+                                 <label>姓名 / 代号 <span class="required">*</span></label>
+                                 <input type="text" id="charName" placeholder="例：陈野 / 野子 / 车队里的代号">
+                             </div>
+                             <div class="field">
+                                 <label>性别</label>
+                                 <select id="charGender">
+                                     <option value="">未指定</option>
+                                     <option value="男">男</option>
+                                     <option value="女">女</option>
+                                     <option value="其他">其他 / 保密</option>
+                                 </select>
+                             </div>
+                         </div>
+                          <div class="field-row">
+                             <div class="field">
+                                 <label>年龄外观 <span class="required">*</span></label>
+                                 <input type="text" id="charAge" placeholder="例：28岁 / 看起来像熬了三年">
+                             </div>
+                             <div class="field">
+                                 <label>末日前身份</label>
+                                 <select id="charJob">
+                                     <option value="">请选择</option>
+                                     <option value="普通打工人">普通打工人</option>
+                                     <option value="司机/卡车司机">司机 / 卡车司机</option>
+                                     <option value="军人">军人</option>
+                                     <option value="警察">警察</option>
+                                     <option value="医生/护士">医生 / 护士</option>
+                                     <option value="技工/修理工">技工 / 修理工</option>
+                                     <option value="学生">学生</option>
+                                     <option value="其他">其他（自定义）</option>
+                                 </select>
+                                 <div class="other-input" id="job-other">
+                                     <input type="text" placeholder="请填写具体身份">
+                                 </div>
+                             </div>
+                         </div>
+                          <div class="field">
+                             <label>外貌描述</label>
+                             <textarea id="charAppearance" rows="3" placeholder="身高体型、穿着（实用工装/破旧夹克）、疤痕、眼神、标志性特征……"></textarea>
+                             <div class="hint">末日里的外貌往往带着生存痕迹：晒伤、茧子、旧伤、改装衣物</div>
+                         </div>
+                          <div class="field">
+                             <label>性格底色（点击选择）</label>
+                             <div class="tag-group" id="personality-tags"></div>
+                             <div class="other-input" id="personality-other">
+                                 <input type="text" placeholder="输入自定义性格标签，按回车添加..." id="personality-other-input">
+                             </div>
+                         </div>
+                          <div class="step-nav">
+                             <button class="nav-btn" disabled id="prev0">◀ 上一步</button>
+                             <span class="step-indicator">1 / 4</span>
+                             <button class="nav-btn primary" id="next0">下一步 ▶</button>
+                         </div>
+                     </div>
+                 </div>
+                  <!-- 步骤2：序列与能力 -->
+                 <div class="step-section" data-step="1" id="section1">
+                     <div class="card">
+                         <div class="card-title">◈ 序列与能力<span class="step-badge">STEP 02</span></div>
+                          <div class="field">
+                             <label>序列类型 <span class="required">*</span></label>
+                             <select id="charSequence">
+                                 <option value="">尚未觉醒 / 待定</option>
+                                 <optgroup label="战斗序列">
+                                     <option value="剑仙">剑仙</option>
+                                     <option value="巨人">巨人</option>
+                                     <option value="白虎">白虎</option>
+                                     <option value="其他战斗序列">其他战斗序列</option>
+                                 </optgroup>
+                                 <optgroup label="感知序列">
+                                     <option value="领路人">领路人</option>
+                                     <option value="八卦">八卦</option>
+                                     <option value="其他感知序列">其他感知序列</option>
+                                 </optgroup>
+                                 <optgroup label="辅助序列">
+                                     <option value="植物学者">植物学者</option>
+                                     <option value="机械师">机械师</option>
+                                     <option value="其他辅助序列">其他辅助序列</option>
+                                 </optgroup>
+                                 <optgroup label="特殊序列">
+                                     <option value="天师">天师</option>
+                                     <option value="式神">式神</option>
+                                     <option value="其他特殊序列">其他特殊序列</option>
+                                 </optgroup>
+                                 <optgroup label="其他序列类型">
+                                     <option value="机械序列">机械序列</option>
+                                     <option value="烟雾序列">烟雾序列</option>
+                                     <option value="拾荒者序列">拾荒者序列</option>
+                                 </optgroup>
+                                 <option value="纯系统无序列">纯系统，无序列</option>
+                                 <option value="其他">其他（自定义）</option>
+                             </select>
+                             <div class="other-input" id="sequence-other">
+                                 <input type="text" placeholder="请自填序列名称...">
+                             </div>
+                         </div>
+                          <div class="field">
+                             <label>核心能力描述</label>
+                             <textarea id="charAbility" rows="3" placeholder="例：剑仙序列，可凝聚金光剑气；或拥有初始系统，可购买基础物资与鉴定低编号奇物，后续可升级万物……"></textarea>
+                         </div>
+                          <div class="field">
+                             <label>已掌握技能 / 奇物（可添加多条）</label>
+                             <div class="skill-list" id="skill-list"></div>
+                             <div class="skill-add-row">
+                                 <div class="skill-inputs">
+                                     <input type="text" id="new-skill-name" placeholder="技能/奇物名称">
+                                     <input type="text" id="new-skill-detail" placeholder="效果简述">
+                                 </div>
+                                 <button id="add-skill-btn">＋ 添加</button>
+                             </div>
+                         </div>
+                          <div class="step-nav">
+                             <button class="nav-btn" id="prev1">◀ 上一步</button>
+                             <span class="step-indicator">2 / 4</span>
+                             <button class="nav-btn primary" id="next1">下一步 ▶</button>
+                         </div>
+                     </div>
+                 </div>
+                  <!-- 步骤3：载具与起源 -->
+                 <div class="step-section" data-step="2" id="section2">
+                     <div class="card">
+                         <div class="card-title">◈ 载具与起源<span class="step-badge">STEP 03</span></div>
+                          <div class="field-row">
+                             <div class="field">
+                                 <label>当前载具</label>
+                                 <select id="charVehicle">
+                                     <option value="">请选择</option>
+                                     <option value="二八大杠自行车">二八大杠自行车</option>
+                                     <option value="改装三轮/摩托">改装三轮 / 摩托</option>
+                                     <option value="皮卡/越野">皮卡 / 越野车</option>
+                                     <option value="其他">其他（自定义）</option>
+                                 </select>
+                                 <div class="other-input" id="vehicle-other">
+                                     <input type="text" placeholder="描述你的载具与升级状态">
+                                 </div>
+                             </div>
+                             <div class="field">
+                                 <label>车队名称</label>
+                                 <input type="text" id="fleet-name" placeholder="例：钢铁兄弟会">
+                             </div>
+                         </div>
+                          <div class="field-row">
+                             <div class="field">
+                                 <label>车队角色</label>
+                                 <select id="fleet-role">
+                                     <option value="队长">队长</option>
+                                     <option value="领航员">领航员</option>
+                                     <option value="侦察兵">侦察兵</option>
+                                     <option value="机械师">机械师</option>
+                                     <option value="医生">医生</option>
+                                     <option value="后勤">后勤</option>
+                                     <option value="普通成员">普通成员</option>
+                                     <option value="独行者">独行者</option>
+                                     <option value="其他">其他</option>
+                                 </select>
+                                 <div class="other-input" id="role-other">
+                                     <input type="text" placeholder="请自填车队角色...">
+                                 </div>
+                             </div>
+                         </div>
+                          <div class="field">
+                             <label>起源事件（选择一个主要起点） <span class="required">*</span></label>
+                             <div class="story-grid" id="story-grid"></div>
+                             <div class="hint" id="selected-story-hint" style="margin-top:8px;">尚未选择起源事件（点击卡片展开并选中）</div>
+                         </div>
+                          <div class="field" style="margin-top:16px;">
+                             <label>起源补充 / 隐藏秘密（可选）</label>
+                             <textarea id="customOrigin" rows="3" placeholder="补充你的独特经历、对某诡异的特殊仇视、系统隐藏功能等……"></textarea>
+                         </div>
+                          <div class="step-nav">
+                             <button class="nav-btn" id="prev2">◀ 上一步</button>
+                             <span class="step-indicator">3 / 4</span>
+                             <button class="nav-btn primary" id="next2">下一步 ▶</button>
+                         </div>
+                     </div>
+                 </div>
+                  <!-- 步骤4：生存底色 -->
+                 <div class="step-section" data-step="3" id="section3">
+                     <div class="card">
+                         <div class="card-title">◈ 生存底色<span class="step-badge">STEP 04</span></div>
+                          <div class="field">
+                             <label>核心欲望 / 恐惧</label>
+                             <textarea id="charDesire" rows="3" placeholder="例：活下去并不断变强 / 极度恐惧掉队被诡异追上 / 想建立一个真正安全的车队……"></textarea>
+                         </div>
+                          <div class="field">
+                             <label>说话风格与处事习惯</label>
+                             <textarea id="charSpeech" rows="3" placeholder="例：话少，做事果断；对陌生人冷淡，对队友护短；喜欢用「这很合理」总结残酷决定……"></textarea>
+                         </div>
+                          <!-- 私密特征 -->
+                         <div class="intimate-section">
+                             <div class="intimate-title">私密特征（可选）</div>
+                             <div class="field">
+                                 <label>性取向</label>
+                                 <select id="sexual-orientation">
+                                     <option value="">— 请选择 —</option>
+                                     <option value="异性恋">异性恋</option>
+                                     <option value="同性恋">同性恋</option>
+                                     <option value="双性恋">双性恋</option>
+                                     <option value="泛性恋">泛性恋</option>
+                                     <option value="无性恋">无性恋</option>
+                                     <option value="其他">其他</option>
+                                 </select>
+                                 <div class="other-input" id="sexual-orientation-other">
+                                     <input type="text" placeholder="请自填性取向...">
+                                 </div>
+                             </div>
+                             <div class="field">
+                                 <label>性癖 / 身体私密描述</label>
+                                 <input type="text" id="kinks" placeholder="例：轻微掌控、特定气味、角色扮演、身体敏感点...">
+                             </div>
+                             <div class="field">
+                                 <label>性器特征</label>
+                                 <input type="text" id="genital-features" placeholder="例：尺寸、形状、特殊标记...">
+                             </div>
+                         </div>
+                          <div class="step-nav">
+                             <button class="nav-btn" id="prev3">◀ 上一步</button>
+                             <span class="step-indicator">4 / 4</span>
+                             <button class="nav-btn primary" id="next3">✦ 刻印命运</button>
+                         </div>
+                     </div>
+                 </div>
+             </div>
+              <!-- 右侧预览 -->
+             <div class="col-preview" id="previewCol">
+                 <div class="preview-box">
+                     <div class="preview-title">
+                         <div class="preview-title-left"><span class="dot-online"></span> 玩家信息输出</div>
+                         <div class="preview-tools">
+                             <button id="random-btn" title="随机生成">🎲 随机</button>
+                             <button id="copy-btn">▣ 复制信息</button>
+                         </div>
+                     </div>
+                     <div class="progress-bar-container"><div class="progress-bar-fill" id="progressBar"></div></div>
+                     <div class="preview-content" id="preview-content"></div>
+                     <div class="preview-footer">
+                         <span id="progressText">档案完成度 0%</span>
+                         <button class="reset-btn" id="reset-btn">⟳ 清空全部</button>
+                     </div>
+                 </div>
+             </div>
+         </div>
+     </div>
+      <button class="mobile-preview-toggle" id="mobilePreviewToggle">👁️ 查看信息</button>
+     <div class="toast" id="toast"></div>
+      <script>
+         // ========== 数据 ==========
+         const PERSONALITY_PRESETS = ['谨慎','心狠手辣','利己','重诺','冷静','多疑','护短','黑色幽默','孤僻'];
+          const STORIES = [
+             {
+                 id:'system', icon:'⚙️', title:'系统觉醒', sub:'升级万物',
+                 detail:'在一次物资搜集或守夜时，接触某件物品触发了升级系统。初始系统功能有限，只能购买基础物资和鉴定高编号奇物，还不能升级物品。但你知道，只要不断获取杀戮值或特殊资源，系统等级就会提升，最终解锁升级万物、奇物合成等真正力量。',
+                 meta:'核心：物资升级流 | 初始：系统等级9 · 基础购买/鉴定权限 | 基调：生存 · 成长'
+             },
+             {
+                 id:'sequence', icon:'⚔️', title:'序列觉醒', sub:'超凡之力',
+                 detail:'在一次与诡异的死战中濒死觉醒。从此成为车队核心战力，也背负了序列的副作用与来自高序列存在的注视。力量在涨，代价也在涨。',
+                 meta:'核心：序列战斗流 | 初始：序列印记 | 基调：力量 · 代价'
+             },
+             {
+                 id:'convoy', icon:'🚛', title:'加入车队', sub:'抱团求生',
+                 detail:'独自迁徙几乎必死。你在某个补给点或危机中被车队接纳，开始学习「不要掉队」的铁律，并逐渐在队内站稳脚跟。车队就是家，但家里也有勾心斗角。',
+                 meta:'核心：车队人际关系 | 初始：车队身份 · 基础物资 | 基调：安全 · 社交发展'
+             },
+             {
+                 id:'revenge', icon:'🩸', title:'血仇上路', sub:'心狠手辣',
+                 detail:'亲人、队友或旧识死于诡异或人类之手。你带着明确的杀意踏上公路，升级系统与序列都只是复仇的工具。路很长，仇很深，一个都不会放过。',
+                 meta:'核心：复仇驱动 | 初始：染血的旧照片 · 一把刀 | 基调：仇恨 · 执念'
+             }
+         ];
+          // 随机数据池
+         const RANDOM_NAMES = ['陈野','野子','灰狐','夜枭','铁砧','流沙','老猫','零号','锈刃','回声','绷带','北境'];
+         const RANDOM_AGES = ['23岁，眉眼间还留着学生气','28岁，看起来像熬了三年','35岁，鬓角已有白发','19岁，眼神很冷','41岁，手上全是老茧','27岁，总皱着眉头','33岁，脸上有道旧疤'];
+         const RANDOM_JOBS = ['普通打工人','司机/卡车司机','军人','警察','医生/护士','技工/修理工','学生'];
+         const RANDOM_APPEARANCES = ['黑发凌乱，灰色眼睛，左眉有一道旧疤，穿着破旧工装','棕色短发，琥珀色瞳孔，高颧骨，身上总有一股汽油味','金发束成马尾，蓝眼，皮肤晒得黝黑，军靴磨得发白','寸头，深褐色眼睛，右臂有烧伤疤痕，披着旧夹克','黑发及肩，面容清瘦，手指修长，戴着一只旧手套','中等身材，眼神锐利，脖子后有个小刺青「13」'];
+         const RANDOM_SEQUENCES = ['剑仙','巨人','白虎','领路人','八卦','植物学者','机械师','天师','式神','机械序列','烟雾序列','拾荒者序列','纯系统无序列'];
+         const RANDOM_ABILITIES = [
+             '剑仙序列，可凝聚金光剑气，但每用一次眼前就黑一瞬',
+             '系统可消耗杀戮值购买基础物资、鉴定低编号奇物，需提升系统等级后才能升级物品',
+             '感知序列，能听见三公里内的发动机声和诡异嘶吼',
+             '机械师序列，摸到废铁就能在脑内拆解重组',
+             '天师序列，能用血画符，镇压小型诡异',
+             '纯系统，杀戮值可兑换物资、强化身体、升级载具'
+         ];
+         const RANDOM_SKILLS = [
+             { name:'塔罗占卜', detail:'初级，能模糊感知危险方向' },
+             { name:'急救', detail:'能处理基础伤口，止血缝合' },
+             { name:'近身格斗', detail:'街头级别，擅长短刀和肘击' },
+             { name:'废料改装', detail:'利用旧世界零件临时拼装工具' },
+             { name:'嗅觉追踪', detail:'能追踪三天内的气味痕迹' },
+             { name:'简易爆破', detail:'利用废料制作小型爆炸物' },
+             { name:'心理安抚', detail:'能安抚幸存者的恐慌情绪' },
+             { name:'旧世界知识', detail:'了解部分旧世界历史和物品用途' }
+         ];
+         const RANDOM_VEHICLES = ['二八大杠自行车','改装三轮/摩托','皮卡/越野'];
+         const RANDOM_FLEET_NAMES = ['钢铁兄弟会','灰烬旅团','流浪者同盟','曙光车队','锈钉帮','孤独星辰','北归线'];
+         const RANDOM_FLEET_ROLES = ['队长','领航员','侦察兵','机械师','医生','后勤','普通成员','独行者'];
+         const RANDOM_DESIRES = [
+             '活下去并不断变强，找到传说中的安全区',
+             '极度恐惧掉队被诡异追上，睡觉都攥着车钥匙',
+             '想建立一个真正安全的车队，让老人孩子不挨饿',
+             '对「人形诡异」有深入骨髓的仇恨，见一个杀一个',
+             '想搞清楚自己的系统到底从哪来，极限在哪',
+             '只想安稳活着，但公路从不让人安稳'
+         ];
+         const RANDOM_SPEECHES = [
+             '话少，做事果断；对陌生人冷淡，对队友护短',
+             '喜欢用「这很合理」总结残酷决定；说话慢而重',
+             '黑色幽默拉满，越危险越爱开玩笑；内心门儿清',
+             '对商贩和陌生人永远保持微笑，但眼神从不放松',
+             '急了会骂娘，但手底下从不含糊；答应的事一定做到',
+             '沉默寡言，用行动代替语言；偶尔一句顶十句'
+         ];
+         const RANDOM_SEXUAL_ORIENTATIONS = ['异性恋','同性恋','双性恋','泛性恋','无性恋'];
+         const RANDOM_KINKS = ['轻微掌控感','特定气味偏好','角色扮演','感官刺激','服从与支配','无特殊癖好'];
+         const RANDOM_GENITAL_FEATURES = ['尺寸中等，无明显特征','尺寸偏大，有包皮环切痕迹','尺寸偏小，敏感度高','有纹身或穿刺','因伤疤略有变形'];
+         const RANDOM_ORIGIN_SUPPLEMENTS = [
+             '系统升级需要消耗杀戮值，但每次升级都会做同一个噩梦',
+             '对「人面蛛」这种诡异有特殊仇视，曾差点死在它手里',
+             '身上带着半张旧地图，标记着某个传说中的避难所',
+             '序列觉醒时毁了一整栋楼，这件事只有自己知道',
+             '有严重的幽闭恐惧，但从不让人看出来',
+             '习惯在每个到过的地方留一个只有自己能看懂的记号'
+         ];
+          // ========== 状态 ==========
+         let selectedStoryId = null;
+         let expandedStoryId = null;
+         let selectedPersonalityTags = [];
+         let customSkills = [];
+         let currentStep = 0;
+         const totalSteps = 4;
+          const $ = id => document.getElementById(id);
+         const previewContent = $('preview-content');
+         const copyBtn = $('copy-btn');
+         const randomBtn = $('random-btn');
+         const toast = $('toast');
+         const sections = document.querySelectorAll('.step-section');
+         const nodes = document.querySelectorAll('.step-node');
+          // ========== 简介折叠 ==========
+         document.getElementById('introToggle').addEventListener('click', () => {
+             document.getElementById('gameIntro').classList.toggle('collapsed');
+         });
+          // ========== 步骤切换 ==========
+         function goToStep(step) {
+             if (step < 0 || step >= totalSteps) return;
+             currentStep = step;
+             sections.forEach((sec, idx) => sec.classList.toggle('current', idx === step));
+             nodes.forEach((node, idx) => {
+                 const dot = node.querySelector('.dot');
+                 const label = node.querySelector('.label');
+                 dot.className = 'dot';
+                 label.className = 'label';
+                 if (idx < step) { dot.classList.add('done'); dot.textContent = '✓'; label.classList.add('done'); }
+                 else if (idx === step) { dot.classList.add('active'); dot.textContent = idx + 1; label.classList.add('active'); }
+                 else { dot.textContent = idx + 1; }
+             });
+             updatePreview();
+         }
+          for (let i = 0; i < totalSteps; i++) {
+             const prevBtn = $(`prev${i}`);
+             const nextBtn = $(`next${i}`);
+             if (prevBtn) prevBtn.addEventListener('click', () => { if (i > 0) goToStep(i - 1); });
+             if (nextBtn) nextBtn.addEventListener('click', () => { if (i === totalSteps - 1) confirmCreate(); else goToStep(i + 1); });
+         }
+          nodes.forEach((node, idx) => node.addEventListener('click', () => goToStep(idx)));
+          // ========== 性格标签 ==========
+         function renderPersonalityTags() {
+             const container = $('personality-tags');
+             container.innerHTML = '';
+             PERSONALITY_PRESETS.forEach(tag => {
+                 const el = document.createElement('span');
+                 el.className = 'tag-item' + (selectedPersonalityTags.includes(tag) ? ' selected' : '');
+                 el.textContent = tag;
+                 el.addEventListener('click', () => togglePersonalityTag(tag));
+                 container.appendChild(el);
+             });
+             const otherEl = document.createElement('span');
+             otherEl.className = 'tag-item other-tag';
+             otherEl.textContent = '＋ 自定义';
+             otherEl.addEventListener('click', () => {
+                 $('personality-other').classList.toggle('show');
+                 $('personality-other-input').focus();
+             });
+             container.appendChild(otherEl);
+         }
+          function togglePersonalityTag(tag) {
+             const idx = selectedPersonalityTags.indexOf(tag);
+             if (idx > -1) selectedPersonalityTags.splice(idx, 1);
+             else selectedPersonalityTags.push(tag);
+             renderPersonalityTags();
+             updatePreview();
+         }
+          // ========== 自定义技能 ==========
+         function renderCustomSkills() {
+             const container = $('skill-list');
+             container.innerHTML = '';
+             customSkills.forEach((skill, index) => {
+                 const row = document.createElement('div');
+                 row.className = 'skill-row';
+                 row.innerHTML = `
+                     <div class="skill-info">
+                         <div class="skill-name">${escapeHtml(skill.name)}</div>
+                         ${skill.detail ? `<div class="skill-detail">${escapeHtml(skill.detail)}</div>` : ''}
+                     </div>
+                     <button class="skill-del" data-index="${index}">✕</button>
+                 `;
+                 row.querySelector('.skill-del').addEventListener('click', () => {
+                     customSkills.splice(index, 1);
+                     renderCustomSkills();
+                     updatePreview();
+                 });
+                 container.appendChild(row);
+             });
+         }
+          function addCustomSkill() {
+             const nameInput = $('new-skill-name');
+             const detailInput = $('new-skill-detail');
+             const name = nameInput.value.trim();
+             const detail = detailInput.value.trim();
+             if (!name) return showToast('请先填写技能/奇物名称', 'error');
+             if (customSkills.length >= 20) return showToast('最多 20 个技能/奇物', 'error');
+             customSkills.push({ name, detail });
+             nameInput.value = '';
+             detailInput.value = '';
+             renderCustomSkills();
+             updatePreview();
+         }
+          // ========== 起源事件卡片 ==========
+         function renderStories() {
+             const grid = $('story-grid');
+             grid.innerHTML = '';
+             STORIES.forEach(story => {
+                 const isSelected = selectedStoryId === story.id;
+                 const isExpanded = expandedStoryId === story.id;
+                 const card = document.createElement('div');
+                 card.className = 'story-card' + (isSelected ? ' selected' : '') + (isExpanded ? ' expanded' : '');
+                 card.innerHTML = `
+                     <span class="check-mark">✅</span>
+                     <span class="story-icon">${story.icon}</span>
+                     <div class="story-title">${story.title}</div>
+                     <div class="story-sub">${story.sub}</div>
+                     <div class="story-expand-hint">${isExpanded ? '▴ 收起详情' : '▾ 点击展开并选择'}</div>
+                     <div class="story-detail"><p>${story.detail}</p><div class="meta">${story.meta}</div></div>
+                 `;
+                 card.addEventListener('click', () => selectStory(story.id));
+                 grid.appendChild(card);
+             });
+             const hintEl = $('selected-story-hint');
+             if (selectedStoryId) {
+                 const story = STORIES.find(s => s.id === selectedStoryId);
+                 hintEl.textContent = `✅ 已选择：${story.icon} ${story.title} · ${story.sub}`;
+             } else {
+                 hintEl.textContent = '尚未选择起源事件（点击卡片展开并选中）';
+             }
+         }
+          function selectStory(id) {
+             if (selectedStoryId === id) {
+                 selectedStoryId = null; expandedStoryId = null;
+                 renderStories(); updatePreview();
+                 showToast('已取消选择', 'info');
+                 return;
+             }
+             selectedStoryId = id; expandedStoryId = id;
+             renderStories(); updatePreview();
+             const story = STORIES.find(s => s.id === id);
+             showToast(`✅ 已选择：${story.title} · ${story.sub}`, 'success');
+         }
+          // ========== 下拉联动 ==========
+         function setupOtherSelects() {
+             const pairs = [
+                 ['charJob','job-other'],
+                 ['charSequence','sequence-other'],
+                 ['charVehicle','vehicle-other'],
+                 ['fleet-role','role-other'],
+                 ['sexual-orientation','sexual-orientation-other']
+             ];
+             pairs.forEach(([select, other]) => {
+                 const sel = $(select);
+                 const otherDiv = $(other);
+                 if (!sel || !otherDiv) return;
+                 sel.addEventListener('change', () => {
+                     if (sel.value === '其他') { otherDiv.classList.add('show'); otherDiv.querySelector('input')?.focus(); }
+                     else otherDiv.classList.remove('show');
+                     updatePreview();
+                 });
+                 otherDiv.querySelector('input')?.addEventListener('input', updatePreview);
+             });
+             // 性格自定义标签
+             $('personality-other-input').addEventListener('keydown', (e) => {
+                 if (e.key === 'Enter') {
+                     const val = e.target.value.trim();
+                     if (val && !PERSONALITY_PRESETS.includes(val) && !selectedPersonalityTags.includes(val)) {
+                         selectedPersonalityTags.push(val);
+                         e.target.value = '';
+                         $('personality-other').classList.remove('show');
+                         renderPersonalityTags();
+                         updatePreview();
+                     } else if (val) showToast('该标签已存在', 'error');
+                 }
+             });
+         }
+          // ========== 值获取 ==========
+         function getFieldValue(id, fallback = '未填写') {
+             const el = $(id);
+             if (!el) return fallback;
+             if (el.tagName === 'SELECT') {
+                 const field = el.closest('.field') || el.parentElement;
+                 const otherDiv = field ? field.querySelector('.other-input') : null;
+                 if (otherDiv && otherDiv.classList.contains('show')) {
+                     const inp = otherDiv.querySelector('input');
+                     if (inp && inp.value.trim()) return inp.value.trim();
+                 }
+                 return el.value || fallback;
+             }
+             return el.value.trim() || fallback;
+         }
+          function generatePreview() {
+             const name = getFieldValue('charName', '未命名');
+             const gender = getFieldValue('charGender', '未填');
+             const age = getFieldValue('charAge', '未填');
+             const job = getFieldValue('charJob', '未填');
+             const appearance = getFieldValue('charAppearance', '未填');
+             const tags = selectedPersonalityTags.length ? selectedPersonalityTags.join(' · ') : '无';
+             const sequence = getFieldValue('charSequence', '未填');
+             const ability = getFieldValue('charAbility', '未填');
+             const skills = customSkills.length ? customSkills.map(s => `  • ${s.name}${s.detail ? '：' + s.detail : ''}`).join('\n') : '  无';
+             const vehicle = getFieldValue('charVehicle', '未填');
+             const fleetName = getFieldValue('fleet-name', '未填');
+             const fleetRole = getFieldValue('fleet-role', '未填');
+             const originSupplement = getFieldValue('customOrigin', '无');
+             const desire = getFieldValue('charDesire', '未填');
+             const speech = getFieldValue('charSpeech', '未填');
+             const sexualOrientation = getFieldValue('sexual-orientation', '未填');
+             const kinks = getFieldValue('kinks', '未填');
+             const genitalFeatures = getFieldValue('genital-features', '未填');
+             const storyObj = STORIES.find(s => s.id === selectedStoryId);
+             const storyText = storyObj ? `${storyObj.icon} ${storyObj.title} · ${storyObj.sub}\n${storyObj.detail}\n${storyObj.meta}` : '未选择';
+              return `【序列公路 · 玩家信息】 ━━━━━━━━━━━━━━━━━━━━  ■ 姓名/代号：${name} ■ 性别：${gender} ■ 年龄外观：${age} ■ 末日前身份：${job} ■ 序列：${sequence} ■ 当前载具：${vehicle} ${fleetName !== '未填' ? '■ 车队名称：' + fleetName + '\n' : ''}${fleetRole !== '未填' ? '■ 车队角色：' + fleetRole + '\n' : ''} 【外貌】 ${appearance}  【性格标签】 ${tags}  【核心能力】 ${ability}  【技能/奇物】 ${skills}  【起源事件】 ${storyText}  【起源补充】 ${originSupplement}  【核心欲望/恐惧】 ${desire}  【说话与处事】 ${speech}  【私密特征】 性取向：${sexualOrientation} 性癖/身体：${kinks} 性器特征：${genitalFeatures}  ━━━━━━━━━━━━━━━━━━━━ 第一铁律：不要掉队。 在迷雾与诡异之间，活下去。`;
+         }
+          function updatePreview() {
+             clearTimeout(updatePreview._t);
+             updatePreview._t = setTimeout(() => {
+                 const name = getFieldValue('charName', '');
+                 const age = getFieldValue('charAge', '');
+                 const seq = getFieldValue('charSequence', '');
+                 const hasAnyContent = name || age || seq || selectedStoryId || customSkills.length > 0 || selectedPersonalityTags.length > 0;
+                  if (!hasAnyContent) {
+                     previewContent.textContent = '';
+                 } else {
+                     previewContent.textContent = generatePreview();
+                 }
+                  // 完成度计算
+                 const job = getFieldValue('charJob', '');
+                 const vehicle = getFieldValue('charVehicle', '');
+                 const keyFields = [name, age, seq, job, vehicle, selectedStoryId].filter(Boolean).length;
+                 const progress = Math.round((keyFields / 6) * 100);
+                 $('progressBar').style.width = progress + '%';
+                 $('progressText').textContent = `档案完成度 ${progress}%`;
+             }, 150);
+         }
+          // ========== 复制 ==========
+         function copyPreview() {
+             const name = getFieldValue('charName', '');
+             const age = getFieldValue('charAge', '');
+             const seq = getFieldValue('charSequence', '');
+             if (!name || !age || !seq) return showToast('请填写必填项（姓名、年龄外观、序列类型）', 'error');
+             if (!selectedStoryId) return showToast('请选择一个起源事件', 'error');
+             const text = generatePreview();
+             if (navigator.clipboard && navigator.clipboard.writeText) {
+                 navigator.clipboard.writeText(text).then(() => showToast('◈ 玩家信息已复制', 'success')).catch(() => fallbackCopy(text));
+             } else fallbackCopy(text);
+         }
+          function fallbackCopy(text) {
+             const area = document.createElement('textarea');
+             area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+             document.body.appendChild(area); area.select();
+             try { document.execCommand('copy'); showToast('◈ 玩家信息已复制', 'success'); }
+             catch(e) { showToast('复制失败，请手动复制', 'error'); }
+             document.body.removeChild(area);
+         }
+          function confirmCreate() {
+             const name = $('charName').value.trim();
+             const age = $('charAge').value.trim();
+             const seq = $('charSequence').value;
+             let seqOk = true;
+             if (!seq || seq === '其他') {
+                 const inp = document.querySelector('#sequence-other input');
+                 if (!inp || !inp.value.trim()) seqOk = false;
+             }
+             if (!name) { showToast('请填写姓名/代号', 'error'); goToStep(0); return; }
+             if (!age) { showToast('请填写年龄外观', 'error'); goToStep(0); return; }
+             if (!seqOk) { showToast('请选择或填写序列类型', 'error'); goToStep(1); return; }
+             if (!selectedStoryId) { showToast('请选择一个起源事件', 'error'); goToStep(2); return; }
+             copyPreview();
+         }
+          function escapeHtml(str) {
+             const div = document.createElement('div');
+             div.textContent = str;
+             return div.innerHTML;
+         }
+          function showToast(msg, type = '') {
+             toast.textContent = msg;
+             toast.className = 'toast ' + type;
+             void toast.offsetWidth;
+             toast.classList.add('show');
+             clearTimeout(showToast._t);
+             showToast._t = setTimeout(() => toast.classList.remove('show'), 2200);
+         }
+          // ========== 重置 ==========
+         function resetForm() {
+             document.querySelectorAll('input, textarea, select').forEach(el => {
+                 if (el.tagName === 'SELECT') el.selectedIndex = 0;
+                 else el.value = '';
+             });
+             document.querySelectorAll('.other-input').forEach(el => el.classList.remove('show'));
+             selectedPersonalityTags = [];
+             renderPersonalityTags();
+             customSkills = [];
+             renderCustomSkills();
+             selectedStoryId = null;
+             expandedStoryId = null;
+             renderStories();
+             previewContent.textContent = '';
+             $('progressBar').style.width = '0%';
+             $('progressText').textContent = '档案完成度 0%';
+             goToStep(0);
+             showToast('已重置所有内容', 'info');
+         }
+          // ========== 随机生成 ==========
+         function randomGenerate() {
+             $('charName').value = RANDOM_NAMES[Math.floor(Math.random() * RANDOM_NAMES.length)];
+             $('charGender').value = Math.random() < 0.5 ? '男' : '女';
+             $('charAge').value = RANDOM_AGES[Math.floor(Math.random() * RANDOM_AGES.length)];
+             $('charJob').value = RANDOM_JOBS[Math.floor(Math.random() * RANDOM_JOBS.length)];
+             $('job-other').classList.remove('show');
+             $('charAppearance').value = RANDOM_APPEARANCES[Math.floor(Math.random() * RANDOM_APPEARANCES.length)];
+              selectedPersonalityTags = [...PERSONALITY_PRESETS].sort(() => 0.5 - Math.random()).slice(0, 3);
+             renderPersonalityTags();
+              $('charSequence').value = RANDOM_SEQUENCES[Math.floor(Math.random() * RANDOM_SEQUENCES.length)];
+             $('sequence-other').classList.remove('show');
+             $('charAbility').value = RANDOM_ABILITIES[Math.floor(Math.random() * RANDOM_ABILITIES.length)];
+              customSkills = [...RANDOM_SKILLS].sort(() => 0.5 - Math.random()).slice(0, 2);
+             renderCustomSkills();
+              $('charVehicle').value = RANDOM_VEHICLES[Math.floor(Math.random() * RANDOM_VEHICLES.length)];
+             $('vehicle-other').classList.remove('show');
+             $('fleet-name').value = RANDOM_FLEET_NAMES[Math.floor(Math.random() * RANDOM_FLEET_NAMES.length)];
+             $('fleet-role').value = RANDOM_FLEET_ROLES[Math.floor(Math.random() * RANDOM_FLEET_ROLES.length)];
+             $('role-other').classList.remove('show');
+              const story = STORIES[Math.floor(Math.random() * STORIES.length)];
+             selectedStoryId = story.id;
+             expandedStoryId = story.id;
+             renderStories();
+              $('customOrigin').value = RANDOM_ORIGIN_SUPPLEMENTS[Math.floor(Math.random() * RANDOM_ORIGIN_SUPPLEMENTS.length)];
+              $('charDesire').value = RANDOM_DESIRES[Math.floor(Math.random() * RANDOM_DESIRES.length)];
+             $('charSpeech').value = RANDOM_SPEECHES[Math.floor(Math.random() * RANDOM_SPEECHES.length)];
+              $('sexual-orientation').value = RANDOM_SEXUAL_ORIENTATIONS[Math.floor(Math.random() * RANDOM_SEXUAL_ORIENTATIONS.length)];
+             $('sexual-orientation-other').classList.remove('show');
+             $('kinks').value = RANDOM_KINKS[Math.floor(Math.random() * RANDOM_KINKS.length)];
+             $('genital-features').value = RANDOM_GENITAL_FEATURES[Math.floor(Math.random() * RANDOM_GENITAL_FEATURES.length)];
+              updatePreview();
+             showToast('🎲 随机角色已生成', 'success');
+         }
+          // ========== 移动端预览 ==========
+         let mobilePreviewVisible = false;
+         $('mobilePreviewToggle').addEventListener('click', () => {
+             mobilePreviewVisible = !mobilePreviewVisible;
+             const col = $('previewCol');
+             if (mobilePreviewVisible) {
+                 col.classList.add('mobile-show');
+                 $('mobilePreviewToggle').textContent = '✕ 关闭信息';
+                 col.scrollIntoView({ behavior: 'smooth', block: 'start' });
+             } else {
+                 col.classList.remove('mobile-show');
+                 $('mobilePreviewToggle').textContent = '👁️ 查看信息';
+             }
+         });
+          // ========== 事件绑定 ==========
+         document.addEventListener('input', e => {
+             if (e.target.matches('input, textarea')) updatePreview();
+         });
+         document.addEventListener('change', e => {
+             if (e.target.matches('select')) updatePreview();
+         });
+         $('add-skill-btn').addEventListener('click', addCustomSkill);
+         $('new-skill-name').addEventListener('keydown', e => {
+             if (e.key === 'Enter') { e.preventDefault(); $('new-skill-detail').focus(); }
+         });
+         $('new-skill-detail').addEventListener('keydown', e => {
+             if (e.key === 'Enter') { e.preventDefault(); addCustomSkill(); }
+         });
+         copyBtn.addEventListener('click', copyPreview);
+         randomBtn.addEventListener('click', randomGenerate);
+         $('reset-btn').addEventListener('click', resetForm);
+          // ========== 启动 ==========
+         renderPersonalityTags();
+         renderCustomSkills();
+         renderStories();
+         setupOtherSelects();
+         goToStep(0);
+         previewContent.textContent = '';
+     </script> </body> </html>
