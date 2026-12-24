@@ -1,3 +1,8 @@
+## 2026-12-24 · 修复 weilan-mcp 原子写覆盖已存在文件失败（`fix/mcp-atomic-write`）
+
+- **`weilan-mcp/src/util.rs` `write_text_atomic`**：去掉“Windows 上 rename 不会覆盖已存在文件”的错误前提——先 `remove_file` 再 `rename` 会忽略删除失败并在受 ACL 限制的目录里报 `os error 5`，且中间存在无文件缺口。改为直接 `fs::rename`（Unix `rename(2)` / Windows `MoveFileEx(MOVEFILE_REPLACE_EXISTING)`）覆盖目标；临时文件名加进程内递增序号避免并发撞名；Windows 拒绝访问时清除目标只读属性并退避重试；若目录 ACL 持续拒绝覆盖改名（如继承 `Deny DeleteSubdirectoriesAndFiles`），退回原地截断写，成功则清理临时文件。失败路径统一清理临时文件。
+- **测试**：新增 `write_json_atomic_repeated_overwrites_leave_no_temp_file`（连续覆盖 20 次并断言无 `.tmp-` 残留）与 `write_json_atomic_replaces_readonly_target`（只读目标可覆盖）；`cargo test -p weilan-mcp --offline` 连续 3 次 **28 passed / 0 failed**（含此前失败的 `patch` 两条与 `theme_tools` 一条）。
+
 ## 2026-12-24 · S8 制卡 MCP 数据层（§11.70 阶段 A，`feat/s8-card-mcp-data`）
 
 - **`world-card::web_platform`（新增）**：`WebPlatformBook`（网络平台世界书导出 profile）——`WebPlatformProfile` 默认 `1000` 条 / `20000` 字、`with_limits` 可覆盖、`new` 拒绝 0；`precheck` 统计条数与 `value` 字符数（无 `value` 时回退 `content`），超限返回 `WebPlatformLimitError` 超限条数/字数/明细，不静默截断；`export` 默认输出裸数组，`whole_package=true` 输出白名单包字段 + `world_book`；条目字段原样保留（含展示分组 `group`、`keys`/`aliases`/`keysecondary`/`logic`/`conditions`/`priority`/`content`），不改变 `world-lore` 运行语义。`WebPlatformVars`（网络平台变量四件 `ai_variable_json` / `ai_variable_template` / `ai_variable_prompt` / `extend.ai_variable_enabled`）——`detect` 识别四件与开关三态、`draft` 生成骨架与默认/提示词并自校、`validate` 校验 JSON 对象骨架与 Handlebars 子集（块作用域、`each`/`with`/`if`/`unless`、字面量、helper、子表达式）。新增 14 条 `web_platform::tests` 覆盖导出外壳/上限/分组往返、detect/draft/validate/开关矩阵与全链。
