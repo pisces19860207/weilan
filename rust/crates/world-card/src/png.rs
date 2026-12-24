@@ -139,6 +139,58 @@ pub fn find_text_block<'a>(info: &'a PngInfo, keyword: &str) -> Option<&'a PngTe
         .find(|block| block.keyword.eq_ignore_ascii_case(keyword))
 }
 
+fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut crc_input = Vec::with_capacity(4 + data.len());
+    crc_input.extend_from_slice(kind);
+    crc_input.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+/// 生成 1×1 占位 PNG，并写入给定 `tEXt` 文本块（key=value，关键字不得含 NUL）。
+/// 自研零依赖编码：IHDR + 单个 stored-deflate IDAT + tEXt + IEND。
+pub fn make_minimal_png_with_text(blocks: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = Vec::from(PNG_SIGNATURE.as_slice());
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&1u32.to_be_bytes());
+    ihdr.extend_from_slice(&1u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    push_chunk(&mut out, b"IHDR", &ihdr);
+
+    // 1×1 RGB：filter=0 + 3 字节暖纸色像素。
+    let raw_pixels = [0u8, 0xf4, 0xef, 0xe4];
+    let mut zlib = Vec::new();
+    zlib.extend_from_slice(&[0x78, 0x01]); // zlib header (no compression preset)
+    zlib.push(0x01); // final stored block
+    let len = raw_pixels.len() as u16;
+    zlib.extend_from_slice(&len.to_le_bytes());
+    zlib.extend_from_slice(&(!len).to_le_bytes());
+    zlib.extend_from_slice(&raw_pixels);
+    zlib.extend_from_slice(&adler32(&raw_pixels).to_be_bytes());
+    push_chunk(&mut out, b"IDAT", &zlib);
+
+    for (keyword, text) in blocks {
+        let mut data = Vec::from(keyword.as_bytes());
+        data.push(0);
+        data.extend_from_slice(text.as_bytes());
+        push_chunk(&mut out, b"tEXt", &data);
+    }
+    push_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 /// 从文本块中解码 Base64 JSON 文本（不解码 JSON，调用方再解析）。
 pub fn decode_text_block_json(block: &PngTextBlock) -> Result<String, String> {
     let bytes = decode_base64(&block.text)

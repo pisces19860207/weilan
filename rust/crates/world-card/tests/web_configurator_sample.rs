@@ -6,7 +6,7 @@
 use world_card::web_configurator::import_html;
 use world_core::Json;
 
-const SAMPLE: &str = include_str!("fixtures/web_configurator_serial_highway.html");
+const SAMPLE: &str = include_str!("../../../../spec/fixtures/web_configurator_serial_highway.html");
 
 fn field<'a>(result: &'a Json, id: &str) -> &'a Json {
     result

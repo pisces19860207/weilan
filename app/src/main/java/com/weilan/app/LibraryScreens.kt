@@ -49,8 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-/** 离开世界书页签前的守卫：父级在切换页签时调用，由世界书页先处理未保存的条目编辑。 */
-private fun interface LoreLeaveGuard {
+/** 离开世界书页签 / 制卡页世界书分段前的守卫：父级在切换前调用，由页内先处理未保存编辑。 */
+internal fun interface LoreLeaveGuard {
     fun run(action: () -> Unit)
 }
 
@@ -72,7 +72,7 @@ internal fun LibraryScreen(state: WeilanState, onStarted: () -> Unit) {
 
     val onSectionSelected: (String) -> Unit = { target ->
         if (target != section) {
-            val guard = if (section == "lore") leaveLoreGuard else null
+            val guard = if (section == "lore" || section == "forge") leaveLoreGuard else null
             if (guard != null) {
                 guard.run { section = target }
             } else {
@@ -81,18 +81,31 @@ internal fun LibraryScreen(state: WeilanState, onStarted: () -> Unit) {
         }
     }
 
-    if (section == "lore") {
-        // 世界书页签自己持有 LazyColumn，不能套在 verticalScroll 里，否则无法懒加载。
-        LorebookTab(
-            state = state,
-            header = {
-                LibraryTopHeader(state, section, onSectionSelected) {
-                    if (!state.busy) picker.launch(arrayOf("*/*"))
-                }
-            },
-            footer = { ImportReportFooter(state) },
-            onRegisterLeaveGuard = { leaveLoreGuard = it },
-        )
+    if (section == "lore" || section == "forge") {
+        // 世界书页签 / 制卡页自己持有 LazyColumn 或按需组合，不能套在 verticalScroll 里。
+        if (section == "lore") {
+            LorebookTab(
+                state = state,
+                header = {
+                    LibraryTopHeader(state, section, onSectionSelected) {
+                        if (!state.busy) picker.launch(arrayOf("*/*"))
+                    }
+                },
+                footer = { ImportReportFooter(state) },
+                onRegisterLeaveGuard = { leaveLoreGuard = it },
+            )
+        } else {
+            CardForgeTab(
+                state = state,
+                header = {
+                    LibraryTopHeader(state, section, onSectionSelected) {
+                        if (!state.busy) picker.launch(arrayOf("*/*"))
+                    }
+                },
+                footer = { ImportReportFooter(state) },
+                onRegisterLeaveGuard = { leaveLoreGuard = it },
+            )
+        }
     } else {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
             LibraryTopHeader(state, section, onSectionSelected) {
@@ -125,7 +138,13 @@ private fun LibraryTopHeader(
     Column {
         Spacer(Modifier.height(8.dp))
         SegmentedTabs(
-            listOf("cards" to "角色卡", "lore" to "世界书", "prompt" to "提示词", "personas" to "人物"),
+            listOf(
+                "cards" to "角色卡",
+                "lore" to "世界书",
+                "prompt" to "提示词",
+                "personas" to "人物",
+                "forge" to "制卡",
+            ),
             section,
             onSectionSelected,
         )
@@ -144,7 +163,7 @@ private fun LibraryTopHeader(
 }
 
 @Composable
-private fun ImportReportFooter(state: WeilanState) {
+internal fun ImportReportFooter(state: WeilanState) {
     if (state.lastImportReport.isNotBlank()) {
         SectionTitle("最近导入 / 清理报告")
         WeilanCard(containerColor = SurfaceMuted) {
@@ -726,7 +745,7 @@ internal class LoreEntryDraft(entry: J.O) {
 }
 
 @Composable
-private fun LorebookTab(
+internal fun LorebookTab(
     state: WeilanState,
     header: @Composable () -> Unit,
     footer: @Composable () -> Unit,
@@ -1291,7 +1310,7 @@ private fun LoreEntryEditor(
 // ------------------------------ 提示词 ------------------------------
 
 @Composable
-private fun PromptTab(state: WeilanState) {
+internal fun PromptTab(state: WeilanState) {
     var expanded by remember { mutableStateOf<String?>(null) }
     var depth by remember(state.authorNoteDepth) { mutableStateOf(state.authorNoteDepth) }
     val slots = state.promptProfile?.obj("slots")
