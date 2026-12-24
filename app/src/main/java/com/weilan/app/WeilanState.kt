@@ -125,6 +125,17 @@ class WeilanState(
     var lastExportContent by mutableStateOf(""); private set
     var lastImportReport by mutableStateOf(""); private set
 
+    // 制卡功能页（S10-C）：所有结果只来自 Rust 内核，界面不保存第二份权威状态。
+    var forgeDraftBytes by mutableStateOf<ByteArray?>(null); private set
+    var forgeDraftName by mutableStateOf(""); private set
+    var forgeDraftReport by mutableStateOf<J.O?>(null); private set
+    var forgeExportName by mutableStateOf(""); private set
+    var forgeExportContent by mutableStateOf(""); private set
+    var forgeExportBase64 by mutableStateOf(false); private set
+    var forgeExportMeta by mutableStateOf(""); private set
+    var forgeWebConfigReport by mutableStateOf<J.O?>(null); private set
+    var forgeWebVarsReport by mutableStateOf<J.O?>(null); private set
+
     init {
         // 启动即载入本机加密保存的密钥：跨重启、跨游戏、跨会话一直有效，直到用户主动更换或删除。
         val loaded = runCatching { secretStore.load() }.getOrDefault(emptyMap())
@@ -146,6 +157,25 @@ class WeilanState(
     private fun errText(e: Throwable): String = when (e) {
         is KernelException -> ErrorText.friendly(e)
         else -> e.message ?: "操作失败"
+    }
+
+    /** 制卡操作保留内核给出的具体原因（如超限条数/字数、变量模板错误），不吞成通用提示。 */
+    private fun forgeErrText(e: Throwable): String = when (e) {
+        is KernelException -> e.detailMessage ?: e.message ?: ErrorText.friendly(e)
+        else -> e.message ?: "操作失败"
+    }
+
+    private fun runForge(onFailed: ((String) -> Unit)? = null, work: () -> Unit) {
+        if (busy) return
+        busy = true
+        Thread {
+            try { work() }
+            catch (e: Throwable) {
+                val message = forgeErrText(e)
+                ui { error = message; statusText = "失败"; onFailed?.invoke(message) }
+            }
+            finally { ui { busy = false } }
+        }.start()
     }
 
     fun clearMessage() { error = null; info = null }
@@ -790,6 +820,146 @@ if (!simEnabled) { error = "当前故事未启用世界模拟，无法离线补�
                 loreBooks = books
                 lastImportReport = report.json()
                 info = "导入完成：${report.str("kind")} / ${report.str("format_version")}，warnings=${(report["warnings"] as? J.A)?.v?.size ?: 0}"
+            }
+        }
+    }
+
+    /** 制卡页导入第一步：只读检查并生成草稿，不落库、不覆盖已有卡。 */
+    fun inspectForgeBytes(bytes: ByteArray, filename: String) {
+        clearMessage()
+        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        runForge {
+            val report = client.call(
+                "inspect_package",
+                jObj("content_base64" to jStr(b64), "filename" to jStr(filename)),
+            ) as J.O
+            ui {
+                forgeDraftBytes = bytes
+                forgeDraftName = filename
+                forgeDraftReport = report
+                lastImportReport = report.json()
+                info = "已生成导入草稿，请核对后再应用"
+            }
+        }
+    }
+
+    /** 制卡页导入第二步：人工确认后才落库。 */
+    fun commitForgeDraft() {
+        val bytes = forgeDraftBytes ?: return
+        val filename = forgeDraftName.ifBlank { "card" }
+        clearMessage()
+        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        runForge {
+            val report = client.call(
+                "import_package",
+                jObj("content_base64" to jStr(b64), "filename" to jStr(filename)),
+            ) as J.O
+            val list = (client.call("list_cards", jObj()) as J.O).listOfObj("cards")
+            val books = (client.call("list_lorebooks", jObj()) as J.O).listOfObj("books")
+            ui {
+                cards = list
+                loreBooks = books
+                forgeDraftBytes = null
+                forgeDraftName = ""
+                forgeDraftReport = null
+                lastImportReport = report.json()
+                info = "导入已应用：${report.str("kind")} / ${report.str("format_version")}"
+            }
+        }
+    }
+
+    fun clearForgeExport() {
+        forgeExportName = ""
+        forgeExportContent = ""
+        forgeExportMeta = ""
+    }
+
+    fun discardForgeDraft() {
+        forgeDraftBytes = null
+        forgeDraftName = ""
+        forgeDraftReport = null
+        info = "已丢弃导入草稿"
+    }
+
+    fun exportForgeCard(cardId: String, format: String) {
+        clearMessage()
+        runForge {
+            val result = client.call(
+                "export_card",
+                jObj("card_id" to jStr(cardId), "format" to jStr(format)),
+            ) as J.O
+            ui {
+                forgeExportName = result.str("filename") ?: "card.export"
+                forgeExportContent = result.str("content") ?: ""
+                forgeExportBase64 = result.str("encoding") == "base64"
+                forgeExportMeta = "格式 ${result.str("format")} · 外壳 ${result.str("shell")} · ${result.long("entry_count")} 条世界书 · ${result.long("bytes")} 字节"
+                info = "卡片已导出为 ${forgeExportName}"
+            }
+        }
+    }
+
+    fun exportForgeLorebook(
+        cardId: String,
+        loreId: String,
+        format: String,
+        wholePackage: Boolean,
+    ) {
+        clearMessage()
+        runForge {
+            val result = client.call(
+                "export_lorebook",
+                jObj(
+                    "card_id" to jStr(cardId),
+                    "lore_id" to jStr(loreId),
+                    "format" to jStr(format),
+                    "whole_package" to J.B(wholePackage),
+                ),
+            ) as J.O
+            ui {
+                forgeExportName = result.str("filename") ?: "lorebook.export"
+                forgeExportContent = result.str("content") ?: ""
+                forgeExportBase64 = result.str("encoding") == "base64"
+                forgeExportMeta = "格式 ${result.str("format")} · 外壳 ${result.str("shell")} · ${result.long("entry_count")} 条 · ${result.long("bytes")} 字节"
+                info = "世界书已导出为 ${forgeExportName}"
+            }
+        }
+    }
+
+    fun checkForgeWebVars(
+        skeleton: String,
+        template: String,
+        prompt: String,
+        enabled: Boolean,
+    ) {
+        clearMessage()
+        runForge {
+            val result = client.call(
+                "check_web_vars",
+                jObj(
+                    "ai_variable_json" to jStr(skeleton),
+                    "ai_variable_template" to jStr(template),
+                    "ai_variable_prompt" to jStr(prompt),
+                    "enabled" to J.B(enabled),
+                ),
+            ) as J.O
+            ui {
+                forgeWebVarsReport = result
+                info = "网络平台变量校验通过"
+            }
+        }
+    }
+
+    fun inspectForgeWebConfigurator(bytes: ByteArray, filename: String) {
+        clearMessage()
+        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        runForge {
+            val result = client.call(
+                "import_web_configurator",
+                jObj("content_base64" to jStr(b64), "filename" to jStr(filename)),
+            ) as J.O
+            ui {
+                forgeWebConfigReport = result
+                info = "HTML 配置器只读抽取完成（草稿，未写入任何档案）"
             }
         }
     }

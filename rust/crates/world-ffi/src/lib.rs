@@ -1416,6 +1416,174 @@ mod engine_tests {
         drop(save);
         remove_dir_best_effort(&root);
     }
+
+    #[test]
+    fn s10_forge_web_vars_and_configurator_via_ffi() {
+        let root = temp_root("s10-vars");
+        let mut engine = Engine::open(&root).unwrap();
+
+        let valid = call(
+            &mut engine,
+            "check_web_vars",
+            r#"{"ai_variable_json":"{\"mood\":\"平静\"}","ai_variable_template":"当前心情：{{mood}}","ai_variable_prompt":"保持语气一致","enabled":true}"#,
+        );
+        assert_eq!(
+            valid.get("valid").and_then(world_core::Json::as_bool),
+            Some(true)
+        );
+        assert!(
+            valid
+                .get("model_config")
+                .and_then(|config| config.get("extend"))
+                .and_then(|extend| extend.get("ai_variable_enabled"))
+                .and_then(world_core::Json::as_bool)
+                .is_some()
+        );
+
+        let invalid = engine.call(
+            "check_web_vars",
+            &parse_str(
+                r#"{"ai_variable_json":"{\"mood\":\"平静\"}","ai_variable_template":"引用了不存在字段 {{missing}}"}"#,
+            )
+            .unwrap(),
+        );
+        assert!(invalid.is_err(), "非法 Handlebars 模板必须被拦截");
+
+        let sample = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../spec/fixtures/web_configurator_serial_highway.html"
+        ))
+        .unwrap();
+        let html_json = format!(
+            r#"{{"content_base64":"{}"}}"#,
+            world_card::encode_base64(&sample)
+        );
+        let report = call(&mut engine, "import_web_configurator", &html_json);
+        assert_eq!(
+            report.get("stored").and_then(world_core::Json::as_bool),
+            Some(false)
+        );
+        assert!(
+            report
+                .get("configurator_fields")
+                .and_then(world_core::Json::as_array)
+                .is_some_and(|fields| !fields.is_empty())
+        );
+        remove_dir_best_effort(&root);
+    }
+
+    #[test]
+    fn s10_forge_export_roundtrip_via_ffi() {
+        let root = temp_root("s10-export");
+        let mut engine = Engine::open(&root).unwrap();
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../spec/fixtures/import/st-card-v3.json"
+        ))
+        .unwrap();
+        let card_id = import_stored(&mut engine, &bytes);
+        let books = call(
+            &mut engine,
+            "list_lorebooks",
+            &format!(r#"{{"card_id":"{card_id}"}}"#),
+        );
+        let book = books
+            .get("books")
+            .and_then(world_core::Json::as_array)
+            .and_then(|books| books.first())
+            .cloned()
+            .unwrap();
+        let lore_id = book
+            .get("lore_id")
+            .and_then(world_core::Json::as_str)
+            .unwrap()
+            .to_string();
+
+        let bare = call(
+            &mut engine,
+            "export_lorebook",
+            &format!(r#"{{"card_id":"{card_id}","lore_id":"{lore_id}","format":"web_platform"}}"#),
+        );
+        assert_eq!(
+            bare.get("shell").and_then(world_core::Json::as_str),
+            Some("bare_array")
+        );
+        let bare_text = bare
+            .get("content")
+            .and_then(world_core::Json::as_str)
+            .unwrap();
+        assert!(bare_text.trim_start().starts_with('['));
+        let imported = call(
+            &mut engine,
+            "import_package",
+            &format!(
+                r#"{{"content_base64":"{}"}}"#,
+                world_card::encode_base64(bare_text.as_bytes())
+            ),
+        );
+        assert_eq!(
+            imported
+                .get("format_version")
+                .and_then(world_core::Json::as_str),
+            Some("web-platform-book")
+        );
+
+        let whole = call(
+            &mut engine,
+            "export_lorebook",
+            &format!(
+                r#"{{"card_id":"{card_id}","lore_id":"{lore_id}","format":"web_platform","whole_package":true}}"#
+            ),
+        );
+        assert_eq!(
+            whole.get("shell").and_then(world_core::Json::as_str),
+            Some("whole_package")
+        );
+        assert!(
+            whole
+                .get("content")
+                .and_then(world_core::Json::as_str)
+                .is_some_and(|text| text.contains("world_book"))
+        );
+
+        let over = engine.call(
+            "export_lorebook",
+            &parse_str(&format!(
+                r#"{{"card_id":"{card_id}","lore_id":"{lore_id}","format":"web_platform","max_value_chars":1}}"#
+            ))
+            .unwrap(),
+        );
+        assert!(over.is_err(), "超限必须报错而不是截断");
+
+        let exported_card = call(
+            &mut engine,
+            "export_card",
+            &format!(r#"{{"card_id":"{card_id}","format":"weilan"}}"#),
+        );
+        assert_eq!(
+            exported_card
+                .get("format")
+                .and_then(world_core::Json::as_str),
+            Some("weilan-card-v1")
+        );
+        let content = exported_card
+            .get("content")
+            .and_then(world_core::Json::as_str)
+            .unwrap();
+        let reimported = call(
+            &mut engine,
+            "import_package",
+            &format!(
+                r#"{{"content_base64":"{}"}}"#,
+                world_card::encode_base64(content.as_bytes())
+            ),
+        );
+        assert_eq!(
+            reimported.get("kind").and_then(world_core::Json::as_str),
+            Some("weilan_card_v1")
+        );
+        remove_dir_best_effort(&root);
+    }
 }
 
 #[cfg(test)]

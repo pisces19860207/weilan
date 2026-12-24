@@ -127,7 +127,7 @@ class LoreGroupingLazyTest {
         val source = libraryScreensSource()
         assertTrue(source.contains("private const val LORE_ENTRY_PAGE = 20"))
         assertTrue(source.contains("LazyColumn("))
-        val start = source.indexOf("private fun LorebookTab(")
+        val start = source.indexOf("fun LorebookTab(")
         val end = source.indexOf("private fun LoreEntryEditor(")
         assertTrue(start >= 0 && end > start)
         val tab = source.substring(start, end)

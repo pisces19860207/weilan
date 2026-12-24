@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod base64;
+pub mod card_export;
 pub mod png;
 pub mod web_configurator;
 pub mod web_platform;
@@ -384,6 +385,9 @@ fn import_card_value(
     if is_world_card(value) {
         return import_world_card_value(value, source, source_block);
     }
+    if value.get("spec").and_then(Json::as_str) == Some("weilan_card_v1") {
+        return import_weilan_card_v1(value, source, source_block);
+    }
     let spec = value.get("spec").and_then(Json::as_str);
     let (version, card_kind) = match spec {
         Some("chara_card_v2") => ("v2", "character_card_v2"),
@@ -409,6 +413,82 @@ fn import_card_value(
         }
     };
     normalize_card(value, version, card_kind, source, source_block, base_dir)
+}
+
+/// 微澜标准卡（`weilan_card_v1`）：归一化卡 + 世界书原样往返，不丢展示分组等字段。
+fn import_weilan_card_v1(
+    value: &Json,
+    source: &str,
+    source_block: Option<String>,
+) -> Result<ImportedPackage, CardError> {
+    let card = value
+        .get("card")
+        .filter(|card| card.is_object())
+        .cloned()
+        .ok_or_else(|| CardError::Validation("微澜标准卡缺少 card 对象".to_string()))?;
+    let name = card
+        .get("identity")
+        .and_then(|identity| identity.get("name"))
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| CardError::Validation("微澜标准卡缺少 identity.name".to_string()))?
+        .to_string();
+    let mut lorebooks = Vec::new();
+    if let Some(raw_books) = value.get("lorebooks") {
+        let items = raw_books
+            .as_array()
+            .ok_or_else(|| CardError::Validation("微澜标准卡 lorebooks 必须是数组".to_string()))?;
+        for item in items {
+            let book = parse_lorebook(item).map_err(|errs| {
+                CardError::Validation(format!("微澜标准卡内世界书校验失败：{}", errs.join("；")))
+            })?;
+            lorebooks.push(book.to_json());
+        }
+    }
+    let card_id = format!("card:weilan:{name}");
+    let lore_count = lorebooks
+        .iter()
+        .map(|book| {
+            book.get("entries")
+                .and_then(Json::as_array)
+                .map_or(0, Vec::len)
+        })
+        .sum::<usize>() as u32;
+    let report = ImportReport {
+        card_id: card_id.clone(),
+        kind: "weilan_card_v1".to_string(),
+        format_version: "weilan-card-v1".to_string(),
+        source: source.to_string(),
+        source_block: source_block.clone(),
+        warnings: Vec::new(),
+        extracted_entities: 1,
+        lore_count,
+        requires_confirm: false,
+        mapped_fields: vec![
+            "card".to_string(),
+            "lorebooks".to_string(),
+            "group".to_string(),
+        ],
+        mapped_entities: vec![format!("entity:{card_id}")],
+        ignored_fields: Vec::new(),
+        converted_rules: Vec::new(),
+        skipped_items: Vec::new(),
+        conflicts: Vec::new(),
+        missing_initial_values: Vec::new(),
+        resources: Vec::new(),
+    };
+    Ok(ImportedPackage {
+        card_id,
+        kind: "weilan_card_v1".to_string(),
+        format_version: "weilan-card-v1".to_string(),
+        source: source.to_string(),
+        source_block,
+        card,
+        lorebooks,
+        assets: Vec::new(),
+        report,
+    })
 }
 
 /// 微澜世界卡识别：显式声明 `type: "world"`，或 `schema_version: 1` + `world_id` 且没有角色卡 `spec` / 世界书 `lore_id`。
@@ -1640,8 +1720,12 @@ pub fn import_st_card_v2(value: &Json) -> Result<(Json, ImportReport), String> {
 pub enum LorebookFormat {
     /// 微澜 `lore-entry.v1.json`（含 `lore_id` + `scope` + `entries`）。
     WeilanLoreEntry,
-    /// SillyTavern World Info JSON（`entries` 为对象或数组）。
+    /// SillyTavern / Tavo World Info JSON（`entries` 为对象或数组）。
     StWorldInfo,
+    /// 网络平台世界书裸数组（默认导出外壳）。
+    WebPlatformArray,
+    /// 网络平台世界书整包对象（含 `world_book` 数组）。
+    WebPlatformPackage,
 }
 
 /// 自动识别并归一化独立世界书 JSON。
@@ -1662,6 +1746,12 @@ pub fn import_lorebook_from_path(path: &Path) -> Result<ImportedPackage, CardErr
 
 /// 识别世界书格式。
 pub fn detect_lorebook_format(value: &Json) -> Option<LorebookFormat> {
+    if value.is_array() {
+        return Some(LorebookFormat::WebPlatformArray);
+    }
+    if value.get("world_book").is_some_and(Json::is_array) {
+        return Some(LorebookFormat::WebPlatformPackage);
+    }
     if value.get("lore_id").is_some()
         && value.get("scope").is_some()
         && value.get("entries").is_some()
@@ -1744,6 +1834,32 @@ pub fn import_lorebook_value(value: &Json) -> Result<ImportedPackage, CardError>
             (
                 normalized,
                 "st-worldinfo".to_string(),
+                lore_id,
+                book.entries.len(),
+            )
+        }
+        LorebookFormat::WebPlatformArray | LorebookFormat::WebPlatformPackage => {
+            let (normalized, lore_id) = convert_web_platform_book(
+                value,
+                &mut warnings,
+                &mut skipped_items,
+                &mut converted_rules,
+                &mut conflicts,
+                &mut mapped_fields,
+            )?;
+            let book = parse_lorebook(&normalized).map_err(|errs| {
+                CardError::Validation(format!(
+                    "网络平台世界书归一化后校验失败：{}",
+                    errs.join("；")
+                ))
+            })?;
+            let normalized = book.to_json();
+            for entry in &book.entries {
+                mapped_entities.push(format!("lore_entry:{}", entry.id));
+            }
+            (
+                normalized,
+                "web-platform-book".to_string(),
                 lore_id,
                 book.entries.len(),
             )
@@ -1875,6 +1991,88 @@ fn convert_st_world_info(
         ("entries", Json::Array(entries)),
     ]);
     Ok((normalized, lore_id))
+}
+
+/// 网络平台世界书（裸数组 / 整包 `world_book`）：标准条目优先原样校验，保留 group 等字段；
+/// 若条目是 ST/Tavo 兼容形态，再回退到 ST World Info 转换。
+fn convert_web_platform_book(
+    value: &Json,
+    warnings: &mut Vec<ImportWarning>,
+    skipped_items: &mut Vec<String>,
+    converted_rules: &mut Vec<RuleConversion>,
+    conflicts: &mut Vec<String>,
+    mapped_fields: &mut Vec<String>,
+) -> Result<(Json, String), CardError> {
+    let entries = if let Some(items) = value.as_array() {
+        items.clone()
+    } else {
+        value
+            .get("world_book")
+            .and_then(Json::as_array)
+            .cloned()
+            .ok_or_else(|| {
+                CardError::Validation("网络平台世界书缺少 world_book 数组".to_string())
+            })?
+    };
+    if entries.is_empty() {
+        return Err(CardError::Validation(
+            "网络平台世界书 entries 不能为空".to_string(),
+        ));
+    }
+    let scope = value
+        .get("scope")
+        .and_then(Json::as_str)
+        .filter(|scope| !scope.trim().is_empty())
+        .unwrap_or("world")
+        .to_string();
+    let explicit_id = value
+        .get("lore_id")
+        .or_else(|| value.get("name"))
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    let lore_id = explicit_id.unwrap_or_else(|| {
+        let digest = sha256_hex(Json::Array(entries.clone()).to_json_string().as_bytes());
+        format!("web-book-{}", &digest[..10])
+    });
+    mapped_fields.push("entries".to_string());
+    mapped_fields.push("keys/aliases".to_string());
+
+    let wrapped = Json::object(vec![
+        ("schema_version", Json::from(1u32)),
+        ("lore_id", Json::from(lore_id.clone())),
+        ("scope", Json::from(scope.clone())),
+        ("entries", Json::Array(entries.clone())),
+    ]);
+    if let Ok(book) = parse_lorebook(&wrapped) {
+        if book.entries.iter().any(|entry| entry.group.is_some()) {
+            mapped_fields.push("group".to_string());
+        }
+        if book
+            .entries
+            .iter()
+            .any(|entry| entry.inclusion_group.is_some())
+        {
+            mapped_fields.push("inclusion_group".to_string());
+        }
+        return Ok((book.to_json(), lore_id));
+    }
+
+    // 兼容网络平台里直接粘贴的 ST/Tavo 形态条目（key 为逗号串、disable 等）。
+    let synthetic = Json::object(vec![
+        ("name", Json::from(lore_id.clone())),
+        ("scope", Json::from(scope)),
+        ("entries", Json::Array(entries)),
+    ]);
+    convert_st_world_info(
+        &synthetic,
+        warnings,
+        skipped_items,
+        converted_rules,
+        conflicts,
+        mapped_fields,
+    )
 }
 
 // ---------------------------------------------------------------------------

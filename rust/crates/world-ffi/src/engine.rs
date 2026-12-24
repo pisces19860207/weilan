@@ -894,6 +894,10 @@ impl Engine {
             "set_prompt_profile" => self.set_prompt_profile(req),
             "import_package" => self.import_package(req, true),
             "inspect_package" => self.import_package(req, false),
+            "export_card" => self.export_card_forge(req),
+            "export_lorebook" => self.export_lorebook_forge(req),
+            "check_web_vars" => self.check_web_vars_forge(req),
+            "import_web_configurator" => self.import_web_configurator_forge(req),
             "remove_card" => self.remove_card(req),
             "list_cards" => self.list_cards(),
             "get_card" => self.get_card(req),
@@ -2246,6 +2250,172 @@ impl Engine {
             report = Json::Object(o);
         }
         Ok(report)
+    }
+
+    fn export_card_forge(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let card_id = req_str(req, "card_id")?;
+        let format = opt_str(req, "format").unwrap_or("weilan");
+        let store = self.store()?;
+        let detail = store
+            .content()
+            .load_card_detail(card_id)
+            .map_err(store_err)?;
+        if detail.get("kind").and_then(Json::as_str) == Some("lorebook") {
+            return Err(verr(
+                "UNSUPPORTED_FORMAT",
+                "独立世界书请使用世界书导出，而不是卡片导出",
+            ));
+        }
+        let payload = detail
+            .get("payload")
+            .cloned()
+            .ok_or_else(|| verr("STORAGE_CORRUPT", "卡片内容结构损坏"))?;
+        let books: Vec<Json> = store
+            .load_lorebooks(card_id)
+            .map_err(store_err)?
+            .into_iter()
+            .map(|(_, book)| book)
+            .collect();
+        let artifact =
+            world_card::card_export::export_card(&payload, &books, format).map_err(card_err)?;
+        Ok(artifact.to_json())
+    }
+
+    fn export_lorebook_forge(&mut self, req: &Json) -> Result<Json, FfiError> {
+        use world_card::card_export::{
+            export_tavo_lorebook, export_web_platform_lorebook, export_weilan_lorebook,
+        };
+        use world_card::web_platform::{
+            DEFAULT_MAX_ENTRIES, DEFAULT_MAX_VALUE_CHARS, WebPlatformBookError, WebPlatformProfile,
+        };
+        let card_id = req_str(req, "card_id")?;
+        let lore_id = req_str(req, "lore_id")?;
+        let format = opt_str(req, "format").unwrap_or("web_platform");
+        let whole_package = req
+            .get("whole_package")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
+        let store = self.store()?;
+        let books = store.load_lorebooks(card_id).map_err(store_err)?;
+        let (_, book) = books
+            .into_iter()
+            .find(|(id, _)| id == lore_id)
+            .ok_or_else(|| FfiError::NotFound("世界书不存在".into()))?;
+        let artifact = match format {
+            "weilan" => export_weilan_lorebook(&book).map_err(card_err)?,
+            "tavo" => export_tavo_lorebook(&book).map_err(card_err)?,
+            "web_platform" => {
+                let max_entries = req
+                    .get("max_entries")
+                    .and_then(Json::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(DEFAULT_MAX_ENTRIES);
+                let max_value_chars = req
+                    .get("max_value_chars")
+                    .and_then(Json::as_u64)
+                    .map(|value| value as usize)
+                    .unwrap_or(DEFAULT_MAX_VALUE_CHARS);
+                let profile = WebPlatformProfile::new(max_entries, max_value_chars)
+                    .map_err(|err| verr("INVALID_LIMIT", err.to_string()))?;
+                export_web_platform_lorebook(&book, whole_package, &profile).map_err(|err| {
+                    match err {
+                        WebPlatformBookError::Precheck(limit) => {
+                            FfiError::Validation(ErrorDetail {
+                                code: "LIMIT_EXCEEDED".to_string(),
+                                message: format!(
+                                    "{}（超限：条数 +{}，字数 +{}）",
+                                    limit.message, limit.over_entries, limit.over_chars
+                                ),
+                                path: None,
+                            })
+                        }
+                        WebPlatformBookError::InvalidLimit { message, .. } => {
+                            verr("INVALID_LIMIT", message)
+                        }
+                        other => verr("EXPORT_FAILED", other.to_string()),
+                    }
+                })?
+            }
+            other => {
+                return Err(FfiError::UnsupportedFormat {
+                    kind: "export_lorebook".to_string(),
+                    reason: format!("不支持的世界书导出格式：{other}"),
+                });
+            }
+        };
+        Ok(artifact.to_json())
+    }
+
+    fn check_web_vars_forge(&mut self, req: &Json) -> Result<Json, FfiError> {
+        use world_card::web_platform::{
+            KEY_ENABLED, KEY_JSON, KEY_PROMPT, KEY_TEMPLATE, VarsDetection, WebPlatformVars,
+        };
+        let skeleton = match req.get(KEY_JSON) {
+            Some(Json::String(text)) => text.clone(),
+            Some(value) if value.is_object() => value.to_json_string(),
+            Some(Json::Null) | None => {
+                return Err(verr(
+                    "MISSING_FIELD",
+                    "变量校验需要 ai_variable_json（JSON 骨架）",
+                ));
+            }
+            Some(_) => return Err(verr("INVALID_FIELD", "ai_variable_json 必须是字符串或对象")),
+        };
+        let template = match req.get(KEY_TEMPLATE) {
+            Some(Json::String(text)) => Some(text.clone()),
+            Some(Json::Null) | None => None,
+            Some(_) => return Err(verr("INVALID_FIELD", "ai_variable_template 必须是字符串")),
+        };
+        let prompt = match req.get(KEY_PROMPT) {
+            Some(Json::String(text)) => text.clone(),
+            Some(Json::Null) | None => String::new(),
+            Some(_) => return Err(verr("INVALID_FIELD", "ai_variable_prompt 必须是字符串")),
+        };
+        let enabled_value = req.get("enabled").or_else(|| req.get(KEY_ENABLED));
+        let enabled = match enabled_value {
+            Some(Json::Bool(value)) => Some(*value),
+            Some(Json::Null) | None => None,
+            Some(_) => return Err(verr("INVALID_FIELD", "enabled 必须是布尔值")),
+        };
+        let detection = VarsDetection {
+            has_json: true,
+            has_template: template.is_some(),
+            has_prompt: !prompt.is_empty(),
+            enabled,
+        };
+        let exported = WebPlatformVars::export(&skeleton, template.as_deref(), &prompt, enabled)
+            .map_err(|err| verr("WEB_VARS_INVALID", err.message))?;
+        Ok(Json::object(vec![
+            ("ok", Json::from(true)),
+            ("valid", Json::from(true)),
+            ("source", Json::from("fields")),
+            ("detection", detection.to_json()),
+            ("model_config", exported.model_config),
+            (
+                "notices",
+                Json::Array(exported.notices.into_iter().map(Json::from).collect()),
+            ),
+        ]))
+    }
+
+    fn import_web_configurator_forge(&mut self, req: &Json) -> Result<Json, FfiError> {
+        let html = if let Some(text) = opt_str(req, "html") {
+            text.to_string()
+        } else if let Some(b64) = opt_str(req, "content_base64") {
+            let bytes = decode_base64(b64).map_err(|_| verr("INVALID_BASE64", "内容编码非法"))?;
+            String::from_utf8(bytes)
+                .map_err(|_| verr("INVALID_TEXT", "HTML 配置器内容不是合法 UTF-8"))?
+        } else {
+            return Err(verr("MISSING_FIELD", "需要 html 或 content_base64"));
+        };
+        let report = world_card::web_configurator::import_html(&html, None)
+            .map_err(|err| verr("WEB_CONFIGURATOR_INVALID", err.to_string()))?;
+        let mut out = match report {
+            Json::Object(map) => map,
+            _ => BTreeMap::new(),
+        };
+        out.insert("stored".to_string(), Json::from(false));
+        Ok(Json::Object(out))
     }
 
     fn remove_card(&mut self, req: &Json) -> Result<Json, FfiError> {
