@@ -330,11 +330,9 @@ impl CoreNeuron {
     fn ambient_drive(&self, cfg: &CoreNeuronConfig, tick: u64) -> [i64; 8] {
         let ctx = format!("{}:{tick}", self.node_id);
         let mut rng = world_core::WorldRng::from_context(&ctx, "core-ambient", &self.entity_id);
-        let mut drive = [0i64; 8];
-        for d in &mut drive {
-            *d = (rng.next_u64() % 240) as i64 * cfg.input_gain_milli.max(1) / 8_000;
-        }
-        drive
+        let gain = cfg.input_gain_milli.max(1);
+        // 每个通道各抽一次随机数，不能合并为 fill（Rust 1.101 clippy manual_slice_fill 误报）。
+        std::array::from_fn(|_| (rng.next_u64() % 240) as i64 * gain / 8_000)
     }
 
     /// 未在焦点时的平均场/背景更新：只衰减读出并累计有界补算 tick，不逐 256 节点全跑。
