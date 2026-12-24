@@ -1,0 +1,64 @@
+{
+  "world_book": [
+    {
+      "uid": 11,
+      "key": "_or_潮位@wb@涨潮@wb@灯塔",
+      "value": "涨潮时灯塔钟声比平日早一刻响。",
+      "group": "港区场景",
+      "key_region": 7,
+      "value_region": 1,
+      "sort": 12,
+      "depth": 4,
+      "probability": 100,
+      "match_type": 2,
+      "enable": true,
+      "value_type": 0
+    },
+    {
+      "uid": 12,
+      "key": "_and_守夜人@wb@雾钟",
+      "value": "守夜人只在雾钟响过后才点灯。",
+      "group": "港区场景",
+      "key_region": 3,
+      "value_region": 2,
+      "sort": 7,
+      "depth": 2,
+      "probability": 80,
+      "match_type": 2,
+      "enable": true,
+      "value_type": 0
+    },
+    {
+      "uid": 13,
+      "key": "_or_旧船票@wb@渡口",
+      "value": "",
+      "group": "旧规矩",
+      "key_region": 1,
+      "value_region": 1,
+      "sort": 3,
+      "depth": 1,
+      "probability": 100,
+      "match_type": 2,
+      "enable": false,
+      "value_type": 1,
+      "value_configs": [
+        { "value": "旧船票的背面印着一条已经停运的航线。", "probability": 60 },
+        { "value": "旧船票背面只剩半行褪色的字。", "probability": 40 }
+      ]
+    },
+    {
+      "uid": 14,
+      "key": "_or_^第[零一二三四五六七八九十]+声钟$",
+      "value": "钟声编号的正则以纯文本保存，不按正则执行。",
+      "group": "旧规矩",
+      "key_region": 2,
+      "value_region": 5,
+      "sort": 5,
+      "depth": 0,
+      "probability": 100,
+      "match_type": 3,
+      "enable": true,
+      "value_type": 0
+    }
+  ]
+}
