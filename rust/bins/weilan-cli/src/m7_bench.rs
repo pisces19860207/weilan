@@ -16,10 +16,13 @@ use std::time::Instant;
 
 use world_core::Json;
 use world_core::json::parse_str;
+use world_core::now_iso8601;
+use world_core::records::{ChatMessage, MessageRole};
 use world_ffi::{Engine, FfiError};
 use world_lore::{LoreQuery, LoreScope, LoreSource, parse_lorebook, query_lore};
 use world_rules::npc::register_lore_npcs;
 use world_sim::{PerfParams, SimConfig, SimState, SimTickInput, sim_tick};
+use world_store::SaveStore;
 
 /// M7 子命令分派；不是 M7 命令时返回 `None`，交回 `main` 处理。
 pub fn dispatch(cmd: &str, args: &[String]) -> Option<i32> {
@@ -28,6 +31,8 @@ pub fn dispatch(cmd: &str, args: &[String]) -> Option<i32> {
         "bench-lore" => Some(cmd_bench_lore(args)),
         "bench-sim" => Some(cmd_bench_sim(args)),
         "bench-store" => Some(cmd_bench_store(args)),
+        "bench-recall" => Some(cmd_bench_recall(args)),
+        "bench-scale" => Some(cmd_bench_scale(args)),
         "llm-drill" => Some(cmd_llm_drill(args)),
         "headless-century" => Some(cmd_headless_century(args)),
         "bench-neuron" => Some(cmd_bench_neuron(args)),
@@ -881,6 +886,617 @@ fn run_bench_store(args: &[String]) -> Result<Json, String> {
                     .collect(),
             ),
         ),
+    ]))
+}
+// ---------- bench-recall（M7-PERF-11 ⑤ 带标注合成召回集） ----------
+
+fn cmd_bench_recall(args: &[String]) -> i32 {
+    match run_bench_recall(args) {
+        Ok(json) => {
+            println!("{}", json.to_json_string());
+            0
+        }
+        Err(err) => {
+            eprintln!("bench-recall 失败：{err}");
+            1
+        }
+    }
+}
+
+/// 带标注合成召回集：每条查询的标注答案就是它点名的 `词条{flat}` 所属条目 `e-{book}-{e}`；
+/// 其余条目（含 idx%10==0 共享「码头」关键词的条目、递归/时效/概率条目）都是干扰项。
+fn run_bench_recall(args: &[String]) -> Result<Json, String> {
+    let parsed = Args::parse(
+        args,
+        &[
+            "books",
+            "entries",
+            "queries",
+            "seed",
+            "scan-messages",
+            "max-hops",
+            "budget-chars",
+            "no-noise",
+            "hold-stdin",
+        ],
+    )?;
+    let hold = parsed.has("hold-stdin");
+    let noise = !parsed.has("no-noise");
+    let books = parsed.usize_or("books", 4)?;
+    let entries = parsed.usize_or("entries", 250)?;
+    let queries = parsed.usize_or("queries", 100)?;
+    if books == 0 || entries == 0 {
+        return Err("--books 与 --entries 必须 >= 1".to_string());
+    }
+    if queries == 0 {
+        return Err("--queries 必须 >= 1".to_string());
+    }
+    let seed = parsed.str("seed").unwrap_or("m7-recall-seed").to_string();
+    let scan_messages = parsed.usize_or("scan-messages", 6)?;
+    let max_hops_u = parsed.usize_or("max-hops", 2)?;
+    let budget_chars = parsed.usize_or("budget-chars", 4_000)?;
+    let max_hops = u8::try_from(max_hops_u).map_err(|_| "--max-hops 过大".to_string())?;
+
+    let build_start = Instant::now();
+    let mut sources = Vec::with_capacity(books);
+    for b in 0..books {
+        let book = synth_lore_book(b, entries)?;
+        sources.push(LoreSource {
+            card_id: format!("card-recall-{b}"),
+            book,
+        });
+    }
+    let build_us = us(build_start.elapsed().as_micros());
+    checkpoint(hold);
+
+    let flat_total = books * entries;
+    let mut query_us = Vec::with_capacity(queries);
+    let mut matched = 0usize;
+    let mut total_hits = 0usize;
+    let mut expected_hits = 0usize;
+    let mut dropped_total = 0usize;
+    let mut miss_sample: Vec<String> = Vec::new();
+    for q in 0..queries {
+        let flat = (q * 37) % flat_total;
+        let book = flat / entries;
+        let e = flat % entries;
+        let expected = format!("e-{book}-{e}");
+        let text = if noise {
+            format!("玩家在码头闲逛，听人提起词条{flat}与旧船的事。最近几轮：林晚说潮水要涨了。")
+        } else {
+            format!("玩家听人提起词条{flat}与旧船的事。最近几轮：林晚说潮水要涨了。")
+        };
+        let query = LoreQuery {
+            scopes: vec![LoreScope::World],
+            card_id: None,
+            text,
+            seed: seed.clone(),
+            turn_id: format!("recall-{q}"),
+            max_hops,
+            budget_chars,
+            scan_messages,
+            case_sensitive: false,
+            message_index: q as i64,
+            state_terms: Vec::new(),
+        };
+        let start = Instant::now();
+        let slice = query_lore(&sources, &query, None);
+        query_us.push(us(start.elapsed().as_micros()));
+        let hit_expected = slice.hits.iter().filter(|h| h.entry_id == expected).count();
+        total_hits += slice.hits.len();
+        dropped_total += slice.dropped.len();
+        expected_hits += hit_expected;
+        if hit_expected > 0 {
+            matched += 1;
+        } else if miss_sample.len() < 10 {
+            miss_sample.push(format!("{expected}@q{q}"));
+        }
+    }
+    let recall = matched as f64 / queries as f64;
+    let precision = if total_hits == 0 {
+        0.0
+    } else {
+        expected_hits as f64 / total_hits as f64
+    };
+    let avg_hits = total_hits as f64 / queries as f64;
+    let mut fields = vec![
+        ("books", ju(books as u64)),
+        ("entries_per_book", ju(entries as u64)),
+        ("entries_total", ju(flat_total as u64)),
+        ("labeled_queries", ju(queries as u64)),
+        ("noise_key", Json::from(noise)),
+        ("budget_chars", ju(budget_chars as u64)),
+        ("scan_messages", ju(scan_messages as u64)),
+        ("max_hops", ju(u64::from(max_hops))),
+        ("build_us", ju(build_us)),
+        ("query", stats_json(&query_us)),
+        ("matched", ju(matched as u64)),
+        ("misses", ju((queries - matched) as u64)),
+        ("total_hits", ju(total_hits as u64)),
+        ("dropped_total", ju(dropped_total as u64)),
+        ("expected_hits", ju(expected_hits as u64)),
+    ];
+    if let Some(v) = Json::from_f64(recall) {
+        fields.push(("recall", v));
+    }
+    if let Some(v) = Json::from_f64(precision) {
+        fields.push(("precision", v));
+    }
+    if let Some(v) = Json::from_f64(avg_hits) {
+        fields.push(("avg_hits", v));
+    }
+    fields.push((
+        "miss_sample",
+        Json::Array(miss_sample.into_iter().map(Json::from).collect()),
+    ));
+    Ok(Json::object(fields))
+}
+
+// ---------- bench-scale（M7-PERF-12 10 万 NPC 落库 + 10 万回合提交） ----------
+
+fn cmd_bench_scale(args: &[String]) -> i32 {
+    match run_bench_scale(args) {
+        Ok(json) => {
+            println!("{}", json.to_json_string());
+            0
+        }
+        Err(err) => {
+            eprintln!("bench-scale 失败：{err}");
+            1
+        }
+    }
+}
+
+fn file_bytes(path: &Path) -> u64 {
+    fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Windows 上目录刚被 SQLite 边车文件释放时偶发 `ERROR_DIR_NOT_EMPTY`，这里退避重试几次。
+fn remove_dir_all_retry(dir: &Path) -> Result<(), String> {
+    for attempt in 0..5 {
+        match fs::remove_dir_all(dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if attempt == 4 => {
+                return Err(format!("清理 {} 失败：{e}", dir.display()));
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
+        }
+    }
+    Ok(())
+}
+
+/// 规模落库合成工作负载（独立 `--root` 目录，测完可整目录删除）：
+/// 1) NPC 档：把 `--npcs` 个合成 NPC 经 `register_lore_npcs` 写入会话世界态并 `SaveStore::save_state` 落库，
+///    再量存档体积、冷打开/恢复耗时、存储层实体查找与 FFI `get_entity_profile` / `open_world` 查询耗时；
+/// 2) 回合档：把 `--turns` 个合成回合按 `world_patch::commit_turn` 的同一批表写入（event_log + 2 条 chat_messages +
+///    world_state rev/tick 推进；`world_state.events` 不在状态内累积——生产 `commit_turn` 会无上限 push，
+///    其增长见输出 `ffi_probe`），再量存档体积、冷打开/恢复、`list_messages` 与 `get_message` 延迟；
+/// 3) `ffi_probe`：用真实 FFI `begin_turn → generate_variant → commit_turn` 跑 `--ffi-probe-turns`（默认 50）回合，
+///    记录每回合耗时与 `world_state.state_json` 首末字节数，作为「生产链路为何不能直接跑 10 万回合」的读数。
+fn run_bench_scale(args: &[String]) -> Result<Json, String> {
+    let parsed = Args::parse(
+        args,
+        &[
+            "root",
+            "npcs",
+            "turns",
+            "tier",
+            "queries",
+            "ffi-queries",
+            "seed",
+            "ffi-probe-turns",
+            "hold-stdin",
+        ],
+    )?;
+    let hold = parsed.has("hold-stdin");
+    let root = PathBuf::from(parsed.str("root").ok_or("缺少 --root")?);
+    remove_dir_all_retry(&root)?;
+    fs::create_dir_all(&root).map_err(|e| format!("创建 {} 失败：{e}", root.display()))?;
+    let npcs = parsed.usize_or("npcs", 100_000)?;
+    let turns = parsed.usize_or("turns", 100_000)?;
+    if npcs == 0 || turns == 0 {
+        return Err("--npcs 与 --turns 必须 >= 1".to_string());
+    }
+    let queries = parsed.usize_or("queries", 20)?.max(1);
+    // FFI get_entity_profile 每次都会整读并解析 world_state（见输出口径），大 NPC 档单次很慢，默认只抽 5 次。
+    let ffi_queries = parsed.usize_or("ffi-queries", 5)?.max(1);
+    let ffi_probe_turns = parsed.usize_or("ffi-probe-turns", 50)?;
+    let tier = parsed.str("tier").unwrap_or("simple").to_string();
+    if !matches!(tier.as_str(), "simple" | "small" | "medium" | "large") {
+        return Err(format!(
+            "--tier 只接受 simple|small|medium|large，收到 {tier}"
+        ));
+    }
+    let seed = parsed.str("seed").unwrap_or("m7-scale-seed").to_string();
+
+    // 0) 建库：content.db + 最小角色卡 + 两个规模会话（NPC 档 / 回合档）。
+    let card = r#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"M7规模角色","description":"规模基准用最小角色卡","first_mes":"你好，旅人。"}}"#;
+    let import_body = Json::object(vec![(
+        "content_base64",
+        Json::from(world_card::encode_base64(card.as_bytes())),
+    )])
+    .to_json_string();
+    let mut engine = Engine::open(&root).map_err(|e| format!("Engine::open 失败：{e:?}"))?;
+    let imported = call(&mut engine, "import_package", &import_body)?;
+    let card_id = imported
+        .get("card")
+        .and_then(|c| c.get("card_id"))
+        .and_then(Json::as_str)
+        .ok_or("import_package 未返回 card.card_id")?
+        .to_string();
+    let create_session = |world_id: &str, title: &str| -> Json {
+        Json::object(vec![
+            ("world_id", Json::from(world_id)),
+            ("session_id", Json::from(world_id)),
+            ("title", Json::from(title)),
+            ("card_id", Json::from(card_id.clone())),
+            ("card_kind", Json::from("character")),
+            ("persona_id", Json::from("p1")),
+            ("seed", Json::from(seed.clone())),
+        ])
+    };
+    let created_npc = call(
+        &mut engine,
+        "create_world",
+        &create_session("scale-npc", "M7规模NPC").to_json_string(),
+    )?;
+    let npc_save_id = str_field(&created_npc, "save_id")?.to_string();
+    let created_turn = call(
+        &mut engine,
+        "create_world",
+        &create_session("scale-turns", "M7规模回合").to_json_string(),
+    )?;
+    let turn_save_id = str_field(&created_turn, "save_id")?.to_string();
+    let content_db_bytes = file_bytes(&root.join("content.db"));
+    drop(engine);
+
+    // 1) NPC 档：合成 NPC 书 → 注册进世界态 → 落库。
+    let mut save =
+        SaveStore::open(&root, &npc_save_id).map_err(|e| format!("打开 NPC 存档失败：{e:?}"))?;
+    let rec = save
+        .load_state()
+        .map_err(|e| format!("读取 NPC 初始状态失败：{e:?}"))?
+        .ok_or("NPC 会话没有初始状态")?;
+    let mut world = rec.state;
+    let cfg = SimConfig::default();
+    let mut sim = SimState::new(world.world_id.clone(), &cfg);
+    let build_start = Instant::now();
+    let book = synth_npc_book(npcs, &tier)?;
+    let npc_build_us = us(build_start.elapsed().as_micros());
+    let register_start = Instant::now();
+    let outcome = register_lore_npcs(
+        "card:m7-bench",
+        &book.lore_id,
+        &book.entries,
+        &mut world,
+        &mut sim.registry,
+    )
+    .map_err(|e| format!("NPC 导入失败：{e:?}"))?;
+    let npc_register_us = us(register_start.elapsed().as_micros());
+    let registered = outcome.registered_entity_ids.len();
+    let npc_ids = outcome.registered_entity_ids.clone();
+    if npc_ids.is_empty() {
+        return Err("register_lore_npcs 未注册任何 NPC 实体".to_string());
+    }
+    let npc_entities = world.entities.len();
+    let state_json_bytes = world.to_json().to_json_string().len();
+    let save_start = Instant::now();
+    save.save_state(&world)
+        .map_err(|e| format!("NPC 世界态落库失败：{e:?}"))?;
+    let npc_save_us = us(save_start.elapsed().as_micros());
+    let npc_db_path = save.path().to_path_buf();
+    let npc_db_bytes = file_bytes(&npc_db_path);
+    checkpoint(hold);
+    drop(save);
+    drop(world);
+
+    // 1b) 冷恢复 + 查询延迟：存储层（SaveStore 重开/load_state/实体查找）。
+    let open_start = Instant::now();
+    let npc_store =
+        SaveStore::open(&root, &npc_save_id).map_err(|e| format!("重开 NPC 存档失败：{e:?}"))?;
+    let npc_open_us = us(open_start.elapsed().as_micros());
+    let restore_start = Instant::now();
+    let loaded = npc_store
+        .load_state()
+        .map_err(|e| format!("恢复 NPC 状态失败：{e:?}"))?
+        .ok_or("恢复后 NPC 状态为空")?;
+    let npc_restore_us = us(restore_start.elapsed().as_micros());
+    let mut npc_lookup_us = Vec::with_capacity(queries);
+    for q in 0..queries {
+        let id = npc_ids[(q * 4999) % npc_ids.len()].clone();
+        let start = Instant::now();
+        let exists = loaded.state.entities.contains_key(&id);
+        npc_lookup_us.push(us(start.elapsed().as_micros()));
+        if !exists {
+            return Err(format!("规模 NPC 档缺少实体 {id}"));
+        }
+    }
+    drop(loaded);
+    drop(npc_store);
+
+    // 2) 回合档：按 commit_turn 的同一批表写入 turns 个合成回合（存储层，状态内不累积事件）。
+    let mut save =
+        SaveStore::open(&root, &turn_save_id).map_err(|e| format!("打开回合存档失败：{e:?}"))?;
+    let rec = save
+        .load_state()
+        .map_err(|e| format!("读取回合初始状态失败：{e:?}"))?
+        .ok_or("回合会话没有初始状态")?;
+    let mut state = rec.state;
+    let turn_session = "scale-turns".to_string();
+    let mut turn_us = Vec::with_capacity(turns);
+    for _ in 0..turns {
+        let start = Instant::now();
+        let now = now_iso8601();
+        let tx = save
+            .begin()
+            .map_err(|e| format!("回合开启事务失败：{e:?}"))?;
+        let turn_seq = tx
+            .next_counter("turn_seq")
+            .map_err(|e| format!("回合计数失败：{e:?}"))?;
+        let turn_id = format!("turn-{turn_seq:06}");
+        let player_id = format!(
+            "msg-{:06}",
+            tx.next_counter("msg_seq")
+                .map_err(|e| format!("消息计数失败：{e:?}"))?
+        );
+        let assistant_id = format!(
+            "msg-{:06}",
+            tx.next_counter("msg_seq")
+                .map_err(|e| format!("消息计数失败：{e:?}"))?
+        );
+        let player_text = format!("第{turn_seq}回合：继续在码头等林晚。");
+        let assistant_text = format!("第{turn_seq}回合：风吹过码头，灯影摇晃。");
+        state.rev = state.rev.saturating_add(1);
+        state.tick = state.tick.saturating_add(1);
+        state.counters.insert("turn".to_string(), state.rev as i64);
+        let event = Json::object(vec![
+            ("event_id", Json::from(format!("evt-{turn_id}"))),
+            ("world_id", Json::from(state.world_id.clone())),
+            ("rev", ju(state.rev)),
+            ("kind", Json::from("commit_turn")),
+            ("session_id", Json::from(turn_session.clone())),
+            ("turn_id", Json::from(turn_id.clone())),
+            (
+                "message_ids",
+                Json::Array(vec![
+                    Json::from(player_id.clone()),
+                    Json::from(assistant_id.clone()),
+                ]),
+            ),
+            ("effects", Json::Array(vec![])),
+            ("created_at", Json::from(now.clone())),
+        ]);
+        tx.save_state(&state)
+            .map_err(|e| format!("回合状态落库失败：{e:?}"))?;
+        tx.append_event(&event, &now)
+            .map_err(|e| format!("回合事件落库失败：{e:?}"))?;
+        for (message_id, role, text) in [
+            (player_id.clone(), MessageRole::User, player_text.clone()),
+            (
+                assistant_id.clone(),
+                MessageRole::Assistant,
+                assistant_text.clone(),
+            ),
+        ] {
+            tx.insert_message(&ChatMessage {
+                message_id,
+                session_id: turn_session.clone(),
+                role,
+                speaker_id: None,
+                text: text.clone(),
+                raw_text: text,
+                included_in_context: true,
+                turn_id: Some(turn_id.clone()),
+                variant_id: None,
+                created_at: now.clone(),
+            })
+            .map_err(|e| format!("回合消息落库失败：{e:?}"))?;
+        }
+        tx.set_counter("committed_messages", turn_seq.saturating_mul(2))
+            .map_err(|e| format!("回合计数落库失败：{e:?}"))?;
+        tx.commit().map_err(|e| format!("回合提交失败：{e:?}"))?;
+        turn_us.push(us(start.elapsed().as_micros()));
+    }
+    let turn_db_path = save.path().to_path_buf();
+    let turn_db_bytes = file_bytes(&turn_db_path);
+    checkpoint(hold);
+    drop(save);
+    let (dir_files, dir_bytes) = dir_stats(&root)?;
+
+    // 2b) 长历史冷恢复 + 查询延迟：存储层。
+    let open_start = Instant::now();
+    let turn_store =
+        SaveStore::open(&root, &turn_save_id).map_err(|e| format!("重开回合存档失败：{e:?}"))?;
+    let turn_open_us = us(open_start.elapsed().as_micros());
+    let restore_start = Instant::now();
+    let loaded = turn_store
+        .load_state()
+        .map_err(|e| format!("恢复回合状态失败：{e:?}"))?
+        .ok_or("恢复后回合状态为空")?;
+    let turn_restore_us = us(restore_start.elapsed().as_micros());
+    let list_start = Instant::now();
+    let messages = turn_store
+        .list_messages(&turn_session)
+        .map_err(|e| format!("读取回合消息失败：{e:?}"))?;
+    let turn_list_messages_us = us(list_start.elapsed().as_micros());
+    let turn_message_count = messages.len();
+    drop(messages);
+    drop(loaded);
+    let mut turn_get_message_us = Vec::with_capacity(queries);
+    let total_messages = turns.saturating_mul(2).max(1);
+    for q in 0..queries {
+        let n = (q * 4999) % total_messages + 1;
+        let id = format!("msg-{n:06}");
+        let start = Instant::now();
+        let found = turn_store
+            .get_message(&id)
+            .map_err(|e| format!("按 id 读消息失败：{e:?}"))?;
+        turn_get_message_us.push(us(start.elapsed().as_micros()));
+        if found.is_none() {
+            return Err(format!("回合档缺少消息 {id}"));
+        }
+    }
+    drop(turn_store);
+
+    // 3) 恢复真实 FFI 引擎：open_world / get_entity_profile / list_messages 走 App 同一路径。
+    let engine_start = Instant::now();
+    let mut engine = Engine::open(&root).map_err(|e| format!("重开 Engine 失败：{e:?}"))?;
+    let engine_open_us = us(engine_start.elapsed().as_micros());
+    let open_world_start = Instant::now();
+    let opened_npc = call(&mut engine, "open_world", r#"{"session_id":"scale-npc"}"#)?;
+    let npc_open_world_us = us(open_world_start.elapsed().as_micros());
+    let npc_open_world_entities = opened_npc
+        .get("world")
+        .and_then(|w| w.get("entities"))
+        .and_then(Json::as_object)
+        .map(|m| m.len())
+        .unwrap_or(0);
+    drop(opened_npc);
+    let mut npc_ffi_lookup_us = Vec::with_capacity(ffi_queries);
+    for q in 0..ffi_queries {
+        let lookup_id = npc_ids[(q * 4999) % npc_ids.len()].clone();
+        let body = Json::object(vec![
+            ("session_id", Json::from("scale-npc")),
+            ("entity_id", Json::from(lookup_id.clone())),
+        ])
+        .to_json_string();
+        let start = Instant::now();
+        let profile = call(&mut engine, "get_entity_profile", &body)?;
+        npc_ffi_lookup_us.push(us(start.elapsed().as_micros()));
+        if profile.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+            return Err(format!("get_entity_profile 返回空档案（{lookup_id}）"));
+        }
+    }
+    checkpoint(hold);
+    let turn_open_world_start = Instant::now();
+    let opened_turn = call(&mut engine, "open_world", r#"{"session_id":"scale-turns"}"#)?;
+    let turn_open_world_us = us(turn_open_world_start.elapsed().as_micros());
+    drop(opened_turn);
+    let ffi_list_start = Instant::now();
+    let ffi_messages = call(
+        &mut engine,
+        "list_messages",
+        r#"{"session_id":"scale-turns"}"#,
+    )?;
+    let turn_ffi_list_messages_us = us(ffi_list_start.elapsed().as_micros());
+    let turn_ffi_message_count = array_len(&ffi_messages, "messages");
+    drop(ffi_messages);
+
+    // 4) FFI 探针：真实 commit_turn 链路的每回合耗时与 state_json 增长（仅小回合数）。
+    let ffi_probe = if ffi_probe_turns == 0 {
+        Json::Null
+    } else {
+        let created_ffi = call(
+            &mut engine,
+            "create_world",
+            &create_session("scale-ffi", "M7规模FFI探针").to_json_string(),
+        )?;
+        let ffi_save_id = str_field(&created_ffi, "save_id")?.to_string();
+        let epoch = u64_field(&created_ffi, "epoch")?;
+        let mut ffi_turn_us = Vec::with_capacity(ffi_probe_turns);
+        let mut state_bytes_first = 0usize;
+        let mut state_bytes_last = 0usize;
+        for t in 1..=ffi_probe_turns {
+            let start = Instant::now();
+            let begin_body = Json::object(vec![
+                ("session_id", Json::from("scale-ffi")),
+                ("epoch", ju(epoch)),
+                (
+                    "player_input",
+                    Json::from(format!("探针第{t}回合：码头等船。")),
+                ),
+            ])
+            .to_json_string();
+            let draft = call(&mut engine, "begin_turn", &begin_body)?;
+            let draft_id = str_field(&draft, "draft_id")?.to_string();
+            let gen_body = Json::object(vec![
+                ("session_id", Json::from("scale-ffi")),
+                ("epoch", ju(epoch)),
+                ("draft_id", Json::from(draft_id.clone())),
+                (
+                    "raw_response",
+                    Json::from(format!("探针第{t}回合：潮水拍岸。")),
+                ),
+            ])
+            .to_json_string();
+            let generated = call(&mut engine, "generate_variant", &gen_body)?;
+            let variant_id = str_field(&generated, "variant_id")?.to_string();
+            let commit_body = Json::object(vec![
+                ("session_id", Json::from("scale-ffi")),
+                ("epoch", ju(epoch)),
+                ("draft_id", Json::from(draft_id)),
+                ("variant_id", Json::from(variant_id)),
+            ])
+            .to_json_string();
+            call(&mut engine, "commit_turn", &commit_body)?;
+            ffi_turn_us.push(us(start.elapsed().as_micros()));
+            if t == 1 || t == ffi_probe_turns {
+                let store = SaveStore::open(&root, &ffi_save_id)
+                    .map_err(|e| format!("打开探针存档失败：{e:?}"))?;
+                let bytes = store
+                    .load_state()
+                    .map_err(|e| format!("读取探针状态失败：{e:?}"))?
+                    .map(|r| r.state.to_json().to_json_string().len())
+                    .unwrap_or(0);
+                if t == 1 {
+                    state_bytes_first = bytes;
+                } else {
+                    state_bytes_last = bytes;
+                }
+            }
+        }
+        Json::object(vec![
+            ("turns", ju(ffi_probe_turns as u64)),
+            ("turn", stats_json(&ffi_turn_us)),
+            ("state_json_bytes_after_first", ju(state_bytes_first as u64)),
+            ("state_json_bytes_after_last", ju(state_bytes_last as u64)),
+            (
+                "note",
+                Json::from(
+                    "真实 FFI commit_turn 每回合把事件 push 进 world_state.events（无上限），state_json 随回合增长且每回合整块重写；10 万回合是 O(n²) 写放大，故 10 万回合读数取自存储层合成负载。",
+                ),
+            ),
+        ])
+    };
+    drop(engine);
+
+    Ok(Json::object(vec![
+        ("npcs", ju(npcs as u64)),
+        ("tier", Json::from(tier)),
+        ("registered", ju(registered as u64)),
+        ("npc_entities", ju(npc_entities as u64)),
+        ("npc_state_json_bytes", ju(state_json_bytes as u64)),
+        ("npc_build_us", ju(npc_build_us)),
+        ("npc_register_us", ju(npc_register_us)),
+        ("npc_save_us", ju(npc_save_us)),
+        ("npc_db_bytes", ju(npc_db_bytes)),
+        ("npc_open_us", ju(npc_open_us)),
+        ("npc_restore_us", ju(npc_restore_us)),
+        ("npc_lookup", stats_json(&npc_lookup_us)),
+        ("content_db_bytes", ju(content_db_bytes)),
+        ("engine_open_us", ju(engine_open_us)),
+        ("npc_open_world_us", ju(npc_open_world_us)),
+        (
+            "npc_open_world_entities",
+            ju(npc_open_world_entities as u64),
+        ),
+        ("npc_ffi_profile_lookup", stats_json(&npc_ffi_lookup_us)),
+        ("turns", ju(turns as u64)),
+        ("turn", stats_json(&turn_us)),
+        ("state_events_trimmed_in_state", Json::from(true)),
+        ("turn_db_bytes", ju(turn_db_bytes)),
+        ("dir_files", ju(dir_files as u64)),
+        ("dir_bytes", ju(dir_bytes)),
+        ("turn_open_us", ju(turn_open_us)),
+        ("turn_restore_us", ju(turn_restore_us)),
+        ("turn_list_messages_us", ju(turn_list_messages_us)),
+        ("turn_message_count", ju(turn_message_count as u64)),
+        ("turn_get_message", stats_json(&turn_get_message_us)),
+        ("turn_open_world_us", ju(turn_open_world_us)),
+        ("turn_ffi_list_messages_us", ju(turn_ffi_list_messages_us)),
+        ("turn_ffi_message_count", ju(turn_ffi_message_count as u64)),
+        ("ffi_probe", ffi_probe),
     ]))
 }
 // ---------- llm-drill ----------
