@@ -4,16 +4,20 @@
 # 本文件属于微澜（Weilan / ZG Kernel）第一方代码；未经项目所有者事先书面许可，不得复制、修改、再分发或商用。详见根目录 LICENSE。
 """微澜 M7 可复现性能基准 / 网络故障演练驱动（纯 Python 标准库）。
 
-职责：驱动 release 版 `weilan-cli` 的 `m7-params` / `bench-lore` / `bench-sim` / `bench-store` / `llm-drill`，
+职责：驱动 release 版 `weilan-cli` 的 `m7-params` / `bench-lore` / `bench-sim` / `bench-store` / `bench-recall` / `bench-scale` / `llm-drill`，
       在 `--hold-stdin` 检查点用 `GetProcessMemoryInfo` 采样子进程峰值工作集，并托管本机回环 HTTP 故障服务。
 口径：耗时原始读数来自 CLI 的微秒统计；本脚本只补充墙钟时间与内存采样（非 Windows 平台返回 null）；
       网络演练只访问 `127.0.0.1` 回环，不发外网请求、不读真实密钥；不把本地 http 结果说成真机 HTTPS。
+      `bench-recall` 为带标注合成召回集（recall/precision）；`bench-scale` 为 10 万 NPC 落库 + 10 万回合存储层提交的规模负载，
+      其子进程把 TEMP/TMP 固定到 `rust/target/m7-bench/scale-tmp`（SQLite 大状态排序溢出落该目录，随 target 回收）。
 依赖边界：Python 3 标准库 + 本仓 `weilan-cli`；不引第三方库。
 
 用法：
   python tools/m7_perf_bench.py --suite all --out rust/target/m7-bench/results.json
   python tools/m7_perf_bench.py --suite faults
   python tools/m7_perf_bench.py --suite store --turns 60
+  python tools/m7_perf_bench.py --suite recall
+  python tools/m7_perf_bench.py --suite scale --npcs 100000 --scale-turns 100000
 """
 from __future__ import annotations
 
@@ -78,11 +82,15 @@ def sample_memory(pid: int) -> dict | None:
 
 # ---------- CLI 驱动 ----------
 
-def run_cli(exe: Path, args: list[str], interactive: bool = False, timeout: float = 1800.0) -> dict:
+def run_cli(exe: Path, args: list[str], interactive: bool = False, timeout: float = 1800.0, env: dict | None = None) -> dict:
     """运行一条 CLI 命令；interactive=True 时响应 `READY` 检查点（采样内存后回一行）。"""
+    child_env = None
+    if env:
+        child_env = {**os.environ, **env}
     proc = subprocess.Popen(
         [str(exe), *args],
         cwd=str(ROOT),
+        env=child_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.PIPE if interactive else subprocess.DEVNULL,
@@ -317,6 +325,59 @@ def suite_store(exe: Path, turns: int) -> dict:
     return run_cli(exe, args, interactive=True)
 
 
+def suite_scale(exe: Path, npcs: int, turns: int, ffi_probe_turns: int) -> dict:
+    root = ROOT / "rust" / "target" / "m7-bench" / "scale-work"
+    # 大状态（10 万 NPC ≈ 55 MB state_json）冷恢复时 SQLite 的 ORDER BY 会把整行落到临时文件：
+    # 把子进程的 TEMP/TMP 固定到 rust/target 内的专属目录，既避免系统临时目录不可写时
+    # `SQLITE_CANTOPEN（code 14）：unable to open database file`，也让溢出文件随 target 一起回收。
+    tmp = ROOT / "rust" / "target" / "m7-bench" / "scale-tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    args = [
+        "bench-scale",
+        "--root", str(root),
+        "--npcs", str(npcs),
+        "--turns", str(turns),
+        "--queries", "20",
+        "--ffi-queries", "5",
+        "--ffi-probe-turns", str(ffi_probe_turns),
+        "--hold-stdin",
+    ]
+    result = run_cli(
+        exe,
+        args,
+        interactive=True,
+        timeout=5400.0,
+        env={"TEMP": str(tmp), "TMP": str(tmp)},
+    )
+    result["tmp_dir"] = str(tmp)
+    return result
+
+
+def suite_recall(exe: Path) -> list[dict]:
+    cases = [
+        {"books": 4, "entries": 250, "queries": 100, "noise": True},
+        {"books": 8, "entries": 500, "queries": 100, "noise": True},
+        {"books": 10, "entries": 1000, "queries": 100, "noise": True},
+        {"books": 10, "entries": 1000, "queries": 100, "noise": False},
+        {"books": 10, "entries": 1000, "queries": 100, "noise": False, "budget": 12000},
+    ]
+    out = []
+    for case in cases:
+        args = [
+            "bench-recall",
+            "--books", str(case["books"]),
+            "--entries", str(case["entries"]),
+            "--queries", str(case["queries"]),
+            "--hold-stdin",
+        ]
+        if not case["noise"]:
+            args.append("--no-noise")
+        if "budget" in case:
+            args += ["--budget-chars", str(case["budget"])]
+        out.append({"case": case, **run_cli(exe, args, interactive=True)})
+    return out
+
+
 def suite_faults(exe: Path) -> list[dict]:
     results: list[dict] = []
 
@@ -420,8 +481,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="微澜 M7 可复现基准 / 故障演练驱动")
     default_exe = "rust/target/release/weilan-cli.exe" if os.name == "nt" else "rust/target/release/weilan-cli"
     parser.add_argument("--exe", default=default_exe, help="weilan-cli 可执行文件（默认 release 构建）")
-    parser.add_argument("--suite", default="all", choices=["all", "params", "lore", "sim", "store", "faults"])
+    parser.add_argument("--suite", default="all", choices=["all", "params", "lore", "sim", "store", "recall", "scale", "faults"])
     parser.add_argument("--turns", type=int, default=60, help="bench-store 长历史回合数")
+    parser.add_argument("--npcs", type=int, default=100000, help="bench-scale NPC 规模")
+    parser.add_argument("--scale-turns", type=int, default=100000, help="bench-scale 回合规模")
+    parser.add_argument("--ffi-probe-turns", type=int, default=50, help="bench-scale 真实 FFI 探针回合数")
     parser.add_argument("--out", default="rust/target/m7-bench/results.json")
     args = parser.parse_args()
 
@@ -453,6 +517,10 @@ def main() -> int:
         suites["sim"] = suite_sim(exe)
     if args.suite in ("all", "store"):
         suites["store"] = suite_store(exe, args.turns)
+    if args.suite in ("all", "recall"):
+        suites["recall"] = suite_recall(exe)
+    if args.suite in ("all", "scale"):
+        suites["scale"] = suite_scale(exe, args.npcs, args.scale_turns, args.ffi_probe_turns)
     if args.suite in ("all", "faults"):
         suites["faults"] = suite_faults(exe)
 

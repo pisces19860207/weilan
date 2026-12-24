@@ -1122,6 +1122,8 @@ fn main() {
                     | "bench-lore"
                     | "bench-sim"
                     | "bench-store"
+                    | "bench-recall"
+                    | "bench-scale"
                     | "llm-drill"
                     | "headless-century"
                     | "bench-neuron"
